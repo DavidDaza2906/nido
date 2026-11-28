@@ -95,35 +95,17 @@ impl Watcher {
         let mut watches = inotify.watches();
         let mut roles: HashMap<WatchDescriptor, Role> = HashMap::new();
 
-        let mut names: HashMap<OsString, ConfigFile> =
+        let names: HashMap<OsString, ConfigFile> =
             TOML_FILES.iter().map(|k| (OsString::from(file_name(*k)), *k)).collect();
         let main_wd = watches.add(dir, MASK)?;
-        // Si un archivo es un symlink, la carpeta de su destino también (sin sobreescribir si
-        // es la misma carpeta).
-        let mut extra: Vec<(PathBuf, OsString, ConfigFile)> = vec![];
+        roles.insert(main_wd.clone(), Role::Dir(names));
+        // Si un archivo es un symlink (stow), la carpeta de su destino también.
         for k in TOML_FILES {
             let p = dir.join(file_name(k));
-            if p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
-                && let Ok(real) = p.canonicalize()
-                && let (Some(parent), Some(name)) = (real.parent(), real.file_name())
-            {
-                extra.push((parent.to_path_buf(), name.to_os_string(), k));
+            if is_symlink(dir, p.file_name().unwrap_or_default()) {
+                watch_target(&mut watches, &mut roles, &p, k);
             }
         }
-        for (parent, name, k) in extra {
-            match watches.add(&parent, MASK) {
-                Ok(wd) if wd == main_wd => {
-                    names.insert(name, k);
-                }
-                Ok(wd) => {
-                    if let Role::Dir(m) = roles.entry(wd).or_insert_with(|| Role::Dir(HashMap::new())) {
-                        m.insert(name, k);
-                    }
-                }
-                Err(e) => log::warn!("no se pudo vigilar {}: {e}", parent.display()),
-            }
-        }
-        roles.insert(main_wd.clone(), Role::Dir(names));
         add_plugins(&mut watches, dir, &mut roles);
 
         let shared = Arc::new(Shared { state: Mutex::new(Pending::default()), cv: Condvar::new() });
@@ -131,9 +113,10 @@ impl Watcher {
 
         let reader = {
             let (shared, stop, watches, dir) = (shared.clone(), stop.clone(), watches.clone(), dir.to_path_buf());
+            let main_wd_r = main_wd.clone();
             std::thread::Builder::new()
                 .name("nido-config-inotify".into())
-                .spawn(move || read_loop(inotify, watches, roles, dir, shared, stop))?
+                .spawn(move || read_loop(inotify, watches, roles, main_wd_r, dir, shared, stop))?
         };
         let debouncer = {
             let shared = shared.clone();
@@ -151,7 +134,14 @@ impl Drop for Watcher {
         self.shared.lock().stop = true;
         self.shared.cv.notify_all();
         // Quitar la vigilancia genera IN_IGNORED, que despierta al lector bloqueado.
-        let woke = self.watches.remove(self.main_wd.clone()).is_ok();
+        let mut woke = self.watches.remove(self.main_wd.clone()).is_ok();
+        if !woke {
+            // La carpeta ya no existe (su vigilancia se fue sola): para despertar al lector se
+            // pone y se quita una vigilancia cualquiera, que también genera IN_IGNORED.
+            if let Ok(wd) = self.watches.add("/", WatchMask::DELETE_SELF | WatchMask::ONLYDIR) {
+                woke = self.watches.remove(wd).is_ok();
+            }
+        }
         if let Some(h) = self.debouncer.take() {
             let _ = h.join();
         }
@@ -160,6 +150,20 @@ impl Drop for Watcher {
         {
             let _ = h.join();
         }
+    }
+}
+
+/// Vigila la carpeta del destino real del symlink `link` y asocia ese nombre a `k`.
+fn watch_target(watches: &mut Watches, roles: &mut HashMap<WatchDescriptor, Role>, link: &Path, k: ConfigFile) {
+    let Ok(real) = link.canonicalize() else { return };
+    let (Some(parent), Some(name)) = (real.parent(), real.file_name()) else { return };
+    match watches.add(parent, MASK) {
+        Ok(wd) => {
+            if let Role::Dir(m) = roles.entry(wd).or_insert_with(|| Role::Dir(HashMap::new())) {
+                m.insert(name.to_os_string(), k);
+            }
+        }
+        Err(e) => log::warn!("no se pudo vigilar {}: {e}", parent.display()),
     }
 }
 
@@ -190,6 +194,7 @@ fn read_loop(
     mut inotify: Inotify,
     mut watches: Watches,
     mut roles: HashMap<WatchDescriptor, Role>,
+    main_wd: WatchDescriptor,
     dir: PathBuf,
     shared: Arc<Shared>,
     stop: Arc<AtomicBool>,
@@ -203,6 +208,7 @@ fn read_loop(
         };
         let mut changed: Vec<ConfigFile> = vec![];
         let mut new_plugins_root = false;
+        let mut new_links: Vec<ConfigFile> = vec![];
         for ev in events {
             if ev.mask.contains(EventMask::Q_OVERFLOW) {
                 // Se perdieron eventos: avisar de todo.
@@ -223,9 +229,14 @@ fn read_loop(
                     if let Some(k) = names.get(name) {
                         // Un archivo recién creado normal se anuncia al cerrarse; solo un
                         // symlink (stow) se anuncia al crearse.
-                        let skip = is_create && !is_symlink(&dir, name);
-                        if !skip {
+                        let link = is_symlink(&dir, name);
+                        if !(is_create && !link) {
                             changed.push(*k);
+                        }
+                        // Un enlace nuevo o cambiado en la carpeta de configuración: vigilar
+                        // también su destino, donde caen las ediciones en el sitio.
+                        if link && ev.wd == main_wd {
+                            new_links.push(*k);
                         }
                     } else if name == OsStr::new("plugins") && !is_dir_event_other(ev.mask) {
                         new_plugins_root = true;
@@ -246,6 +257,9 @@ fn read_loop(
                     }
                 }
             }
+        }
+        for k in new_links {
+            watch_target(&mut watches, &mut roles, &dir.join(file_name(k)), k);
         }
         if new_plugins_root {
             add_plugins(&mut watches, &dir, &mut roles);

@@ -375,4 +375,66 @@ mod tests {
         drop(w);
         assert!(t0.elapsed() < Duration::from_secs(1));
     }
+
+    /// Soltar en otro hilo y esperar como mucho `max` (si se cuelga, el test falla en vez de
+    /// colgarse).
+    fn soltar_a_tiempo(w: Watcher, max: Duration) -> bool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(w);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(max).is_ok()
+    }
+
+    #[test]
+    fn watcher_soltar_tras_borrar_la_carpeta_no_se_cuelga() {
+        let t = Tmp::new("borrada");
+        let (sink, _v) = EventSink::collecting();
+        let w = Watcher::start(&t.0, sink).unwrap();
+        std::fs::remove_dir_all(&t.0).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(soltar_a_tiempo(w, Duration::from_secs(2)), "drop se colgó con la carpeta borrada");
+    }
+
+    #[test]
+    fn watcher_symlink_tipo_stow_creado_despues() {
+        let t = Tmp::new("stow");
+        let cfg = t.0.join("cfg");
+        let repo = t.0.join("repo");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join("layout.toml"), "sidebar = true\n").unwrap();
+        let (sink, v) = EventSink::collecting();
+        let w = Watcher::start(&cfg, sink).unwrap();
+        // `stow` crea el enlace con nido ya abierto.
+        std::os::unix::fs::symlink(repo.join("layout.toml"), cfg.join("layout.toml")).unwrap();
+        assert!(esperar(&v, ConfigFile::Layout, Duration::from_secs(2)), "no se detectó el enlace");
+        std::thread::sleep(Duration::from_millis(50));
+        v.lock().unwrap().clear();
+        // Editar el destino en el sitio (vim con backupcopy en un symlink): el evento cae en la
+        // carpeta del repo, no en la de configuración.
+        std::fs::write(repo.join("layout.toml"), "sidebar = false\n").unwrap();
+        assert!(esperar(&v, ConfigFile::Layout, Duration::from_secs(2)), "no se detectó el cambio en el destino");
+        let (l, p) = load(&cfg);
+        assert!(p.is_empty(), "{p:?}");
+        assert!(!l.layout.sidebar);
+        assert!(soltar_a_tiempo(w, Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn watcher_symlink_existente_al_empezar() {
+        let t = Tmp::new("stow0");
+        let cfg = t.0.join("cfg");
+        let repo = t.0.join("repo");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join("theme.toml"), "").unwrap();
+        std::os::unix::fs::symlink(repo.join("theme.toml"), cfg.join("theme.toml")).unwrap();
+        let (sink, v) = EventSink::collecting();
+        let w = Watcher::start(&cfg, sink).unwrap();
+        std::fs::write(repo.join("theme.toml"), "\n").unwrap();
+        assert!(esperar(&v, ConfigFile::Theme, Duration::from_secs(2)));
+        assert!(soltar_a_tiempo(w, Duration::from_secs(2)));
+    }
 }
