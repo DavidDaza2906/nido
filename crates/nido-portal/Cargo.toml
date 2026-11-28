@@ -9,3 +9,4 @@ publish.workspace = true
 
 [dependencies]
 nido-core.workspace = true
+log.workspace = true
