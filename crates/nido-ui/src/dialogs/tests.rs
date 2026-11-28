@@ -331,6 +331,13 @@ fn conflicto_responde_cada_opcion() {
     let mut d = conflict_dialog(&mut kit, false);
     let r = send(&mut d, &mut kit, key("return", nido_core::input::Mods::CTRL, None));
     assert_eq!(first_action(&r).1.str("answer"), Some("keep_both"));
+    // Si escribió otro nombre, Intro en el campo lo usa.
+    let mut d = conflict_dialog(&mut kit, false);
+    send(&mut d, &mut kit, typed("x"));
+    let r = send(&mut d, &mut kit, plain("return"));
+    let a = first_action(&r).1;
+    assert_eq!(a.str("answer"), Some("rename"));
+    assert!(a.str("name").is_some_and(|n| n.contains('x')));
 }
 
 #[test]

@@ -78,6 +78,8 @@ pub enum Role {
     Default,
     /// Lo que hace Escape.
     Cancel,
+    /// Lo que hace Intro dentro de un campo cuyo texto el usuario ya cambió (antes, `Default`).
+    Edited,
 }
 
 pub struct DialogButton {
@@ -170,6 +172,7 @@ enum Input {
 struct Field {
     label: String,
     placeholder: String,
+    initial: String,
     input: Input,
 }
 
@@ -284,6 +287,7 @@ impl Dialog {
         self.fields.push(Field {
             label: label.to_string(),
             placeholder: placeholder.to_string(),
+            initial: initial.to_string(),
             input: Input::Text(Box::new(TextField::new(initial).with_placeholder(placeholder))),
         });
         self.blocks.push(Block::Field(n));
@@ -296,6 +300,7 @@ impl Dialog {
         self.fields.push(Field {
             label: label.to_string(),
             placeholder: String::new(),
+            initial: String::new(),
             input: Input::Secret(String::new()),
         });
         self.blocks.push(Block::Field(n));
@@ -742,6 +747,10 @@ impl Dialog {
         // Los campos primero: escriben casi todo.
         if let Some(Focus::Field(i)) = focus {
             if matches!(k, "return" | "kp_enter") {
+                let edited = self.values().fields.get(i).is_some_and(|t| *t != self.fields[i].initial);
+                if edited && let Some(b) = self.buttons.iter().position(|b| b.role == Role::Edited) {
+                    return self.press(b);
+                }
                 return self.press_default();
             }
             return self.field_key(i, ev, k, *mods, text.as_deref(), bounds, cx);

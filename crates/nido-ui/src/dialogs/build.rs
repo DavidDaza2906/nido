@@ -330,14 +330,14 @@ fn conflict(cx: &Cx, job: JobId, src: &Path, dst: &Path, both_dirs: bool) -> Dia
     }
     d = d
         .button(
-            DialogButton::new("Renombrar", BtnStyle::Normal, Role::None, move |v| {
+            DialogButton::new("Renombrar", BtnStyle::Normal, Role::Edited, move |v| {
                 vec![act(
                     "ops.answer_conflict",
                     ActionArgs::new()
                         .with("job", job.0 as i64)
                         .with("answer", "rename")
-                        .with("name", v.fields[0].clone())
-                        .with("all", v.checks.first().copied().unwrap_or(false)),
+                        // Un nombre concreto no sirve para "todos": se aplicaría a cada conflicto.
+                        .with("name", v.fields[0].clone()),
                 )]
             })
             .needs_valid(),
