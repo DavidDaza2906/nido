@@ -1,0 +1,1288 @@
+//! El hilo de un trabajo: progreso, conflictos, copiar, mover, borrar y el diario de deshacer.
+//!
+//! Todo lo de aquí corre en el hilo propio del trabajo, nunca en el de la UI. Los errores de un
+//! elemento no paran el trabajo: se juntan en `failed` y se sigue con el resto
+//! (`JobResult::Partial`). Cancelar sí lo para, y antes de volver deshace lo que se había hecho
+//! del elemento de primer nivel en curso, para no dejar nada a medias.
+
+use crate::names;
+use crate::{Ctl, OpsConfig, Work};
+use nido_core::command::{ConflictAnswer, JobSpec};
+use nido_core::event::{Conflict, Event, JobResult};
+use nido_core::state::JobView;
+use nido_core::{Entry, EntryId, EntryKind, EventSink, FsError};
+use std::collections::HashSet;
+use std::ffi::{CString, OsStr};
+use std::fs::{self, DirBuilder, File, FileTimes, Metadata, OpenOptions, Permissions};
+use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Tamaño de bloque al copiar: cada bloque es un punto de cancelación y de progreso.
+pub(crate) const CHUNK: usize = 1 << 20;
+
+/// Una operación del diario de deshacer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum UndoOp {
+    /// Lo creó el trabajo: deshacer = borrarlo (una carpeta, solo si quedó vacía).
+    Created(PathBuf),
+    /// Se movió o renombró: deshacer = devolverlo a `from`.
+    Moved { from: PathBuf, to: PathBuf },
+    /// Al fusionar se borró la carpeta de origen, ya vacía: deshacer = volver a crearla.
+    RemovedDir { path: PathBuf, mode: u32 },
+    /// Se cambiaron los permisos: deshacer = poner `mode` (los de antes).
+    Chmod { path: PathBuf, mode: u32 },
+}
+
+impl UndoOp {
+    /// La ruta donde está hoy lo que hay que deshacer.
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            UndoOp::Created(p) => p,
+            UndoOp::Moved { to, .. } => to,
+            UndoOp::RemovedDir { path, .. } | UndoOp::Chmod { path, .. } => path,
+        }
+    }
+}
+
+/// Los elementos de primer nivel de un diario (para la etiqueta "Deshacer: …").
+pub(crate) fn top_level(ops: &[UndoOp]) -> Vec<&Path> {
+    let paths: Vec<&Path> = ops.iter().filter(|o| !matches!(o, UndoOp::RemovedDir { .. })).map(UndoOp::path).collect();
+    let set: HashSet<&Path> = paths.iter().copied().collect();
+    let mut seen = HashSet::new();
+    paths.into_iter().filter(|p| !p.ancestors().skip(1).any(|a| set.contains(a)) && seen.insert(*p)).collect()
+}
+
+/// Por qué se corta una operación.
+#[derive(Debug)]
+pub(crate) enum Fail {
+    /// Lo cancelaron (o respondieron `ConflictAnswer::Cancel`).
+    Cancel,
+    /// Falló este elemento; el trabajo sigue con los demás.
+    Err(PathBuf, FsError),
+}
+
+pub(crate) type R<T = ()> = Result<T, Fail>;
+
+pub(crate) fn io_fail(e: &io::Error, p: &Path) -> Fail {
+    Fail::Err(p.into(), FsError::from_io(e, p))
+}
+
+pub(crate) fn other(p: &Path, msg: impl Into<String>) -> Fail {
+    Fail::Err(p.into(), FsError::Other(msg.into()))
+}
+
+/// Cómo se coloca algo en su destino, ya resuelto el conflicto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// El destino no existe.
+    New,
+    /// El destino existe y se reemplaza.
+    Replace,
+    /// Los dos son carpetas: se fusionan.
+    Merge,
+    /// Es el mismo archivo con otro nombre (cambiar mayúsculas en un FS que no las distingue).
+    SameFile,
+}
+
+/// Para qué se resuelve un conflicto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Copy,
+    Move,
+    Link,
+    /// Algo nuevo que sale de un temporal (extraer, comprimir, descargar, datos soltados).
+    Create,
+}
+
+/// Borra un temporal al salir de su ámbito, salvo que se desarme.
+pub(crate) struct TmpFile(pub(crate) Option<PathBuf>);
+
+impl TmpFile {
+    pub(crate) fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TmpFile {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+/// Borra una carpeta temporal entera al salir de su ámbito (no sigue enlaces).
+pub(crate) struct TmpDir(pub(crate) PathBuf);
+
+impl Drop for TmpDir {
+    fn drop(&mut self) {
+        if fs::symlink_metadata(&self.0).is_ok() {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+pub(crate) struct Run<'a> {
+    pub(crate) cfg: &'a OpsConfig,
+    pub(crate) ctl: &'a Ctl,
+    out: &'a EventSink,
+    pub(crate) view: JobView,
+    last_emit: Option<Instant>,
+    speed_at: Instant,
+    speed_bytes: u64,
+    /// Respuesta de "aplicar a todos".
+    sticky: Option<ConflictAnswer>,
+    pub(crate) journal: Vec<UndoOp>,
+    pub(crate) created: Vec<PathBuf>,
+    failed: Vec<(PathBuf, FsError)>,
+    /// Mayor que 0: no se puede cancelar (deshaciendo lo del elemento en curso, borrando el
+    /// origen de un movimiento ya copiado).
+    shield: u32,
+    tmp_counter: u64,
+    buf: Vec<u8>,
+    /// Carpetas que creó este trabajo (o el que se deshace): al deshacer se les puede devolver
+    /// el permiso de escritura un momento para borrar lo de adentro (copias de solo lectura).
+    ours: HashSet<PathBuf>,
+}
+
+impl<'a> Run<'a> {
+    pub(crate) fn new(cfg: &'a OpsConfig, ctl: &'a Ctl, out: &'a EventSink, view: JobView) -> Self {
+        Run {
+            cfg,
+            ctl,
+            out,
+            view,
+            last_emit: None,
+            speed_at: Instant::now(),
+            speed_bytes: 0,
+            sticky: None,
+            journal: Vec::new(),
+            created: Vec::new(),
+            failed: Vec::new(),
+            shield: 0,
+            tmp_counter: 0,
+            buf: Vec::new(),
+            ours: HashSet::new(),
+        }
+    }
+
+    pub(crate) fn into_journal(self) -> Vec<UndoOp> {
+        self.journal
+    }
+
+    pub(crate) fn exec(&mut self, work: Work) -> JobResult {
+        let r = match work {
+            Work::Spec(spec) => self.spec(spec),
+            Work::Undo(ops) => self.undo_all(ops),
+        };
+        self.view.current = None;
+        self.emit(true);
+        let failed = std::mem::take(&mut self.failed);
+        let created = std::mem::take(&mut self.created);
+        match r {
+            Err(Fail::Cancel) => JobResult::Cancelled,
+            Err(Fail::Err(_, e)) if created.is_empty() && failed.is_empty() => JobResult::Failed(e),
+            Err(Fail::Err(p, e)) => {
+                let mut failed = failed;
+                failed.push((p, e));
+                JobResult::Partial { created, failed }
+            }
+            Ok(()) if failed.is_empty() => JobResult::Done { created },
+            Ok(()) if created.is_empty() && failed.len() == 1 => {
+                JobResult::Failed(failed.into_iter().next().map(|(_, e)| e).unwrap_or(FsError::Cancelled))
+            }
+            Ok(()) => JobResult::Partial { created, failed },
+        }
+    }
+
+    fn spec(&mut self, spec: JobSpec) -> R {
+        match spec {
+            JobSpec::Copy { sources, dest } => self.transfer(sources, &dest, Mode::Copy),
+            JobSpec::Move { sources, dest } => self.transfer(sources, &dest, Mode::Move),
+            JobSpec::Link { sources, dest } => self.link(sources, &dest),
+            JobSpec::Delete { paths } => self.delete(paths),
+            JobSpec::Rename { from, to } => self.rename_many(vec![(from, to)]),
+            JobSpec::RenameMany { pairs } => self.rename_many(pairs),
+            JobSpec::Mkdir { path } => self.mkdir(&path),
+            JobSpec::Touch { path, template } => self.touch(&path, template.as_deref()),
+            JobSpec::Extract { archive, dest } => self.extract(&archive, &dest),
+            JobSpec::Compress { sources, dest } => self.compress(sources, &dest),
+            JobSpec::Chmod { paths, mode, recursive } => self.chmod(paths, mode, recursive),
+            JobSpec::Download { url, dest } => self.download(&url, &dest),
+            JobSpec::WriteData { bytes, name, dest } => self.write_data(&bytes, &name, &dest),
+            JobSpec::Trash { .. } | JobSpec::Restore { .. } | JobSpec::DeleteFromTrash { .. } | JobSpec::EmptyTrash => {
+                Err(other(Path::new(""), "la papelera la atiende nido-trash"))
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- progreso y control
+
+    pub(crate) fn check(&self) -> R {
+        if self.shield == 0 && self.ctl.is_cancelled() { Err(Fail::Cancel) } else { Ok(()) }
+    }
+
+    /// Manda `JobProgress`, como mucho una vez por `progress_interval` salvo que `force`.
+    pub(crate) fn emit(&mut self, force: bool) {
+        let now = Instant::now();
+        if !force && self.last_emit.is_some_and(|t| now.duration_since(t) < self.cfg.progress_interval) {
+            return;
+        }
+        let dt = now.duration_since(self.speed_at);
+        if dt >= Duration::from_millis(50) && self.view.done_bytes >= self.speed_bytes {
+            let inst = ((self.view.done_bytes - self.speed_bytes) as f64 / dt.as_secs_f64()) as u64;
+            self.view.speed = Some(match self.view.speed {
+                // Promedio móvil: 70 % lo anterior, 30 % lo último.
+                Some(s) if s > 0 => ((s as f64) * 0.7 + (inst as f64) * 0.3) as u64,
+                _ => inst,
+            });
+            self.speed_at = now;
+            self.speed_bytes = self.view.done_bytes;
+        }
+        self.last_emit = Some(now);
+        self.out.send(Event::JobProgress(self.view.clone()));
+    }
+
+    pub(crate) fn set_totals(&mut self, items: u64, bytes: Option<u64>) {
+        self.view.total_items = Some(items);
+        self.view.total_bytes = bytes;
+        self.emit(true);
+    }
+
+    pub(crate) fn add_bytes(&mut self, n: u64) {
+        self.view.done_bytes += n;
+        if let Some(t) = self.view.total_bytes
+            && self.view.done_bytes > t
+        {
+            self.view.total_bytes = Some(self.view.done_bytes);
+        }
+        self.emit(false);
+    }
+
+    pub(crate) fn add_item(&mut self) {
+        self.view.done_items += 1;
+        if let Some(t) = self.view.total_items
+            && self.view.done_items > t
+        {
+            self.view.total_items = Some(self.view.done_items);
+        }
+        self.emit(false);
+    }
+
+    /// Un error de un elemento se anota y se sigue; cancelar se propaga.
+    fn soft(&mut self, r: R) -> R {
+        match r {
+            Err(Fail::Err(p, e)) => {
+                self.failed.push((p, e));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    pub(crate) fn temp(&mut self, dst: &Path) -> PathBuf {
+        self.tmp_counter += 1;
+        names::temp_for(dst, self.view.id, self.tmp_counter)
+    }
+
+    /// Corre `f` sobre cada elemento de primer nivel. Si cancelan a mitad de uno, se deshace
+    /// lo que ya se había hecho de ese elemento y se devuelve `Fail::Cancel`.
+    pub(crate) fn top<T>(&mut self, items: Vec<T>, mut f: impl FnMut(&mut Self, T) -> R<Option<PathBuf>>) -> R {
+        for it in items {
+            self.check()?;
+            let mark = self.journal.len();
+            match f(self, it) {
+                Ok(Some(p)) => self.created.push(p),
+                Ok(None) => {}
+                Err(Fail::Err(p, e)) => self.failed.push((p, e)),
+                Err(Fail::Cancel) => {
+                    self.rollback(mark);
+                    return Err(Fail::Cancel);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Cuenta elementos y bytes de un árbol (sin seguir enlaces).
+    fn measure(&mut self, p: &Path, m: &Metadata, acc: &mut (u64, u64)) -> R {
+        self.check()?;
+        acc.0 += 1;
+        if m.is_dir() {
+            if let Ok(rd) = fs::read_dir(p) {
+                for e in rd.flatten() {
+                    // `DirEntry::metadata` no sigue enlaces.
+                    if let Ok(cm) = e.metadata() {
+                        self.measure(&e.path(), &cm, acc)?;
+                    }
+                }
+            }
+        } else if m.is_file() {
+            acc.1 += m.len();
+        }
+        Ok(())
+    }
+
+    /// Lo que se salta cuenta como hecho, para que la barra llegue al final.
+    fn skip(&mut self, src: &Path, sm: &Metadata, deep: bool) {
+        if deep && sm.is_dir() {
+            let mut acc = (0, 0);
+            let _ = self.measure(src, sm, &mut acc);
+            self.view.done_items += acc.0.saturating_sub(1);
+            self.add_bytes(acc.1);
+        } else if sm.is_file() {
+            self.add_bytes(sm.len());
+        }
+        self.add_item();
+    }
+
+    // ---------------------------------------------------------------- conflictos
+
+    /// Decide dónde va `src` si se pone en `dst`. `None` = saltarlo.
+    pub(crate) fn resolve(
+        &mut self,
+        src: &Path,
+        smeta: Option<&Metadata>,
+        mut dst: PathBuf,
+        mode: Mode,
+    ) -> R<Option<(PathBuf, Place)>> {
+        let src_is_dir = smeta.is_some_and(Metadata::is_dir);
+        loop {
+            let dmeta = match fs::symlink_metadata(&dst) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Some((dst, Place::New))),
+                Err(e) => return Err(io_fail(&e, &dst)),
+                Ok(m) => m,
+            };
+            if let Some(sm) = smeta
+                && sm.dev() == dmeta.dev()
+                && sm.ino() == dmeta.ino()
+            {
+                return match mode {
+                    // Copiar algo sobre sí mismo (pegar en la misma carpeta) = duplicar.
+                    Mode::Copy | Mode::Link => {
+                        let d = names::free_name(&dst, src_is_dir).map_err(|e| Fail::Err(dst.clone(), e))?;
+                        Ok(Some((d, Place::New)))
+                    }
+                    _ if dst.as_path() != src => Ok(Some((dst, Place::SameFile))),
+                    _ => Ok(None),
+                };
+            }
+            let both_dirs = src_is_dir && dmeta.is_dir() && mode != Mode::Link;
+            let sticky = self.sticky.clone().filter(|a| both_dirs || *a != ConflictAnswer::Merge);
+            let answer = match sticky {
+                Some(a) => a,
+                None => {
+                    let (a, all) = self.ask(src, smeta, &dst, &dmeta, both_dirs)?;
+                    if all {
+                        self.sticky = Some(match &a {
+                            // Un nombre concreto no sirve para todos: el resto se queda con los dos.
+                            ConflictAnswer::RenameTo(_) => ConflictAnswer::KeepBoth,
+                            a => a.clone(),
+                        });
+                    }
+                    a
+                }
+            };
+            match answer {
+                ConflictAnswer::Replace if both_dirs => return Ok(Some((dst, Place::Merge))),
+                ConflictAnswer::Replace => {
+                    if src.starts_with(&dst) {
+                        return Err(Fail::Err(src.into(), FsError::IntoItself));
+                    }
+                    return Ok(Some((dst, Place::Replace)));
+                }
+                ConflictAnswer::Merge if both_dirs => return Ok(Some((dst, Place::Merge))),
+                // Fusionar no aplica si no son dos carpetas: se vuelve a preguntar.
+                ConflictAnswer::Merge => continue,
+                ConflictAnswer::Skip => return Ok(None),
+                ConflictAnswer::KeepBoth => {
+                    let d = names::free_name(&dst, src_is_dir).map_err(|e| Fail::Err(dst.clone(), e))?;
+                    return Ok(Some((d, Place::New)));
+                }
+                ConflictAnswer::RenameTo(n) => {
+                    names::valid_name(OsStr::new(&n)).map_err(|e| Fail::Err(dst.clone(), e))?;
+                    dst = dst.with_file_name(n);
+                }
+                ConflictAnswer::Cancel => return Err(Fail::Cancel),
+            }
+        }
+    }
+
+    fn ask(
+        &mut self,
+        src: &Path,
+        smeta: Option<&Metadata>,
+        dst: &Path,
+        dmeta: &Metadata,
+        both_dirs: bool,
+    ) -> R<(ConflictAnswer, bool)> {
+        let conflict = Conflict {
+            src: src.into(),
+            dst: dst.into(),
+            src_entry: smeta.map(|m| entry_of(src, m)),
+            dst_entry: Some(entry_of(dst, dmeta)),
+            both_dirs,
+        };
+        self.view.waiting = true;
+        let out = self.out;
+        let job = self.view.id;
+        let r = self.ctl.wait_answer(|| out.send(Event::JobConflict { job, conflict }));
+        self.view.waiting = false;
+        match r {
+            Some(a) => {
+                self.emit(true);
+                Ok(a)
+            }
+            None => Err(Fail::Cancel),
+        }
+    }
+
+    // ---------------------------------------------------------------- copiar
+
+    pub(crate) fn copy_entry(&mut self, src: &Path, sm: &Metadata, dst: &Path, place: Place) -> R {
+        self.check()?;
+        self.view.current = Some(src.into());
+        let ft = sm.file_type();
+        if ft.is_dir() {
+            let made = place != Place::Merge;
+            if made {
+                if place == Place::Replace {
+                    self.clear_dst(dst)?;
+                }
+                // 0700 mientras se llena; los permisos de verdad se ponen al final.
+                DirBuilder::new().mode(0o700).create(dst).map_err(|e| io_fail(&e, dst))?;
+                self.journal.push(UndoOp::Created(dst.into()));
+            }
+            self.add_item();
+            let rd = fs::read_dir(src).map_err(|e| io_fail(&e, src))?;
+            for ent in rd {
+                let ent = match ent {
+                    Ok(e) => e,
+                    Err(e) => {
+                        self.failed.push((src.into(), FsError::from_io(&e, src)));
+                        continue;
+                    }
+                };
+                let cs = ent.path();
+                let cm = match fs::symlink_metadata(&cs) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        self.failed.push((cs.clone(), FsError::from_io(&e, &cs)));
+                        continue;
+                    }
+                };
+                let cd = dst.join(ent.file_name());
+                let r = if made { Ok(Some((cd, Place::New))) } else { self.resolve(&cs, Some(&cm), cd, Mode::Copy) };
+                let r = match r {
+                    Ok(Some((d, p))) => self.copy_entry(&cs, &cm, &d, p),
+                    Ok(None) => {
+                        self.skip(&cs, &cm, true);
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                };
+                self.soft(r)?;
+            }
+            if made && let Err(e) = apply_meta(dst, sm) {
+                log::warn!("ops: no se pudieron poner permisos/fechas a {}: {e}", dst.display());
+            }
+            Ok(())
+        } else if ft.is_symlink() {
+            let target = fs::read_link(src).map_err(|e| io_fail(&e, src))?;
+            let tmp = self.temp(dst);
+            std::os::unix::fs::symlink(&target, &tmp).map_err(|e| io_fail(&e, dst))?;
+            let _ = set_symlink_times(&tmp, sm);
+            self.finalize(&tmp, dst, place)?;
+            if place == Place::New {
+                self.journal.push(UndoOp::Created(dst.into()));
+            }
+            self.add_item();
+            Ok(())
+        } else if ft.is_file() {
+            self.copy_file(src, sm, dst, place, true)?;
+            self.add_item();
+            Ok(())
+        } else {
+            Err(other(src, format!("{}: no se copian sockets, FIFOs ni dispositivos", src.display())))
+        }
+    }
+
+    /// Copia un archivo regular a un temporal junto al destino y lo renombra al final.
+    pub(crate) fn copy_file(&mut self, src: &Path, sm: &Metadata, dst: &Path, place: Place, keep_times: bool) -> R {
+        let mut input = File::open(src).map_err(|e| io_fail(&e, src))?;
+        let tmp = self.temp(dst);
+        let mut output =
+            OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| io_fail(&e, dst))?;
+        let mut guard = TmpFile(Some(tmp.clone()));
+        self.pump(&mut input, &mut output, src, dst)?;
+        // Sin setuid/setgid: no se conserva el dueño, así que tampoco esos bits.
+        output.set_permissions(Permissions::from_mode(sm.mode() & 0o1777)).map_err(|e| io_fail(&e, dst))?;
+        if keep_times {
+            output.set_times(times_of(sm)).map_err(|e| io_fail(&e, dst))?;
+        }
+        drop(output);
+        self.finalize(&tmp, dst, place)?;
+        guard.disarm();
+        if place == Place::New {
+            self.journal.push(UndoOp::Created(dst.into()));
+        }
+        Ok(())
+    }
+
+    /// Pasa los bytes en bloques de `CHUNK`: `copy_file_range` si se puede, si no read/write.
+    fn pump(&mut self, input: &mut File, output: &mut File, src: &Path, dst: &Path) -> R {
+        let mut cfr = true;
+        let mut copied = 0u64;
+        loop {
+            self.check()?;
+            let n = if cfr {
+                match copy_range(input, output, CHUNK) {
+                    // Algunos FS (procfs, sysfs) dicen tamaño 0 pero sí tienen datos.
+                    Ok(0) if copied == 0 => {
+                        cfr = false;
+                        continue;
+                    }
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e)
+                        if matches!(
+                            e.raw_os_error(),
+                            Some(libc::EXDEV | libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP | libc::EPERM)
+                        ) =>
+                    {
+                        cfr = false;
+                        continue;
+                    }
+                    Err(e) => return Err(io_fail(&e, src)),
+                }
+            } else {
+                if self.buf.is_empty() {
+                    self.buf = vec![0; CHUNK];
+                }
+                let n = match input.read(&mut self.buf) {
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(io_fail(&e, src)),
+                };
+                output.write_all(&self.buf[..n]).map_err(|e| io_fail(&e, dst))?;
+                n
+            };
+            if n == 0 {
+                return Ok(());
+            }
+            copied += n as u64;
+            self.add_bytes(n as u64);
+            if let Some(p) = self.cfg.chunk_pause {
+                std::thread::sleep(p);
+            }
+        }
+    }
+
+    /// Pone el temporal en su lugar. Si falla, borra el temporal.
+    pub(crate) fn finalize(&mut self, tmp: &Path, dst: &Path, place: Place) -> R {
+        let r = match place {
+            Place::Replace => {
+                if fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) {
+                    self.shield += 1;
+                    let r = self.remove_tree(dst, false);
+                    self.shield -= 1;
+                    if let Err(e) = r {
+                        let _ = fs::remove_file(tmp);
+                        return Err(e);
+                    }
+                }
+                fs::rename(tmp, dst)
+            }
+            _ => rename_noreplace(tmp, dst),
+        };
+        if let Err(e) = r {
+            let _ = fs::remove_file(tmp);
+            return Err(io_fail(&e, dst));
+        }
+        Ok(())
+    }
+
+    /// Antes de reemplazar algo de otro tipo (carpeta por archivo o al revés), se quita.
+    fn clear_dst(&mut self, dst: &Path) -> R {
+        match fs::symlink_metadata(dst) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io_fail(&e, dst)),
+            Ok(m) if m.is_dir() => {
+                self.shield += 1;
+                let r = self.remove_tree(dst, false);
+                self.shield -= 1;
+                r
+            }
+            Ok(_) => fs::remove_file(dst).map_err(|e| io_fail(&e, dst)),
+        }
+    }
+
+    // ---------------------------------------------------------------- mover y borrar
+
+    pub(crate) fn move_entry(&mut self, src: &Path, sm: &Metadata, dst: &Path, place: Place) -> R {
+        self.check()?;
+        self.view.current = Some(src.into());
+        match place {
+            Place::Merge => {
+                let rd = fs::read_dir(src).map_err(|e| io_fail(&e, src))?;
+                for ent in rd {
+                    let ent = match ent {
+                        Ok(e) => e,
+                        Err(e) => {
+                            self.failed.push((src.into(), FsError::from_io(&e, src)));
+                            continue;
+                        }
+                    };
+                    let cs = ent.path();
+                    let cm = match fs::symlink_metadata(&cs) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            self.failed.push((cs.clone(), FsError::from_io(&e, &cs)));
+                            continue;
+                        }
+                    };
+                    let r = match self.resolve(&cs, Some(&cm), dst.join(ent.file_name()), Mode::Move) {
+                        Ok(Some((d, p))) => self.move_entry(&cs, &cm, &d, p),
+                        Ok(None) => {
+                            self.skip(&cs, &cm, false);
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
+                    };
+                    self.soft(r)?;
+                }
+                // Si quedó vacía (no se saltó nada), la carpeta de origen sobra.
+                if fs::remove_dir(src).is_ok() {
+                    self.journal.push(UndoOp::RemovedDir { path: src.into(), mode: sm.mode() & 0o7777 });
+                }
+                self.add_item();
+                Ok(())
+            }
+            Place::SameFile => {
+                fs::rename(src, dst).map_err(|e| io_fail(&e, src))?;
+                self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                self.add_item();
+                Ok(())
+            }
+            Place::New | Place::Replace => {
+                if sm.is_dir() && dst.starts_with(src) {
+                    return Err(Fail::Err(src.into(), FsError::IntoItself));
+                }
+                if place == Place::Replace && fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir() != sm.is_dir()) {
+                    self.clear_dst(dst)?;
+                }
+                let r = if place == Place::New { rename_noreplace(src, dst) } else { fs::rename(src, dst) };
+                match r {
+                    Ok(()) => {
+                        self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                        self.add_item();
+                        Ok(())
+                    }
+                    Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+                        // Otro sistema de archivos: copiar entero y después borrar el origen.
+                        let mark = self.journal.len();
+                        let fails = self.failed.len();
+                        self.copy_entry(src, sm, dst, place)?;
+                        if self.failed.len() != fails {
+                            // Algo no se pudo copiar: el origen queda entero y lo copiado, en el diario.
+                            return Ok(());
+                        }
+                        self.journal.truncate(mark);
+                        self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                        self.shield += 1;
+                        let r = self.remove_tree(src, false);
+                        self.shield -= 1;
+                        r
+                    }
+                    Err(e) => Err(io_fail(&e, src)),
+                }
+            }
+        }
+    }
+
+    /// Borra un árbol sin seguir enlaces. Los errores de lo de adentro se anotan y se sigue.
+    pub(crate) fn remove_tree(&mut self, p: &Path, count: bool) -> R {
+        self.check()?;
+        let m = fs::symlink_metadata(p).map_err(|e| io_fail(&e, p))?;
+        if m.is_dir() {
+            self.view.current = Some(p.into());
+            let fails = self.failed.len();
+            let rd = fs::read_dir(p).map_err(|e| io_fail(&e, p))?;
+            for ent in rd {
+                let r = match ent {
+                    Ok(ent) => self.remove_tree(&ent.path(), count),
+                    Err(e) => Err(io_fail(&e, p)),
+                };
+                self.soft(r)?;
+            }
+            if self.failed.len() != fails {
+                // Ya se avisó lo que no se pudo borrar; la carpeta no va a estar vacía.
+                return Ok(());
+            }
+            fs::remove_dir(p).map_err(|e| io_fail(&e, p))?;
+        } else {
+            fs::remove_file(p).map_err(|e| io_fail(&e, p))?;
+        }
+        if count {
+            self.add_item();
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- deshacer
+
+    fn undo_all(&mut self, mut ops: Vec<UndoOp>) -> R {
+        self.set_totals(ops.len() as u64, None);
+        self.note_ours(&ops);
+        // Ciclos de renombrado (a→b, b→a): lo que tiene que volver a un nombre que hoy ocupa
+        // otro del mismo diario se aparta antes a un temporal.
+        let tos: HashSet<PathBuf> = ops
+            .iter()
+            .filter_map(|o| match o {
+                UndoOp::Moved { to, .. } => Some(to.clone()),
+                _ => None,
+            })
+            .collect();
+        for op in &mut ops {
+            if let UndoOp::Moved { from, to } = op
+                && from != to
+                && tos.contains(from)
+            {
+                self.tmp_counter += 1;
+                let tmp = names::temp_for(to, self.view.id, self.tmp_counter);
+                if rename_noreplace(to, &tmp).is_ok() {
+                    *to = tmp;
+                }
+            }
+        }
+        for op in ops.into_iter().rev() {
+            self.check()?;
+            let r = self.undo_op(op, false);
+            self.soft(r)?;
+        }
+        Ok(())
+    }
+
+    fn undo_op(&mut self, op: UndoOp, quiet: bool) -> R {
+        match op {
+            UndoOp::Created(p) => {
+                let m = match fs::symlink_metadata(&p) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                    Err(e) => return Err(io_fail(&e, &p)),
+                    Ok(m) => m,
+                };
+                match self.remove_created(&p, m.is_dir()) {
+                    Ok(()) => {}
+                    Err(e) if m.is_dir() && e.raw_os_error() == Some(libc::ENOTEMPTY) => {
+                        return Err(other(&p, format!("{}: tiene archivos nuevos, se deja", p.display())));
+                    }
+                    Err(e) => return Err(io_fail(&e, &p)),
+                }
+                self.add_item();
+                Ok(())
+            }
+            UndoOp::Moved { from, to } => {
+                let m = fs::symlink_metadata(&to).map_err(|e| io_fail(&e, &to))?;
+                if fs::symlink_metadata(&from).is_ok() {
+                    return Err(Fail::Err(from.clone(), FsError::AlreadyExists(from)));
+                }
+                let mark = self.journal.len();
+                let r = self.move_entry(&to, &m, &from, Place::New);
+                if matches!(r, Err(Fail::Cancel)) {
+                    self.rollback(mark);
+                }
+                self.journal.truncate(mark);
+                if r.is_ok() && !quiet {
+                    self.created.push(from);
+                }
+                r
+            }
+            UndoOp::RemovedDir { path, mode } => match DirBuilder::new().mode(mode).create(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+                Err(e) => Err(io_fail(&e, &path)),
+            },
+            UndoOp::Chmod { path, mode } => {
+                fs::set_permissions(&path, Permissions::from_mode(mode)).map_err(|e| io_fail(&e, &path))?;
+                self.add_item();
+                Ok(())
+            }
+        }
+    }
+
+    fn note_ours(&mut self, ops: &[UndoOp]) {
+        for op in ops {
+            if let UndoOp::Created(p) = op {
+                self.ours.insert(p.clone());
+            }
+        }
+    }
+
+    /// Borra algo que creó el trabajo. Si su carpeta también es nuestra y quedó sin permiso de
+    /// escritura (se copió una carpeta de solo lectura), se lo devuelve un momento.
+    fn remove_created(&self, p: &Path, is_dir: bool) -> io::Result<()> {
+        let rm = || if is_dir { fs::remove_dir(p) } else { fs::remove_file(p) };
+        match rm() {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                let Some(parent) = p.parent().filter(|d| self.ours.contains(*d)) else { return Err(e) };
+                let old = fs::symlink_metadata(parent)?.mode() & 0o7777;
+                if old & 0o300 == 0o300 {
+                    return Err(e);
+                }
+                fs::set_permissions(parent, Permissions::from_mode(old | 0o700))?;
+                let r = rm();
+                let _ = fs::set_permissions(parent, Permissions::from_mode(old));
+                r
+            }
+            r => r,
+        }
+    }
+
+    /// Deshace (sin poder cancelar) lo anotado en el diario desde `mark`.
+    fn rollback(&mut self, mark: usize) {
+        let ops = self.journal.split_off(mark);
+        self.note_ours(&ops);
+        let fails = self.failed.len();
+        self.shield += 1;
+        for op in ops.into_iter().rev() {
+            if let Err(Fail::Err(p, e)) = self.undo_op(op, true) {
+                log::warn!("ops: al cancelar no se pudo deshacer {}: {e}", p.display());
+            }
+        }
+        self.shield -= 1;
+        self.failed.truncate(fails);
+        self.journal.truncate(mark);
+    }
+
+    /// Lo que salió de un temporal y se movió a su lugar cuenta como creado (no como movido:
+    /// deshacer debe borrarlo, no devolverlo al temporal).
+    pub(crate) fn adopt(&mut self, mark: usize) {
+        let ops = self.journal.split_off(mark);
+        for op in ops {
+            match op {
+                UndoOp::Moved { to, .. } => self.record_tree(&to),
+                UndoOp::Created(p) => self.journal.push(UndoOp::Created(p)),
+                UndoOp::RemovedDir { .. } | UndoOp::Chmod { .. } => {}
+            }
+        }
+    }
+
+    fn record_tree(&mut self, p: &Path) {
+        self.journal.push(UndoOp::Created(p.into()));
+        if fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+            && let Ok(rd) = fs::read_dir(p)
+        {
+            for e in rd.flatten() {
+                self.record_tree(&e.path());
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- trabajos
+
+    fn dest_dir(dest: &Path) -> R<Metadata> {
+        let dm = fs::metadata(dest).map_err(|e| io_fail(&e, dest))?;
+        if !dm.is_dir() {
+            return Err(Fail::Err(dest.into(), FsError::NotADirectory(dest.into())));
+        }
+        Ok(dm)
+    }
+
+    fn transfer(&mut self, sources: Vec<PathBuf>, dest: &Path, mode: Mode) -> R {
+        let dm = Self::dest_dir(dest)?;
+        let cdest = fs::canonicalize(dest).unwrap_or_else(|_| dest.into());
+        let mut acc = (0, 0);
+        for s in &sources {
+            if let Ok(m) = fs::symlink_metadata(s) {
+                if mode == Mode::Move && m.dev() == dm.dev() {
+                    acc.0 += 1;
+                } else {
+                    self.measure(s, &m, &mut acc)?;
+                }
+            }
+        }
+        self.set_totals(acc.0, Some(acc.1));
+        self.top(sources, |run, src| {
+            let sm = fs::symlink_metadata(&src).map_err(|e| io_fail(&e, &src))?;
+            let name = src
+                .file_name()
+                .ok_or_else(|| Fail::Err(src.clone(), FsError::InvalidName(src.display().to_string())))?;
+            if sm.is_dir() {
+                let cs = fs::canonicalize(&src).unwrap_or_else(|_| src.clone());
+                if cdest.starts_with(&cs) {
+                    return Err(Fail::Err(src.clone(), FsError::IntoItself));
+                }
+            }
+            let deep = !(mode == Mode::Move && sm.dev() == dm.dev());
+            let Some((dst, place)) = run.resolve(&src, Some(&sm), dest.join(name), mode)? else {
+                run.skip(&src, &sm, deep);
+                return Ok(None);
+            };
+            match mode {
+                Mode::Copy => run.copy_entry(&src, &sm, &dst, place)?,
+                _ => run.move_entry(&src, &sm, &dst, place)?,
+            }
+            Ok(Some(dst))
+        })
+    }
+
+    fn link(&mut self, sources: Vec<PathBuf>, dest: &Path) -> R {
+        Self::dest_dir(dest)?;
+        self.set_totals(sources.len() as u64, None);
+        self.top(sources, |run, src| {
+            let abs = std::path::absolute(&src).map_err(|e| io_fail(&e, &src))?;
+            let name = abs
+                .file_name()
+                .ok_or_else(|| Fail::Err(src.clone(), FsError::InvalidName(src.display().to_string())))?;
+            let sm = fs::symlink_metadata(&abs).ok();
+            let Some((dst, place)) = run.resolve(&abs, sm.as_ref(), dest.join(name), Mode::Link)? else {
+                run.add_item();
+                return Ok(None);
+            };
+            let tmp = run.temp(&dst);
+            std::os::unix::fs::symlink(&abs, &tmp).map_err(|e| io_fail(&e, &dst))?;
+            run.finalize(&tmp, &dst, place)?;
+            if place == Place::New {
+                run.journal.push(UndoOp::Created(dst.clone()));
+            }
+            run.add_item();
+            Ok(Some(dst))
+        })
+    }
+
+    fn delete(&mut self, paths: Vec<PathBuf>) -> R {
+        let mut acc = (0, 0);
+        for p in &paths {
+            if let Ok(m) = fs::symlink_metadata(p) {
+                self.measure(p, &m, &mut acc)?;
+            }
+        }
+        self.set_totals(acc.0, None);
+        // Borrar para siempre no va al diario: no se puede deshacer.
+        self.top(paths, |run, p| run.remove_tree(&p, true).map(|()| None))
+    }
+
+    fn rename_many(&mut self, pairs: Vec<(PathBuf, PathBuf)>) -> R {
+        self.set_totals(pairs.len() as u64, None);
+        let froms: HashSet<PathBuf> = pairs.iter().map(|(f, _)| f.clone()).collect();
+        // Fase 1: lo que va a parar sobre el nombre de otro del lote (a→b, b→a) se aparta antes
+        // a un temporal, para que los ciclos funcionen.
+        let mut staged = Vec::with_capacity(pairs.len());
+        for (from, to) in pairs {
+            if to != from && froms.contains(&to) {
+                let tmp = self.temp(&from);
+                match rename_noreplace(&from, &tmp) {
+                    Ok(()) => staged.push((tmp, from, to)),
+                    Err(e) => self.failed.push((from.clone(), FsError::from_io(&e, &from))),
+                }
+            } else {
+                staged.push((from.clone(), from, to));
+            }
+        }
+        let parked: Vec<(PathBuf, PathBuf)> =
+            staged.iter().filter(|(c, o, _)| c != o).map(|(c, o, _)| (c.clone(), o.clone())).collect();
+        let r = self.top(staged, |run, (cur, orig, to)| {
+            let r = run.rename_one(&cur, &orig, &to);
+            if r.is_err() && cur != orig && fs::symlink_metadata(&cur).is_ok() {
+                let _ = rename_noreplace(&cur, &orig);
+            }
+            r
+        });
+        // Lo que quedó apartado (se saltó, falló, o se canceló antes de llegarle) no puede
+        // quedarse escondido en su temporal: vuelve a su nombre, o a uno libre si ya se ocupó.
+        for (tmp, orig) in parked {
+            if fs::symlink_metadata(&tmp).is_err() {
+                continue;
+            }
+            match rename_noreplace(&tmp, &orig) {
+                Ok(()) => {}
+                Err(_) => {
+                    let is_dir = fs::symlink_metadata(&tmp).is_ok_and(|m| m.is_dir());
+                    let moved = names::free_name(&orig, is_dir)
+                        .map_err(|e| io::Error::other(e.to_string()))
+                        .and_then(|free| rename_noreplace(&tmp, &free).map(|()| free));
+                    match moved {
+                        Ok(free) => self.failed.push((
+                            orig.clone(),
+                            FsError::Other(format!(
+                                "{}: su nombre ya estaba ocupado, quedó como {}",
+                                orig.display(),
+                                free.display()
+                            )),
+                        )),
+                        Err(e) => {
+                            log::warn!("ops: {} quedó en {}: {e}", orig.display(), tmp.display());
+                            self.failed.push((tmp.clone(), FsError::from_io(&e, &tmp)));
+                        }
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    fn rename_one(&mut self, cur: &Path, orig: &Path, to: &Path) -> R<Option<PathBuf>> {
+        if to == orig {
+            self.add_item();
+            return Ok(None);
+        }
+        let name =
+            to.file_name().ok_or_else(|| Fail::Err(to.into(), FsError::InvalidName(to.display().to_string())))?;
+        names::valid_name(name).map_err(|e| Fail::Err(to.into(), e))?;
+        let sm = fs::symlink_metadata(cur).map_err(|e| io_fail(&e, orig))?;
+        if sm.is_dir() && to.starts_with(orig) {
+            return Err(Fail::Err(orig.into(), FsError::IntoItself));
+        }
+        let Some((dst, place)) = self.resolve(cur, Some(&sm), to.into(), Mode::Move)? else {
+            self.add_item();
+            return Ok(None);
+        };
+        let mark = self.journal.len();
+        self.move_entry(cur, &sm, &dst, place)?;
+        // El diario debe hablar del nombre original, no del temporal de la fase 1.
+        for op in &mut self.journal[mark..] {
+            if let UndoOp::Moved { from, .. } = op
+                && from == cur
+            {
+                *from = orig.into();
+            }
+        }
+        Ok(Some(dst))
+    }
+
+    fn mkdir(&mut self, path: &Path) -> R {
+        let name = path.file_name().unwrap_or_default();
+        names::valid_name(name).map_err(|e| Fail::Err(path.into(), e))?;
+        self.set_totals(1, None);
+        DirBuilder::new().create(path).map_err(|e| io_fail(&e, path))?;
+        self.journal.push(UndoOp::Created(path.into()));
+        self.created.push(path.into());
+        self.add_item();
+        Ok(())
+    }
+
+    fn touch(&mut self, path: &Path, template: Option<&Path>) -> R {
+        let name = path.file_name().unwrap_or_default();
+        names::valid_name(name).map_err(|e| Fail::Err(path.into(), e))?;
+        self.set_totals(1, None);
+        match template {
+            None => {
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o666)
+                    .open(path)
+                    .map_err(|e| io_fail(&e, path))?;
+                self.journal.push(UndoOp::Created(path.into()));
+            }
+            Some(t) => {
+                let tm = fs::metadata(t).map_err(|e| io_fail(&e, t))?;
+                if !tm.is_file() {
+                    return Err(other(t, format!("{}: la plantilla no es un archivo", t.display())));
+                }
+                if fs::symlink_metadata(path).is_ok() {
+                    return Err(Fail::Err(path.into(), FsError::AlreadyExists(path.into())));
+                }
+                // Con el contenido y los permisos de la plantilla, pero con fecha de ahora.
+                self.copy_file(t, &tm, path, Place::New, false)?;
+            }
+        }
+        self.created.push(path.into());
+        self.add_item();
+        Ok(())
+    }
+
+    fn chmod(&mut self, paths: Vec<PathBuf>, mode: u32, recursive: bool) -> R {
+        let mut acc = (0, 0);
+        for p in &paths {
+            match fs::symlink_metadata(p) {
+                Ok(m) if recursive => self.measure(p, &m, &mut acc)?,
+                _ => acc.0 += 1,
+            }
+        }
+        self.set_totals(acc.0, None);
+        self.top(paths, |run, p| run.chmod_one(&p, mode, recursive, true).map(|()| None))
+    }
+
+    /// Lo de primer nivel recibe `mode` tal cual. Dentro, al ser recursivo: los archivos reciben
+    /// `mode` y las carpetas además `x` donde haya `r`, para que se puedan seguir abriendo.
+    /// Los enlaces simbólicos no se tocan (`chmod` seguiría el enlace).
+    fn chmod_one(&mut self, p: &Path, mode: u32, recursive: bool, top: bool) -> R {
+        self.check()?;
+        let m = fs::symlink_metadata(p).map_err(|e| io_fail(&e, p))?;
+        if m.file_type().is_symlink() {
+            self.add_item();
+            return Ok(());
+        }
+        if recursive && m.is_dir() {
+            let rd = fs::read_dir(p).map_err(|e| io_fail(&e, p))?;
+            for e in rd {
+                let r = match e {
+                    Ok(e) => self.chmod_one(&e.path(), mode, true, false),
+                    Err(e) => Err(io_fail(&e, p)),
+                };
+                self.soft(r)?;
+            }
+        }
+        let new = if top || !m.is_dir() { mode & 0o7777 } else { (mode | ((mode & 0o444) >> 2)) & 0o7777 };
+        let old = m.mode() & 0o7777;
+        if old != new {
+            fs::set_permissions(p, Permissions::from_mode(new)).map_err(|e| io_fail(&e, p))?;
+            self.journal.push(UndoOp::Chmod { path: p.into(), mode: old });
+        }
+        self.add_item();
+        Ok(())
+    }
+
+    fn write_data(&mut self, bytes: &[u8], name: &str, dest: &Path) -> R {
+        names::valid_name(OsStr::new(name)).map_err(|e| Fail::Err(dest.join(name), e))?;
+        Self::dest_dir(dest)?;
+        self.set_totals(1, Some(bytes.len() as u64));
+        let Some((dst, place)) = self.resolve(Path::new(name), None, dest.join(name), Mode::Create)? else {
+            return Ok(());
+        };
+        let tmp = self.temp(&dst);
+        let mut f =
+            OpenOptions::new().write(true).create_new(true).mode(0o666).open(&tmp).map_err(|e| io_fail(&e, &dst))?;
+        let mut guard = TmpFile(Some(tmp.clone()));
+        for chunk in bytes.chunks(CHUNK) {
+            self.check()?;
+            f.write_all(chunk).map_err(|e| io_fail(&e, &dst))?;
+            self.add_bytes(chunk.len() as u64);
+        }
+        drop(f);
+        self.finalize(&tmp, &dst, place)?;
+        guard.disarm();
+        if place == Place::New {
+            self.journal.push(UndoOp::Created(dst.clone()));
+        }
+        self.created.push(dst);
+        self.add_item();
+        Ok(())
+    }
+}
+
+// -------------------------------------------------------------------- ayudas de sistema
+
+fn times_of(m: &Metadata) -> FileTimes {
+    let mut t = FileTimes::new();
+    if let Ok(a) = m.accessed() {
+        t = t.set_accessed(a);
+    }
+    if let Ok(mt) = m.modified() {
+        t = t.set_modified(mt);
+    }
+    t
+}
+
+/// Permisos y fechas de `sm` a una carpeta ya llena.
+fn apply_meta(dst: &Path, sm: &Metadata) -> io::Result<()> {
+    File::open(dst)?.set_times(times_of(sm))?;
+    fs::set_permissions(dst, Permissions::from_mode(sm.mode() & 0o1777))
+}
+
+fn cpath(p: &Path) -> io::Result<CString> {
+    Ok(CString::new(p.as_os_str().as_bytes())?)
+}
+
+/// Fechas de un enlace simbólico (no de lo que apunta).
+fn set_symlink_times(p: &Path, sm: &Metadata) -> io::Result<()> {
+    let c = cpath(p)?;
+    let ts = [
+        libc::timespec { tv_sec: sm.atime() as libc::time_t, tv_nsec: sm.atime_nsec() as _ },
+        libc::timespec { tv_sec: sm.mtime() as libc::time_t, tv_nsec: sm.mtime_nsec() as _ },
+    ];
+    // SAFETY: `c` es una cadena C válida y `ts` un arreglo de dos timespec, como pide utimensat.
+    let r = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), ts.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
+    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+fn copy_range(input: &File, output: &File, len: usize) -> io::Result<usize> {
+    // SAFETY: los dos descriptores están abiertos mientras dure la llamada; offsets nulos =
+    // usar y avanzar la posición de cada archivo.
+    let r = unsafe {
+        libc::copy_file_range(input.as_raw_fd(), std::ptr::null_mut(), output.as_raw_fd(), std::ptr::null_mut(), len, 0)
+    };
+    if r < 0 { Err(io::Error::last_os_error()) } else { Ok(r as usize) }
+}
+
+/// `rename(2)` que nunca pisa: falla con `AlreadyExists` si el destino existe. Si el sistema de
+/// archivos no soporta `RENAME_NOREPLACE`, comprueba y renombra (con una ventana mínima).
+pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    let f = cpath(from)?;
+    let t = cpath(to)?;
+    // SAFETY: dos cadenas C válidas; AT_FDCWD = rutas relativas al directorio actual.
+    let r = unsafe { libc::renameat2(libc::AT_FDCWD, f.as_ptr(), libc::AT_FDCWD, t.as_ptr(), libc::RENAME_NOREPLACE) };
+    if r == 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS) => {
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            }
+            fs::rename(from, to)
+        }
+        _ => Err(e),
+    }
+}
+
+/// Una `Entry` para el diálogo de conflicto.
+fn entry_of(path: &Path, m: &Metadata) -> Entry {
+    let ft = m.file_type();
+    let kind = if ft.is_dir() {
+        EntryKind::Dir
+    } else if ft.is_file() {
+        EntryKind::File
+    } else if ft.is_symlink() {
+        let target = fs::read_link(path).unwrap_or_default();
+        let tk = fs::metadata(path).ok().map(|t| {
+            Box::new(if t.is_dir() {
+                EntryKind::Dir
+            } else if t.is_file() {
+                EntryKind::File
+            } else {
+                EntryKind::Other
+            })
+        });
+        let broken = tk.is_none();
+        EntryKind::Symlink { target, target_kind: tk, broken }
+    } else {
+        EntryKind::Other
+    };
+    let name = path.file_name().map(OsStr::to_owned).unwrap_or_default();
+    Entry {
+        id: EntryId::fresh(),
+        hidden: name.as_bytes().first() == Some(&b'.'),
+        name,
+        path: path.into(),
+        size: (!ft.is_dir()).then_some(m.len()),
+        mtime: m.modified().ok(),
+        mode: m.mode(),
+        kind,
+        mime: None,
+        trash: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn primer_nivel_del_diario() {
+        let ops = vec![
+            UndoOp::Created("/d/a".into()),
+            UndoOp::Created("/d/a/x".into()),
+            UndoOp::Created("/d/a/y".into()),
+            UndoOp::Moved { from: "/o/b".into(), to: "/d/b".into() },
+            UndoOp::RemovedDir { path: "/o".into(), mode: 0o755 },
+        ];
+        assert_eq!(top_level(&ops), [Path::new("/d/a"), Path::new("/d/b")]);
+    }
+}

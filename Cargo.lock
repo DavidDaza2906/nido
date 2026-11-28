@@ -229,6 +229,8 @@ dependencies = [
 name = "nido-ops"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "log",
  "nido-core",
 ]
 

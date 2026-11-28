@@ -1,0 +1,224 @@
+//! Nombres: temporales, nombres libres (`foto (2).jpg`), validación y extensiones de archivos
+//! comprimidos.
+
+use nido_core::{FsError, JobId};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+
+/// Extensiones dobles que se tratan como una sola al buscar un nombre libre o la raíz.
+const DOUBLE_EXT: &[&str] = &[".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar.lzma", ".tar.Z"];
+
+/// Extensiones de archivos comprimidos (de la más larga a la más corta), para la raíz al extraer.
+const ARCHIVE_EXT: &[&str] = &[
+    ".tar.gz",
+    ".tar.xz",
+    ".tar.bz2",
+    ".tar.zst",
+    ".tar.lz",
+    ".tar.lzma",
+    ".tar.Z",
+    ".tgz",
+    ".txz",
+    ".tbz2",
+    ".tbz",
+    ".tzst",
+    ".tar",
+    ".zip",
+    ".7z",
+    ".rar",
+    ".iso",
+    ".cpio",
+    ".jar",
+    ".deb",
+    ".rpm",
+    ".gz",
+    ".xz",
+    ".bz2",
+    ".zst",
+];
+
+/// Ruta temporal junto a `dst` donde se escribe antes del `rename` final:
+/// `.nombre.<id>.nido-part`. Si el nombre es muy largo, `.nido-part-<id>-<n>`.
+pub(crate) fn temp_for(dst: &Path, job: JobId, n: u64) -> PathBuf {
+    let parent = dst.parent().unwrap_or(Path::new("."));
+    let name = dst.file_name().map(OsStr::as_bytes).unwrap_or(b"");
+    let suffix = format!(".{:x}-{n}.nido-part", job.0);
+    let mut out = Vec::with_capacity(name.len() + suffix.len() + 1);
+    if name.len() + suffix.len() < 250 {
+        out.push(b'.');
+        out.extend_from_slice(name);
+        out.extend_from_slice(suffix.as_bytes());
+    } else {
+        out.extend_from_slice(format!(".nido-part-{:x}-{n}", job.0).as_bytes());
+    }
+    parent.join(OsString::from_vec(out))
+}
+
+/// Separa `foto.jpg` en (`foto`, `.jpg`). Las carpetas y los archivos ocultos sin extensión no
+/// se separan; `a.tar.gz` da (`a`, `.tar.gz`).
+fn split_ext(name: &[u8], is_dir: bool) -> (&[u8], &[u8]) {
+    if is_dir {
+        return (name, b"");
+    }
+    for d in DOUBLE_EXT {
+        let d = d.as_bytes();
+        if name.len() > d.len() && name.ends_with(d) {
+            let cut = name.len() - d.len();
+            return (&name[..cut], &name[cut..]);
+        }
+    }
+    match name.iter().rposition(|&b| b == b'.') {
+        Some(0) | None => (name, b""),
+        Some(i) => (&name[..i], &name[i..]),
+    }
+}
+
+/// Quita un ` (n)` final: `foto (3)` → (`foto`, 3).
+fn split_counter(stem: &[u8]) -> (&[u8], u64) {
+    if stem.ends_with(b")")
+        && let Some(open) = stem.iter().rposition(|&b| b == b'(')
+        && open >= 1
+        && stem[open - 1] == b' '
+    {
+        let digits = &stem[open + 1..stem.len() - 1];
+        if !digits.is_empty()
+            && digits.iter().all(u8::is_ascii_digit)
+            && let Ok(n) = std::str::from_utf8(digits).unwrap_or("x").parse::<u64>()
+        {
+            return (&stem[..open - 1], n);
+        }
+    }
+    (stem, 1)
+}
+
+/// Un nombre libre junto a `dst`: `foto.jpg` → `foto (2).jpg`, `foto (2).jpg` → `foto (3).jpg`.
+pub(crate) fn free_name(dst: &Path, is_dir: bool) -> Result<PathBuf, FsError> {
+    let parent = dst.parent().unwrap_or(Path::new("."));
+    let name = dst.file_name().map(OsStr::as_bytes).unwrap_or(b"");
+    let (stem, ext) = split_ext(name, is_dir);
+    let (base, start) = split_counter(stem);
+    for n in start + 1..start + 10_000 {
+        let mut v = Vec::with_capacity(name.len() + 8);
+        v.extend_from_slice(base);
+        v.extend_from_slice(format!(" ({n})").as_bytes());
+        v.extend_from_slice(ext);
+        let cand = parent.join(OsString::from_vec(v));
+        match std::fs::symlink_metadata(&cand) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(cand),
+            Err(e) => return Err(FsError::from_io(&e, &cand)),
+            Ok(_) => continue,
+        }
+    }
+    Err(FsError::AlreadyExists(dst.into()))
+}
+
+/// Un nombre de archivo válido: sin `/`, sin NUL, no vacío, ni `.` ni `..`, ≤ 255 bytes.
+pub(crate) fn valid_name(name: &OsStr) -> Result<(), FsError> {
+    let b = name.as_bytes();
+    if b.is_empty() || b == b"." || b == b".." || b.contains(&b'/') || b.contains(&0) || b.len() > 255 {
+        return Err(FsError::InvalidName(name.to_string_lossy().into_owned()));
+    }
+    Ok(())
+}
+
+/// La raíz de un archivo comprimido: `fotos.tar.gz` → `fotos`.
+pub(crate) fn archive_stem(path: &Path) -> OsString {
+    let name = path.file_name().map(OsStr::as_bytes).unwrap_or(b"extraido");
+    let lower = name.to_ascii_lowercase();
+    for e in ARCHIVE_EXT {
+        let e = e.to_ascii_lowercase();
+        if lower.len() > e.len() && lower.ends_with(e.as_bytes()) {
+            return OsString::from_vec(name[..name.len() - e.len()].to_vec());
+        }
+    }
+    match name.iter().rposition(|&b| b == b'.') {
+        Some(i) if i > 0 => OsString::from_vec(name[..i].to_vec()),
+        _ => OsString::from_vec([name, b".d"].concat()),
+    }
+}
+
+/// Un argumento de ruta seguro para programas externos: si empieza con `-` se antepone `./`
+/// para que no se lea como opción.
+pub(crate) fn arg_path(p: &Path) -> OsString {
+    if p.as_os_str().as_bytes().first() == Some(&b'-') {
+        Path::new(".").join(p).into_os_string()
+    } else {
+        p.as_os_str().to_owned()
+    }
+}
+
+/// Decodifica `%20` y compañía (para el nombre que sale de una URL).
+pub(crate) fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push(h * 16 + l);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+fn hex(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// El último segmento de la ruta de una URL, sin `?…` ni `#…` (todavía codificado).
+pub(crate) fn url_file_segment(url: &str) -> Option<&str> {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let (_, path) = rest.split_once('/')?;
+    let last = path.rsplit('/').next()?;
+    (!last.is_empty()).then_some(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn free_in(dir: &Path, name: &str, is_dir: bool) -> String {
+        free_name(&dir.join(name), is_dir).unwrap().file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn nombres_libres() {
+        let d = Path::new("/nido-ops-no-existe");
+        assert_eq!(free_in(d, "foto.jpg", false), "foto (2).jpg");
+        assert_eq!(free_in(d, "foto (2).jpg", false), "foto (3).jpg");
+        assert_eq!(free_in(d, "a.tar.gz", false), "a (2).tar.gz");
+        assert_eq!(free_in(d, ".bashrc", false), ".bashrc (2)");
+        assert_eq!(free_in(d, "carpeta.d", true), "carpeta.d (2)");
+        assert_eq!(free_in(d, "x (y)", false), "x (y) (2)");
+    }
+
+    #[test]
+    fn raices_y_nombres() {
+        assert_eq!(archive_stem(Path::new("/a/fotos.tar.gz")), "fotos");
+        assert_eq!(archive_stem(Path::new("/a/Doc.ZIP")), "Doc");
+        assert_eq!(archive_stem(Path::new("/a/raro")), "raro.d");
+        assert!(valid_name(OsStr::new("a/b")).is_err());
+        assert!(valid_name(OsStr::new("..")).is_err());
+        assert!(valid_name(OsStr::new("bien.txt")).is_ok());
+        assert_eq!(arg_path(Path::new("-rf")), "./-rf");
+        assert_eq!(percent_decode("mi%20foto%2.jpg"), b"mi foto%2.jpg");
+        assert_eq!(url_file_segment("https://x.org/a/b%20c.png?x=1"), Some("b%20c.png"));
+        assert_eq!(url_file_segment("https://x.org/"), None);
+        assert_eq!(url_file_segment("https://x.org"), None);
+        let t = temp_for(Path::new("/d/foto.jpg"), JobId(255), 1);
+        assert_eq!(t, Path::new("/d/.foto.jpg.ff-1.nido-part"));
+    }
+}
