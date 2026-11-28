@@ -299,6 +299,10 @@ impl Run<'_> {
         let seg = names::url_file_segment(url);
         let protos = "=http,https,ftp,ftps";
         let mut args = vec![
+            // `-q` va primero: no leer `~/.curlrc` (podría cambiar la salida o el destino).
+            os("-q"),
+            // Una URL con `[]` o `{}` es una sola descarga, no un patrón.
+            os("--globoff"),
             os("--fail"),
             os("--silent"),
             os("--show-error"),

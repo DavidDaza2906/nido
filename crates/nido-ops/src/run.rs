@@ -144,6 +144,9 @@ pub(crate) struct Run<'a> {
     shield: u32,
     tmp_counter: u64,
     buf: Vec<u8>,
+    /// Carpetas que creó este trabajo (o el que se deshace): al deshacer se les puede devolver
+    /// el permiso de escritura un momento para borrar lo de adentro (copias de solo lectura).
+    ours: HashSet<PathBuf>,
 }
 
 impl<'a> Run<'a> {
@@ -163,6 +166,7 @@ impl<'a> Run<'a> {
             shield: 0,
             tmp_counter: 0,
             buf: Vec::new(),
+            ours: HashSet::new(),
         }
     }
 
@@ -733,6 +737,7 @@ impl<'a> Run<'a> {
 
     fn undo_all(&mut self, mut ops: Vec<UndoOp>) -> R {
         self.set_totals(ops.len() as u64, None);
+        self.note_ours(&ops);
         // Ciclos de renombrado (a→b, b→a): lo que tiene que volver a un nombre que hoy ocupa
         // otro del mismo diario se aparta antes a un temporal.
         let tos: HashSet<PathBuf> = ops
@@ -770,8 +775,7 @@ impl<'a> Run<'a> {
                     Err(e) => return Err(io_fail(&e, &p)),
                     Ok(m) => m,
                 };
-                let r = if m.is_dir() { fs::remove_dir(&p) } else { fs::remove_file(&p) };
-                match r {
+                match self.remove_created(&p, m.is_dir()) {
                     Ok(()) => {}
                     Err(e) if m.is_dir() && e.raw_os_error() == Some(libc::ENOTEMPTY) => {
                         return Err(other(&p, format!("{}: tiene archivos nuevos, se deja", p.display())));
@@ -810,9 +814,38 @@ impl<'a> Run<'a> {
         }
     }
 
+    fn note_ours(&mut self, ops: &[UndoOp]) {
+        for op in ops {
+            if let UndoOp::Created(p) = op {
+                self.ours.insert(p.clone());
+            }
+        }
+    }
+
+    /// Borra algo que creó el trabajo. Si su carpeta también es nuestra y quedó sin permiso de
+    /// escritura (se copió una carpeta de solo lectura), se lo devuelve un momento.
+    fn remove_created(&self, p: &Path, is_dir: bool) -> io::Result<()> {
+        let rm = || if is_dir { fs::remove_dir(p) } else { fs::remove_file(p) };
+        match rm() {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                let Some(parent) = p.parent().filter(|d| self.ours.contains(*d)) else { return Err(e) };
+                let old = fs::symlink_metadata(parent)?.mode() & 0o7777;
+                if old & 0o300 == 0o300 {
+                    return Err(e);
+                }
+                fs::set_permissions(parent, Permissions::from_mode(old | 0o700))?;
+                let r = rm();
+                let _ = fs::set_permissions(parent, Permissions::from_mode(old));
+                r
+            }
+            r => r,
+        }
+    }
+
     /// Deshace (sin poder cancelar) lo anotado en el diario desde `mark`.
     fn rollback(&mut self, mark: usize) {
         let ops = self.journal.split_off(mark);
+        self.note_ours(&ops);
         let fails = self.failed.len();
         self.shield += 1;
         for op in ops.into_iter().rev() {
@@ -950,13 +983,46 @@ impl<'a> Run<'a> {
                 staged.push((from.clone(), from, to));
             }
         }
-        self.top(staged, |run, (cur, orig, to)| {
+        let parked: Vec<(PathBuf, PathBuf)> =
+            staged.iter().filter(|(c, o, _)| c != o).map(|(c, o, _)| (c.clone(), o.clone())).collect();
+        let r = self.top(staged, |run, (cur, orig, to)| {
             let r = run.rename_one(&cur, &orig, &to);
             if r.is_err() && cur != orig && fs::symlink_metadata(&cur).is_ok() {
                 let _ = rename_noreplace(&cur, &orig);
             }
             r
-        })
+        });
+        // Lo que quedó apartado (se saltó, falló, o se canceló antes de llegarle) no puede
+        // quedarse escondido en su temporal: vuelve a su nombre, o a uno libre si ya se ocupó.
+        for (tmp, orig) in parked {
+            if fs::symlink_metadata(&tmp).is_err() {
+                continue;
+            }
+            match rename_noreplace(&tmp, &orig) {
+                Ok(()) => {}
+                Err(_) => {
+                    let is_dir = fs::symlink_metadata(&tmp).is_ok_and(|m| m.is_dir());
+                    let moved = names::free_name(&orig, is_dir)
+                        .map_err(|e| io::Error::other(e.to_string()))
+                        .and_then(|free| rename_noreplace(&tmp, &free).map(|()| free));
+                    match moved {
+                        Ok(free) => self.failed.push((
+                            orig.clone(),
+                            FsError::Other(format!(
+                                "{}: su nombre ya estaba ocupado, quedó como {}",
+                                orig.display(),
+                                free.display()
+                            )),
+                        )),
+                        Err(e) => {
+                            log::warn!("ops: {} quedó en {}: {e}", orig.display(), tmp.display());
+                            self.failed.push((tmp.clone(), FsError::from_io(&e, &tmp)));
+                        }
+                    }
+                }
+            }
+        }
+        r
     }
 
     fn rename_one(&mut self, cur: &Path, orig: &Path, to: &Path) -> R<Option<PathBuf>> {

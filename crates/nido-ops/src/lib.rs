@@ -192,6 +192,15 @@ impl Service for OpsService {
                 }
             }
             Command::Undo(job) => {
+                // `UndoPushed` sale antes del `JobDone` del original: si el hilo todavía no
+                // terminó, el diario se queda (si se sacara, `start` lo rechazaría y se perdería).
+                if self.ctl(job).is_some() {
+                    out.send(Event::Notice {
+                        level: NoticeLevel::Info,
+                        text: "Ese trabajo todavía está terminando; prueba deshacer en un momento.".into(),
+                    });
+                    return;
+                }
                 let entry = {
                     let mut j = lock(&self.shared.journal);
                     j.iter().position(|(id, _)| *id == job).and_then(|i| j.remove(i))
