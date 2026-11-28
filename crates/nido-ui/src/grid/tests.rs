@@ -1,0 +1,631 @@
+//! Tests de la cuadrícula: geometría, virtualización, miniaturas perezosas, scroll, flechas,
+//! snapshots (`docs/shots/ola-2/W2-3-*.png`) y la medición de 100 000 entradas.
+
+use super::*;
+use crate::{PluginMenuEntry, PluginSource, PreviewSource, ThumbSource};
+use nido_core::action::{ActionInfo, ActionQuery, Query};
+use nido_core::config::{Config, Keymap, Layout, Menus};
+use nido_core::entry::Mime;
+use nido_core::event::PreviewContent;
+use nido_core::ids::{ColumnId, WindowId};
+use nido_core::image::{Rgba, SharedImage};
+use nido_core::location::Location;
+use nido_core::state::MenuContext;
+use nido_px::{Backend, Icons, TextEngine};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime};
+
+struct NoActions;
+impl ActionQuery for NoActions {
+    fn info(&self, _: &ActionId) -> Option<ActionInfo> {
+        None
+    }
+    fn is_enabled(&self, _: &ActionId, _: &Query) -> bool {
+        true
+    }
+    fn list(&self) -> Vec<ActionInfo> {
+        vec![]
+    }
+}
+
+#[derive(Default)]
+struct FakeThumbs {
+    have: HashMap<PathBuf, SharedImage>,
+    wants: RefCell<Vec<PathBuf>>,
+}
+impl ThumbSource for FakeThumbs {
+    fn get(&self, path: &Path, _: u32) -> Option<SharedImage> {
+        self.have.get(path).cloned()
+    }
+    fn want(&self, path: &Path, _: u32) {
+        self.wants.borrow_mut().push(path.to_path_buf());
+    }
+}
+
+struct NoPreviews;
+impl PreviewSource for NoPreviews {
+    fn get(&self, _: &Path) -> Option<PreviewContent> {
+        None
+    }
+    fn want(&self, _: &Path, _: Option<&str>, _: u32, _: u32) {}
+}
+
+struct NoPlugins;
+impl PluginSource for NoPlugins {
+    fn columns(&self) -> Vec<crate::ColumnInfo> {
+        vec![]
+    }
+    fn column_value(&mut self, _: &ColumnId, _: &Entry) -> Option<String> {
+        None
+    }
+    fn menu_items(&self, _: MenuContext) -> Vec<PluginMenuEntry> {
+        vec![]
+    }
+}
+
+/// Todo lo que un `Cx` de prueba necesita, con dueño.
+struct Env {
+    theme: Theme,
+    layout: Layout,
+    menus: Menus,
+    keymap: Keymap,
+    text: TextEngine,
+    icons: Icons,
+    thumbs: FakeThumbs,
+    plugins: NoPlugins,
+    window: WindowId,
+}
+
+impl Env {
+    fn new() -> Self {
+        let theme = Theme::default();
+        Env {
+            text: TextEngine::new(&theme.font),
+            icons: Icons::new(""),
+            theme,
+            layout: Layout::default(),
+            menus: Menus::default(),
+            keymap: Keymap::default(),
+            thumbs: FakeThumbs::default(),
+            plugins: NoPlugins,
+            window: WindowId(1),
+        }
+    }
+
+    fn cx<'a>(&'a mut self, state: &'a State) -> Cx<'a> {
+        Cx {
+            state,
+            window: self.window,
+            theme: &self.theme,
+            layout: &self.layout,
+            menus: &self.menus,
+            keymap: &self.keymap,
+            text: &mut self.text,
+            icons: &mut self.icons,
+            actions: &NoActions,
+            thumbs: &self.thumbs,
+            previews: &NoPreviews,
+            plugins: &mut self.plugins,
+            now_ms: 0,
+        }
+    }
+}
+
+fn entry(i: usize, name: String, dir: bool) -> Entry {
+    Entry {
+        id: EntryId(i as u64 + 1),
+        path: PathBuf::from("/prueba").join(&name),
+        name: name.into(),
+        kind: if dir { EntryKind::Dir } else { EntryKind::File },
+        size: Some(i as u64),
+        mtime: Some(SystemTime::UNIX_EPOCH),
+        mode: 0o644,
+        hidden: false,
+        mime: None,
+        trash: None,
+    }
+}
+
+/// Un estado con un panel en cuadrícula de `n` entradas (cada 10.ª es una carpeta).
+fn state_with(n: usize, zoom: u8) -> (State, PaneId) {
+    let mut s = State::new(Location::local("/prueba"), Config::default(), Layout::default());
+    let p = s.windows[0].pane_mut();
+    p.view = ViewMode::Grid { zoom };
+    p.sort.folders_first = false;
+    p.listing.entries = (0..n)
+        .map(|i| {
+            if i % 10 == 0 {
+                entry(i, format!("zona-{i:06}"), true)
+            } else {
+                entry(i, format!("foto-{i:06}.png"), false)
+            }
+        })
+        .collect();
+    p.listing.status = ListStatus::Ready;
+    p.listing.reindex();
+    let id = p.id;
+    (s, id)
+}
+
+fn set_scroll(s: &mut State, p: PaneId, v: f32) {
+    if let Some(p) = s.pane_mut(p) {
+        p.scroll = v;
+    }
+}
+
+const BOUNDS: Rect = Rect::new(0.0, 0.0, 1000.0, 600.0);
+
+fn ready(env: &mut Env, s: &State, pane: PaneId, b: Rect) -> GridView {
+    let mut g = GridView::new(pane);
+    let mut cx = env.cx(s);
+    g.sync(s, &mut cx);
+    g.layout(Constraints::tight(Size::new(b.w, b.h)), &mut cx);
+    g
+}
+
+fn frame(g: &mut GridView, env: &mut Env, s: &State, cv: &mut Canvas, b: Rect) {
+    let mut cx = env.cx(s);
+    cv.begin(&[]);
+    g.paint(cv, b, &mut cx);
+    cv.finish();
+}
+
+fn sync(g: &mut GridView, env: &mut Env, s: &State) -> bool {
+    let mut cx = env.cx(s);
+    g.sync(s, &mut cx)
+}
+
+fn wheel(dy: f32, mods: Mods) -> UiEvent {
+    UiEvent::Pointer {
+        kind: PointerKind::Scroll { dx: 0.0, dy, discrete_x: 0, discrete_y: 0 },
+        pos: Point::new(100.0, 100.0),
+        mods,
+        time_ms: 0,
+    }
+}
+
+#[test]
+fn geometria_columnas_y_celdas() {
+    let th = Theme::default();
+    let g = |w: f32, z: u8| GridGeometry::new(w, th.grid_icon(z), 16.0, &th, 1000);
+    // Más ancho, más columnas; más zoom, menos.
+    assert!(g(1600.0, 2).cols > g(800.0, 2).cols);
+    assert!(g(1000.0, 0).cols > g(1000.0, 4).cols);
+    // Nunca menos de una columna, ni con la ventana minúscula.
+    assert_eq!(g(10.0, 4).cols, 1);
+    // Las celdas llenan el ancho y su alto crece con el icono.
+    let a = g(1000.0, 2);
+    assert!((a.cell_w * a.cols as f32 + 2.0 * a.margin - 1000.0).abs() < 0.01);
+    assert!(g(1000.0, 4).cell_h > g(1000.0, 0).cell_h);
+    // index_at y cell son inversas, y el hueco entre filas no es una entrada.
+    for i in [0, 1, a.cols - 1, a.cols, 777] {
+        let c = a.cell(i);
+        assert_eq!(a.index_at(Point::new(c.x + 1.0, c.y + 1.0)), Some(i));
+        assert_eq!(a.index_at(Point::new(c.right() - 1.0, c.bottom() - 1.0)), Some(i));
+    }
+    let c = a.cell(0);
+    assert_eq!(a.index_at(Point::new(c.x + 1.0, c.bottom() + a.row_gap / 2.0)), None);
+    assert_eq!(a.index_at(Point::new(-5.0, 3.0)), None);
+    // Después de la última entrada no hay nada.
+    let ult = GridGeometry::new(1000.0, 64.0, 16.0, &th, 5);
+    let c = ult.cell(5);
+    assert_eq!(ult.index_at(Point::new(c.x + 1.0, c.y + 1.0)), None);
+}
+
+#[test]
+fn vecinos_en_2d() {
+    let th = Theme::default();
+    let g = GridGeometry::new(400.0, 64.0, 16.0, &th, 10);
+    assert_eq!(g.cols, 4);
+    assert_eq!(g.neighbor(5, Dir::Up), Some(1));
+    assert_eq!(g.neighbor(1, Dir::Up), None);
+    assert_eq!(g.neighbor(1, Dir::Down), Some(5));
+    // Fila corta (8 y 9): desde la 6 no hay 10, pero sí una fila debajo → la última.
+    assert_eq!(g.neighbor(6, Dir::Down), Some(9));
+    assert_eq!(g.neighbor(9, Dir::Down), None);
+    assert_eq!(g.neighbor(0, Dir::Left), None);
+    assert_eq!(g.neighbor(3, Dir::Right), Some(4)); // salta de fila
+    assert_eq!(g.neighbor(9, Dir::Right), None);
+}
+
+#[test]
+fn rows_in_cubre_lo_visible_y_el_margen() {
+    let th = Theme::default();
+    let g = GridGeometry::new(1000.0, 64.0, 16.0, &th, 100_000);
+    let r = g.rows_in(0.0, 600.0, 0);
+    assert_eq!(r.start, 0);
+    assert!(r.end >= 4 && r.end <= 8, "{r:?}");
+    let m = g.rows_in(10_000.0, 600.0, PREFETCH_ROWS);
+    let n = g.rows_in(10_000.0, 600.0, 0);
+    assert_eq!((m.start + PREFETCH_ROWS, m.end - PREFETCH_ROWS), (n.start, n.end));
+    assert_eq!(g.rows_in(0.0, 0.0, 3), 0..0);
+    // Pasado el final se recorta.
+    let fin = g.rows_in(1e9, 600.0, 2);
+    assert!(fin.end <= g.rows());
+}
+
+#[test]
+fn want_solo_para_lo_visible_con_100k() {
+    let (mut s, pid) = state_with(100_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let mut cv = Canvas::new(Backend::Vello, 1000, 600, 1.0);
+
+    // Nada se pide antes de pintar.
+    assert!(env.thumbs.wants.borrow().is_empty());
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    let geo = g.geometry().unwrap();
+    let rows = geo.rows_in(0.0, 600.0, PREFETCH_ROWS);
+    let max = geo.indices_of_rows(rows).len();
+    let wants = env.thumbs.wants.borrow().len();
+    assert!(wants > 0 && wants <= max, "{wants} pedidos, ventana de {max}");
+    assert!(wants < 200, "con 100 000 entradas se pidieron {wants}");
+
+    // Pintar otra vez lo mismo no repite los pedidos.
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    assert_eq!(env.thumbs.wants.borrow().len(), wants);
+
+    // Mucho más abajo: solo lo nuevo, y todo dentro de la ventana de esa posición.
+    env.thumbs.wants.borrow_mut().clear();
+    set_scroll(&mut s, pid, 50_000.0);
+    sync(&mut g, &mut env, &s);
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    let p = s.pane(pid).unwrap();
+    let rows = geo.rows_in(p.scroll, 600.0, PREFETCH_ROWS);
+    let ventana: HashSet<PathBuf> =
+        geo.indices_of_rows(rows).filter_map(|i| g.entry(p, i)).map(|e| e.path.clone()).collect();
+    let pedidos = env.thumbs.wants.borrow();
+    assert!(!pedidos.is_empty());
+    assert!(pedidos.iter().all(|p| ventana.contains(p)), "se pidió algo fuera de la ventana");
+    // Las carpetas nunca piden miniatura.
+    assert!(pedidos.iter().all(|p| !p.to_string_lossy().contains("zona-")));
+    // Y `visible_paths` cubre esa ventana.
+    let vp = g.visible_paths(&s, BOUNDS);
+    assert!(!vp.is_empty() && vp.len() <= ventana.len());
+}
+
+#[test]
+fn no_pide_lo_que_ya_llego_y_pide_de_nuevo_al_volver() {
+    let (mut s, pid) = state_with(5_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let mut cv = Canvas::new(Backend::Vello, 1000, 600, 1.0);
+    // Llegó la miniatura de la entrada 1 (foto-000001.png).
+    let img: SharedImage = Arc::new(Rgba::new(2, 2, vec![200; 16]).unwrap());
+    env.thumbs.have.insert(PathBuf::from("/prueba/foto-000001.png"), img);
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    assert!(!env.thumbs.wants.borrow().contains(&PathBuf::from("/prueba/foto-000001.png")));
+    assert!(cv.images_len() >= 1, "la miniatura se dibujó");
+    // Se va lejos y vuelve: lo que no llegó se pide otra vez.
+    let antes = env.thumbs.wants.borrow().len();
+    set_scroll(&mut s, pid, 20_000.0);
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    set_scroll(&mut s, pid, 0.0);
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    assert!(env.thumbs.wants.borrow().len() > antes + 10);
+}
+
+#[test]
+fn rueda_devuelve_view_scroll_recortado() {
+    let (mut s, pid) = state_with(2_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let r = g.event(&wheel(80.0, Mods::NONE), BOUNDS, &mut env.cx(&s));
+    assert!(r.consumed);
+    let (id, args) = &r.actions[0];
+    assert_eq!(id.as_str(), "view.scroll");
+    assert_eq!(args.float("dy"), Some(80.0));
+    assert_eq!(args.pane(), Some(pid));
+
+    // Arriba del todo no hay nada que hacer.
+    let r = g.event(&wheel(-80.0, Mods::NONE), BOUNDS, &mut env.cx(&s));
+    assert!(r.actions.is_empty());
+
+    // Un tirón enorme se recorta al final del contenido.
+    let max = g.geometry().unwrap().max_scroll(BOUNDS.h);
+    let r = g.event(&wheel(1e9, Mods::NONE), BOUNDS, &mut env.cx(&s));
+    assert_eq!(r.actions[0].1.float("dy").map(|v| v as f32), Some(max));
+    set_scroll(&mut s, pid, max);
+    let r = g.event(&wheel(500.0, Mods::NONE), BOUNDS, &mut env.cx(&s));
+    assert!(r.actions.is_empty(), "ya está en el final");
+
+    // ctrl+rueda es zoom: pasa al keymap sin consumirse ni devolver acciones.
+    let r = g.event(&wheel(80.0, Mods::CTRL), BOUNDS, &mut env.cx(&s));
+    assert!(!r.consumed && r.actions.is_empty());
+}
+
+#[test]
+fn rueda_discreta_sin_dy() {
+    let (s, pid) = state_with(2_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let ev = UiEvent::Pointer {
+        kind: PointerKind::Scroll { dx: 0.0, dy: 0.0, discrete_x: 0, discrete_y: 120 },
+        pos: Point::new(100.0, 100.0),
+        mods: Mods::NONE,
+        time_ms: 0,
+    };
+    let r = g.event(&ev, BOUNDS, &mut env.cx(&s));
+    assert_eq!(r.actions[0].1.float("dy"), Some(WHEEL_STEP as f64));
+}
+
+#[test]
+fn el_scroll_sigue_al_cursor() {
+    let (mut s, pid) = state_with(3_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    assert!(g.follow_action(&s).is_none());
+    // El cursor salta a una entrada lejana.
+    s.pane_mut(pid).unwrap().cursor = Some(EntryId(2_501));
+    sync(&mut g, &mut env, &s);
+    let (id, args) = g.follow_action(&s).expect("debe proponer scroll");
+    assert_eq!(id.as_str(), "view.scroll");
+    let dy = args.float("dy").unwrap() as f32;
+    // Se aplica la acción y la celda del cursor queda a la vista.
+    set_scroll(&mut s, pid, dy);
+    sync(&mut g, &mut env, &s);
+    let geo = g.geometry().unwrap();
+    let p = s.pane(pid).unwrap();
+    let c = geo.cell(g.cursor_index(p).unwrap());
+    assert!(c.y >= p.scroll && c.bottom() <= p.scroll + BOUNDS.h, "{c:?} scroll {}", p.scroll);
+    assert!(g.follow_action(&s).is_none(), "ya está alineado");
+    // Una fila arriba, sin salir de la vista: no hace falta mover nada.
+    let up = g.move_cursor(&s, Dir::Up, false).unwrap();
+    let e = up.actions[0].1.entry("entry").unwrap();
+    s.pane_mut(pid).unwrap().cursor = Some(e);
+    sync(&mut g, &mut env, &s);
+    let p = s.pane(pid).unwrap();
+    let c = geo.cell(g.cursor_index(p).unwrap());
+    assert!(c.y >= p.scroll - 0.5 || g.follow_action(&s).is_some());
+}
+
+#[test]
+fn flechas_en_2d_devuelven_sel_set() {
+    let (mut s, pid) = state_with(500, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let cols = g.columns();
+    assert!(cols >= 8, "{cols}");
+    // Sin cursor, cualquier flecha empieza en la primera.
+    let r = g.move_cursor(&s, Dir::Down, false).unwrap();
+    let primera = g.entry(s.pane(pid).unwrap(), 0).unwrap().id;
+    assert_eq!(r.actions[0].1.entry("entry"), Some(primera));
+    // Cursor en la tercera: abajo = +cols.
+    let en = g.entry(s.pane(pid).unwrap(), 2).unwrap().id;
+    s.pane_mut(pid).unwrap().cursor = Some(en);
+    sync(&mut g, &mut env, &s);
+    let r = g.move_cursor(&s, Dir::Down, false).unwrap();
+    assert_eq!(r.actions[0].0.as_str(), "sel.set");
+    let esperado = g.entry(s.pane(pid).unwrap(), 2 + cols).unwrap().id;
+    assert_eq!(r.actions[0].1.entry("entry"), Some(esperado));
+    assert_eq!(r.actions[0].1.pane(), Some(pid));
+    let r = g.move_cursor(&s, Dir::Down, true).unwrap();
+    assert_eq!(r.actions[0].0.as_str(), "sel.range");
+    assert!(g.move_cursor(&s, Dir::Up, false).is_none(), "ya está en la primera fila");
+    let r = g.move_page(&s, true, false).unwrap();
+    let pag = g.rows_per_page() * cols;
+    assert_eq!(r.actions[0].1.entry("entry"), g.entry(s.pane(pid).unwrap(), 2 + pag).map(|e| e.id));
+}
+
+#[test]
+fn hit_y_entradas_en_rectangulo() {
+    let (s, pid) = state_with(500, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let mut cv = Canvas::new(Backend::Vello, 1000, 600, 1.0);
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    let geo = g.geometry().unwrap();
+    let c = geo.cell(3);
+    let en = Point::new(c.x + 10.0, c.y + 10.0);
+    assert_eq!(g.hit(en, BOUNDS), Some(HitTarget::Entry));
+    assert_eq!(g.hit(Point::new(c.x + 10.0, c.bottom() + 1.0), BOUNDS), Some(HitTarget::Empty));
+    assert_eq!(g.hit(Point::new(-1.0, 0.0), BOUNDS), None);
+    assert_eq!(g.entry_at(en, BOUNDS, &s), g.entry(s.pane(pid).unwrap(), 3).map(|e| e.id));
+    // Un rectángulo sobre las dos primeras celdas.
+    let (a, b) = (geo.cell(0), geo.cell(1));
+    let r = Rect::new(a.x + 5.0, a.y + 5.0, b.right() - a.x - 10.0, 10.0);
+    assert_eq!(g.entries_in(r, BOUNDS, &s).len(), 2);
+}
+
+#[test]
+fn cache_de_texto_por_entrada() {
+    let (s, pid) = state_with(2_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let mut cv = Canvas::new(Backend::Vello, 1000, 600, 1.0);
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    let n = g.text_cache_len();
+    let motor = env.text.cache_len();
+    assert!(n > 0 && n < 120, "{n}");
+    // Repintar no da forma a nada otra vez.
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    assert_eq!(g.text_cache_len(), n);
+    assert_eq!(env.text.cache_len(), motor);
+}
+
+#[test]
+fn cambio_de_filtro_y_de_zoom_actualizan_el_orden() {
+    let (mut s, pid) = state_with(1_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    assert_eq!(g.len(), 1_000);
+    s.pane_mut(pid).unwrap().filter.pattern = "-000999".into();
+    assert!(sync(&mut g, &mut env, &s), "cambió el contenido: hay que rehacer layout");
+    assert_eq!(g.len(), 1);
+    s.pane_mut(pid).unwrap().view = ViewMode::Grid { zoom: 4 };
+    assert!(sync(&mut g, &mut env, &s));
+    // Sin cambios, sync no pide nada.
+    assert!(!sync(&mut g, &mut env, &s));
+    // Una entrada renombrada con la misma longitud también se nota.
+    s.pane_mut(pid).unwrap().filter.pattern.clear();
+    sync(&mut g, &mut env, &s);
+    let p = s.pane_mut(pid).unwrap();
+    p.listing.entries[5].name = "zzzzzzzzzzzz.png".into();
+    p.listing.reindex();
+    sync(&mut g, &mut env, &s);
+    let ultimo = g.visible_ids(&s).last().unwrap();
+    assert_eq!(ultimo.name_lossy(), "zzzzzzzzzzzz.png");
+}
+
+#[test]
+fn mientras_carga_no_reordena_a_cada_tanda() {
+    let (mut s, pid) = state_with(2_000, 2);
+    s.pane_mut(pid).unwrap().listing.status = ListStatus::Loading;
+    let mut env = Env::new();
+    let mut g = GridView::new(pid);
+    sync(&mut g, &mut env, &s);
+    assert_eq!(g.len(), 2_000);
+    // Llega otra tanda 10 ms después: se difiere.
+    let p = s.pane_mut(pid).unwrap();
+    p.listing.entries.push(entry(5_000, "nuevo.png".into(), false));
+    p.listing.reindex();
+    let mut cx = env.cx(&s);
+    cx.now_ms = 10;
+    g.sync(&s, &mut cx);
+    assert_eq!(g.len(), 2_000);
+    // Al terminar de cargar se refleja todo.
+    s.pane_mut(pid).unwrap().listing.status = ListStatus::Ready;
+    sync(&mut g, &mut env, &s);
+    assert_eq!(g.len(), 2_001);
+}
+
+#[test]
+fn modo_lista_no_pinta_ni_responde() {
+    let (mut s, pid) = state_with(100, 2);
+    s.pane_mut(pid).unwrap().view = ViewMode::List { columns: vec![] };
+    let mut env = Env::new();
+    let mut g = GridView::new(pid);
+    assert!(!sync(&mut g, &mut env, &s));
+    assert_eq!(g.event(&wheel(50.0, Mods::NONE), BOUNDS, &mut env.cx(&s)), Response::default());
+}
+
+/// Una miniatura falsa: degradé con borde.
+fn miniatura(w: u32, h: u32, tono: u8) -> SharedImage {
+    let mut d = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let borde = x < 2 || y < 2 || x + 2 >= w || y + 2 >= h;
+            d.extend_from_slice(&[
+                (x * 255 / w) as u8 ^ tono,
+                (y * 255 / h) as u8,
+                tono.wrapping_mul(3),
+                if borde { 255 } else { 235 },
+            ]);
+        }
+    }
+    Arc::new(Rgba::new(w, h, d).unwrap())
+}
+
+fn shots_dir() -> PathBuf {
+    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-2");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+#[test]
+fn snapshots_en_tres_niveles_de_zoom() {
+    for (zoom, nombre) in [(0u8, "chico"), (2, "medio"), (4, "grande")] {
+        let (mut s, pid) = state_with(300, zoom);
+        // Nombres variados: largos (elipsis), cortos y con acentos.
+        let nombres = [
+            "Informe anual de actividades de la cooperativa 2026 versión final.pdf",
+            "vacaciones.jpg",
+            "música para el viaje.mp3",
+            "README.md",
+            "captura-de-pantalla-2026-11-28-153012.png",
+            "Documentos",
+        ];
+        let p = s.pane_mut(pid).unwrap();
+        for (i, n) in nombres.iter().enumerate() {
+            let e = &mut p.listing.entries[i + 1];
+            e.name = (*n).into();
+            e.path = PathBuf::from("/prueba").join(n);
+            e.kind = if i == 5 { EntryKind::Dir } else { EntryKind::File };
+            e.mime = Some(Mime(
+                match i {
+                    0 => "application/pdf",
+                    1 | 4 => "image/jpeg",
+                    2 => "audio/mpeg",
+                    3 => "text/plain",
+                    _ => "inode/directory",
+                }
+                .into(),
+            ));
+        }
+        p.listing.reindex();
+        // Selección de dos entradas y el cursor en una de ellas.
+        p.selection.ids.insert(EntryId(4));
+        p.selection.ids.insert(EntryId(5));
+        p.cursor = Some(EntryId(5));
+        let mut env = Env::new();
+        for (i, id) in [1usize, 2, 5, 7, 8].iter().enumerate() {
+            let path = s.pane(pid).unwrap().entry(EntryId(*id as u64 + 1)).unwrap().path.clone();
+            env.thumbs.have.insert(path, miniatura(160, 120 + 8 * i as u32, 30 * i as u8));
+        }
+        let b = Rect::new(0.0, 0.0, 720.0, 420.0);
+        let mut g = ready(&mut env, &s, pid, b);
+        let mut cv = Canvas::new(Backend::Vello, 720, 420, 1.0);
+        frame(&mut g, &mut env, &s, &mut cv, b);
+        // Pasa el mouse sobre la primera celda para ver el hover.
+        let c = g.geometry().unwrap().cell(0);
+        let ev = UiEvent::Pointer {
+            kind: PointerKind::Move,
+            pos: Point::new(c.x + 5.0, c.y + 5.0),
+            mods: Mods::NONE,
+            time_ms: 0,
+        };
+        let r = g.event(&ev, b, &mut env.cx(&s));
+        assert!(r.damage.is_some());
+        frame(&mut g, &mut env, &s, &mut cv, b);
+        let f = shots_dir().join(format!("W2-3-grid-zoom{zoom}-{nombre}.png"));
+        cv.save_png(&f).expect("guardar png");
+        assert!(f.metadata().map(|m| m.len() > 2_000).unwrap_or(false));
+    }
+}
+
+/// 100 000 entradas, 1280×800 por software: tiempo por cuadro de scroll. En debug solo se
+/// ejecuta; el umbral (< 16 ms) se exige en release:
+/// `cargo test -p nido-ui --release rendimiento -- --nocapture`.
+#[test]
+fn rendimiento_scroll_100k() {
+    let (mut s, pid) = state_with(100_000, 2);
+    let mut env = Env::new();
+    let b = Rect::new(0.0, 0.0, 1280.0, 800.0);
+    let mut g = GridView::new(pid);
+    let t0 = Instant::now();
+    sync(&mut g, &mut env, &s);
+    let t_orden = t0.elapsed();
+    g.layout(Constraints::tight(Size::new(b.w, b.h)), &mut env.cx(&s));
+    let mut cv = Canvas::new(Backend::Vello, 1280, 800, 1.0);
+    let t0 = Instant::now();
+    frame(&mut g, &mut env, &s, &mut cv, b);
+    let t_frio = t0.elapsed();
+
+    let n = 240;
+    let (mut peor, mut total, mut t_sync) = (0.0f64, 0.0f64, 0.0f64);
+    for k in 0..n {
+        set_scroll(&mut s, pid, 37.0 * (k + 1) as f32);
+        let t = Instant::now();
+        sync(&mut g, &mut env, &s);
+        t_sync += t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        frame(&mut g, &mut env, &s, &mut cv, b);
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        total += ms;
+        peor = peor.max(ms);
+    }
+    let media = total / n as f64;
+    println!(
+        "grid 100k: orden {:.1} ms, primer cuadro {:.1} ms, scroll {n} cuadros: media {media:.2} ms, peor {peor:.2} ms, sync medio {:.3} ms, textos en caché {}, wants {}",
+        t_orden.as_secs_f64() * 1e3,
+        t_frio.as_secs_f64() * 1e3,
+        t_sync / n as f64,
+        g.text_cache_len(),
+        g.thumb_requests(),
+    );
+    if !cfg!(debug_assertions) {
+        assert!(media < 16.0, "media {media:.2} ms");
+    }
+    assert!(g.thumb_requests() < 10_000, "no se pidieron miniaturas de todo el listado");
+}
