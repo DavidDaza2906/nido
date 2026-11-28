@@ -324,3 +324,5 @@ impl Ui {
 pub mod grid;
 
 pub mod select;
+pub mod split;
+pub mod tabs;
