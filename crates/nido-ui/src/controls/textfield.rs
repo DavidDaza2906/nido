@@ -85,8 +85,10 @@ pub struct TextField {
     placeholder: String,
     /// Texto sugerido que se muestra atenuado después del cursor (autocompletado).
     ghost: Option<String>,
-    /// Dónde se pintó por última vez (para el rectángulo del cursor del IME).
+    /// Dónde se pintó por última vez.
     last_bounds: Rect,
+    /// El cursor tal como se pintó por última vez (para colocar la ventanita del IME).
+    caret: Option<Rect>,
     font_size: Option<f32>,
 }
 
@@ -128,6 +130,7 @@ impl TextField {
             placeholder: String::new(),
             ghost: None,
             last_bounds: Rect::default(),
+            caret: None,
             font_size: None,
         }
     }
@@ -600,7 +603,7 @@ impl TextField {
 
     /// Rectángulo del cursor en la ventana, para colocar la ventanita del IME.
     fn ime_rect(&self) -> Rect {
-        Rect::new(self.last_bounds.x, self.last_bounds.y, 1.0, self.last_bounds.h)
+        self.caret.unwrap_or(Rect::new(self.last_bounds.x, self.last_bounds.y, 1.0, self.last_bounds.h))
     }
 
     fn index_at(&self, x: f32, bounds: Rect, cx: &mut Cx) -> usize {
@@ -695,6 +698,7 @@ impl Widget for TextField {
 
         let ox = inner.x - self.scroll_x;
         let oy = bounds.y + ((bounds.h - l.size.h) / 2.0).max(0.0);
+        self.caret = Some(Rect::new((ox + cur_x).clamp(inner.x, inner.right()), oy, 1.0, l.size.h));
         canvas.clip_push(inner, 0.0);
 
         if let Some(r) = self.selection() {

@@ -107,6 +107,8 @@ impl Completer {
     /// lanza un hilo y vuelve.
     pub fn request(&mut self, text: &str, cwd: Option<&Path>) {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        // El pedido anterior quedó obsoleto: si este no lanza hilo, no queda nada pendiente.
+        self.pending = false;
         let (base, prefix) = match text.rfind('/') {
             Some(i) => (text[..=i].to_string(), text[i + 1..].to_string()),
             None => (String::new(), text.to_string()),
@@ -232,7 +234,8 @@ pub struct PathBar {
     /// `layout.toml`: `pathbar = "text"` deja la barra siempre en modo texto.
     always_text: bool,
     signals: Vec<FieldSignal>,
-    waiting: bool,
+    /// Hora (`cx.now_ms`) del último `WakeIn` pedido mientras se espera al hilo sin waker.
+    waiting: Option<u32>,
 }
 
 impl PathBar {
@@ -254,7 +257,7 @@ impl PathBar {
             last_bounds: Rect::default(),
             always_text: false,
             signals: vec![],
-            waiting: false,
+            waiting: None,
         }
     }
 
@@ -322,6 +325,8 @@ impl PathBar {
 
     /// Entra al modo de edición con la ruta del panel seleccionada (`nav.edit_path`).
     pub fn begin_edit(&mut self, cx: &mut Cx) -> Response {
+        // Si ya se estaba editando, cerrar antes el popup y el pedido en curso.
+        let pre = self.cancel_edit();
         self.refresh(cx.state);
         let (text, path) = match &self.location {
             Some(Location::Local(p)) | Some(Location::Search { root: p, .. }) => {
@@ -347,7 +352,7 @@ impl PathBar {
             first: 0,
         });
         self.hover = None;
-        r = r.merge(Response::repaint(self.last_bounds));
+        r = pre.merge(r).merge(Response::repaint(self.last_bounds));
         r.relayout = true;
         r
     }
@@ -356,7 +361,7 @@ impl PathBar {
     pub fn cancel_edit(&mut self) -> Response {
         let Some(mut e) = self.edit.take() else { return Response::default() };
         self.completer.cancel();
-        self.waiting = false;
+        self.waiting = None;
         let mut r = e.field.set_focus(false).merge(Response::repaint(self.last_bounds));
         if self.popup_open {
             self.popup_open = false;
@@ -369,13 +374,16 @@ impl PathBar {
     /// Recoge lo que haya respondido el hilo del autocompletado. No bloquea.
     pub fn poll(&mut self, cx: &mut Cx) -> Response {
         let Some((base, list)) = self.completer.poll() else {
-            if self.completer.is_pending() && self.completer.waker.is_none() && !self.waiting {
-                self.waiting = true;
+            // Un solo `WakeIn` en vuelo: se repite solo cuando el anterior ya debió sonar (si el
+            // disco tarda más de `WAIT_MS`, la respuesta no se pierde hasta el próximo evento).
+            let due = self.waiting.is_none_or(|t| cx.now_ms.wrapping_sub(t) >= WAIT_MS);
+            if self.completer.is_pending() && self.completer.waker.is_none() && due {
+                self.waiting = Some(cx.now_ms);
                 return Response { platform: vec![PlatformRequest::WakeIn { ms: WAIT_MS }], ..Default::default() };
             }
             return Response::default();
         };
-        self.waiting = false;
+        self.waiting = None;
         let Some(e) = self.edit.as_mut() else { return Response::default() };
         e.base = base;
         e.suggestions = list;
@@ -782,8 +790,20 @@ impl PathBar {
             let text = self.edit.as_ref().map(|e| e.field.text().to_string()).unwrap_or_default();
             if let Some(e) = self.edit.as_mut() {
                 e.selected = None;
+                e.first = 0;
+                // Las sugerencias viejas que ya no completan lo escrito se van ya: tab no puede
+                // elegir una que no corresponde mientras llega la respuesta nueva.
+                let typed_base = text.rfind('/').map_or("", |i| &text[..=i]);
+                if typed_base != e.base {
+                    e.suggestions.clear();
+                } else {
+                    let prefix = &text[typed_base.len()..];
+                    let fold = nido_core::sort::fold_str(prefix);
+                    e.suggestions.retain(|s| s.starts_with(prefix) || nido_core::sort::fold_str(s).starts_with(&fold));
+                }
             }
             self.update_ghost();
+            r.platform.extend(self.popup_requests(cx));
             let cwd = self.cwd();
             self.completer.request(&text, cwd.as_deref());
             r.platform.extend(self.poll(cx).platform);
@@ -1157,6 +1177,30 @@ mod tests {
     }
 
     #[test]
+    fn sugerencias_viejas_no_se_aplican() {
+        let mut kit = Kit::at("/srv");
+        let (lister, gate) = gated_lister(vec![("Documentos", true), ("Descargas", true)]);
+        let mut p = bar(&mut kit, 600.0).with_lister(lister);
+        p.begin_edit(&mut kit.cx());
+        if let Some(e) = p.edit.as_mut() {
+            e.field.set_text("D");
+            e.base = String::new();
+            e.suggestions = vec!["Descargas".into(), "Documentos".into()];
+        }
+        // Escribir filtra al instante lo que ya no completa (la respuesta nueva no llegó).
+        p.event(&typed("o"), B, &mut kit.cx());
+        assert_eq!(p.suggestions(), &["Documentos".to_string()]);
+        p.event(&typed("x"), B, &mut kit.cx());
+        assert!(p.suggestions().is_empty());
+        // Tab no pisa lo escrito con una sugerencia que no corresponde.
+        p.event(&plain("tab"), B, &mut kit.cx());
+        assert_eq!(p.field().unwrap().text(), "Dox");
+        let (m, cv) = &*gate;
+        *m.lock().unwrap() = true;
+        cv.notify_all();
+    }
+
+    #[test]
     fn sin_waker_pide_un_solo_despertar() {
         let mut kit = Kit::at("/srv");
         let (lister, gate) = gated_lister(vec![("x", true)]);
@@ -1166,6 +1210,10 @@ mod tests {
         let wakes = |r: &Response| r.platform.iter().filter(|x| matches!(x, PlatformRequest::WakeIn { .. })).count();
         assert_eq!(wakes(&r), 1);
         assert_eq!(wakes(&p.poll(&mut kit.cx())), 0, "no repite el pedido mientras espera");
+        // Si el despertar ya sonó y el hilo sigue sin responder, pide otro (no se pierde).
+        kit.now += WAIT_MS;
+        assert_eq!(wakes(&p.poll(&mut kit.cx())), 1, "vuelve a pedir cuando el anterior ya sonó");
+        assert_eq!(wakes(&p.poll(&mut kit.cx())), 0);
         let (m, cv) = &*gate;
         *m.lock().unwrap() = true;
         cv.notify_all();
