@@ -9,11 +9,12 @@
 //! - IME: al tomar el foco pide `PlatformRequest::TextInput { active: true, cursor }`; la
 //!   preedición (`UiEvent::ImePreedit`) se muestra subrayada en el cursor, sin tocar el texto,
 //!   y `UiEvent::ImeCommit` la confirma.
-//! - Portapapeles: no hay en el contrato un pedido para poner texto en el portapapeles del
-//!   sistema (ver `rfcs/0003-W2-5-portapapeles-de-texto-y-popups-anidados.md`). Copiar deja el
-//!   texto en un portapapeles local del campo y emite [`FieldSignal::Copy`] para que el dueño lo
-//!   publique; pegar usa lo más nuevo entre el portapapeles local y `State::clipboard` (texto, o
-//!   las rutas copiadas).
+//! - Portapapeles (RFC 0003): copiar y cortar piden `PlatformRequest::SetClipboardText`; pegar
+//!   pide `PlatformRequest::RequestPaste` y el texto vuelve como `UiEvent::Paste`. Selección
+//!   primaria: al terminar de seleccionar con el mouse (arrastre, doble o triple clic) se publica
+//!   con `SetClipboardText { primary: true }`, y el clic medio mueve el cursor y pide
+//!   `RequestPaste { primary: true }`. [`FieldSignal::Copy`] ya no se emite (queda por
+//!   compatibilidad de la API).
 //!
 //! Sin timers: el cursor no parpadea (PLAN.md §1, cero despertares en reposo).
 
@@ -81,6 +82,8 @@ pub struct TextField {
     last_click: Option<(u32, Point, u8)>,
     /// Lo último copiado desde este campo y el `Clip::serial` que había en ese momento.
     local_clip: Option<(String, u64)>,
+    /// Pedidos a la plataforma que salieron fuera de `event` (copiar/cortar por la API).
+    out: Vec<PlatformRequest>,
     signals: Vec<FieldSignal>,
     placeholder: String,
     /// Texto sugerido que se muestra atenuado después del cursor (autocompletado).
@@ -126,6 +129,7 @@ impl TextField {
             scroll_x: 0.0,
             last_click: None,
             local_clip: None,
+            out: Vec::new(),
             signals: vec![],
             placeholder: String::new(),
             ghost: None,
@@ -356,12 +360,39 @@ impl TextField {
         true
     }
 
-    /// Copia la selección: la guarda en el portapapeles local y emite [`FieldSignal::Copy`].
+    /// Copia la selección: pide `SetClipboardText` (sale en la `Response` del siguiente evento
+    /// o con [`TextField::take_requests`]).
     /// `clip_serial` es el `State::clipboard.serial` de ahora.
     pub fn copy(&mut self, clip_serial: u64) -> bool {
         let Some(s) = self.selected_text().map(str::to_string) else { return false };
         self.local_clip = Some((s.clone(), clip_serial));
-        self.signals.push(FieldSignal::Copy(s));
+        self.out.push(PlatformRequest::SetClipboardText { text: s, primary: false });
+        true
+    }
+
+    /// Los pedidos a la plataforma pendientes (los de copiar/cortar hechos por la API).
+    pub fn take_requests(&mut self) -> Vec<PlatformRequest> {
+        std::mem::take(&mut self.out)
+    }
+
+    /// Inserta el texto que llegó como `UiEvent::Paste`. Con `primary` se inserta en el cursor
+    /// sin reemplazar la selección (como el clic medio de cualquier campo).
+    pub fn paste_text(&mut self, text: &str, primary: bool) -> bool {
+        let t = sanitize(text);
+        if t.is_empty() {
+            return false;
+        }
+        self.push_undo(EditKind::None);
+        self.last_edit = EditKind::None;
+        if primary {
+            self.anchor = None;
+        } else {
+            self.delete_selection_raw();
+        }
+        self.text.insert_str(self.cursor, &t);
+        self.cursor += t.len();
+        self.anchor = None;
+        self.changed();
         true
     }
 
@@ -613,6 +644,13 @@ impl TextField {
         self.floor(self.display_to_text(d, pre_len).min(self.text.len()))
     }
 
+    /// Si hay texto seleccionado, lo ofrece como selección primaria.
+    fn publish_primary(&self, r: &mut Response) {
+        if let Some(t) = self.selected_text().filter(|t| !t.is_empty()) {
+            r.platform.push(PlatformRequest::SetClipboardText { text: t.to_string(), primary: true });
+        }
+    }
+
     fn handle_key(&mut self, key: &str, mods: Mods, text: Option<&str>, cx: &Cx) -> bool {
         let ctrl = mods.contains(Mods::CTRL);
         let shift = mods.contains(Mods::SHIFT);
@@ -631,9 +669,7 @@ impl TextField {
             "insert" if ctrl && !shift => {
                 self.copy(serial);
             }
-            "insert" if shift && !ctrl => {
-                self.paste(&cx.state.clipboard);
-            }
+            "insert" if shift && !ctrl => self.out.push(PlatformRequest::RequestPaste { primary: false }),
             "return" | "kp_enter" => self.signals.push(FieldSignal::Submit),
             "escape" => self.signals.push(FieldSignal::Cancel),
             "a" if ctrl && !shift => self.select_all(),
@@ -643,9 +679,7 @@ impl TextField {
             "x" if ctrl && !shift => {
                 self.cut(serial);
             }
-            "v" if ctrl && !shift => {
-                self.paste(&cx.state.clipboard);
-            }
+            "v" if ctrl && !shift => self.out.push(PlatformRequest::RequestPaste { primary: false }),
             "z" if ctrl && shift => {
                 self.redo();
             }
@@ -755,6 +789,7 @@ impl Widget for TextField {
                     return Response::default();
                 }
                 let mut r = Response::repaint(bounds);
+                r.platform.append(&mut self.out);
                 if before != (self.text.len(), self.cursor, self.anchor) {
                     r.platform.push(PlatformRequest::TextInput { active: true, cursor: self.ime_rect() });
                 }
@@ -763,6 +798,15 @@ impl Widget for TextField {
             UiEvent::ImePreedit { text, cursor } if self.focused => {
                 self.set_preedit(text, *cursor);
                 Response::repaint(bounds)
+            }
+            UiEvent::Paste { text, primary } if self.focused => {
+                if self.paste_text(text, *primary) {
+                    let mut r = Response::repaint(bounds);
+                    r.platform.push(PlatformRequest::TextInput { active: true, cursor: self.ime_rect() });
+                    r
+                } else {
+                    Response::consumed()
+                }
             }
             UiEvent::ImeCommit(s) if self.focused => {
                 self.commit(s);
@@ -801,6 +845,21 @@ impl Widget for TextField {
                         }
                         r = r.merge(Response::repaint(bounds));
                         r.platform.push(PlatformRequest::TextInput { active: true, cursor: self.ime_rect() });
+                        // Doble y triple clic ya dejan una selección completa.
+                        if count > 1 {
+                            self.publish_primary(&mut r);
+                        }
+                        r
+                    }
+                    PointerKind::Down(Button::Middle) if inside => {
+                        // Clic medio: cursor al punto del clic y pegar la selección primaria.
+                        let mut r = self.set_focus(true);
+                        let i = self.index_at(pos.x, bounds, cx);
+                        self.move_to(i, false);
+                        self.anchor = None;
+                        r = r.merge(Response::repaint(bounds));
+                        r.platform.push(PlatformRequest::RequestPaste { primary: true });
+                        r.consumed = true;
                         r
                     }
                     PointerKind::Move if self.dragging => {
@@ -813,7 +872,9 @@ impl Widget for TextField {
                     }
                     PointerKind::Up(Button::Left) if self.dragging => {
                         self.dragging = false;
-                        Response::consumed()
+                        let mut r = Response::consumed();
+                        self.publish_primary(&mut r);
+                        r
                     }
                     PointerKind::Move | PointerKind::Enter if inside != self.hovered => {
                         self.hovered = inside;
@@ -977,29 +1038,81 @@ mod tests {
         assert!(!f.redo());
     }
 
+    fn sets(r: &Response) -> Vec<(String, bool)> {
+        r.platform
+            .iter()
+            .filter_map(|p| match p {
+                PlatformRequest::SetClipboardText { text, primary } => Some((text.clone(), *primary)),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
-    fn copiar_cortar_pegar_sin_portapapeles_real() {
+    fn copiar_cortar_pegar_por_la_plataforma() {
         let mut kit = Kit::new();
         let mut f = focused("hola mundo");
         f.set_selection(0..4);
-        feed(&mut f, &mut kit, key("c", Mods::CTRL, Some("c")));
-        assert_eq!(f.take_signals(), vec![FieldSignal::Copy("hola".into())]);
+        let r = feed(&mut f, &mut kit, key("c", Mods::CTRL, Some("c")));
+        assert_eq!(sets(&r), vec![("hola".into(), false)]);
+        assert!(f.take_signals().is_empty(), "ya no se emite FieldSignal::Copy");
+        // Pegar pide el texto; no toca el campo hasta que llega UiEvent::Paste.
         feed(&mut f, &mut kit, plain("end"));
-        feed(&mut f, &mut kit, key("v", Mods::CTRL, Some("v")));
+        let r = feed(&mut f, &mut kit, key("v", Mods::CTRL, Some("v")));
+        assert!(r.platform.contains(&PlatformRequest::RequestPaste { primary: false }));
+        assert_eq!(f.text(), "hola mundo");
+        let r = feed(&mut f, &mut kit, UiEvent::Paste { text: "hola".into(), primary: false });
+        assert!(r.damage.is_some());
         assert_eq!(f.text(), "hola mundohola");
+        // Cortar.
         f.set_selection(4..10);
-        feed(&mut f, &mut kit, key("x", Mods::CTRL, Some("x")));
+        let r = feed(&mut f, &mut kit, key("x", Mods::CTRL, Some("x")));
+        assert_eq!(sets(&r), vec![(" mundo".into(), false)]);
         assert_eq!(f.text(), "holahola");
-        assert!(f.take_signals().contains(&FieldSignal::Copy(" mundo".into())));
-        // Si nido copia algo después (portapapeles del estado), pegar usa eso.
-        kit.state.clipboard.set_text("/otra/ruta".into());
-        feed(&mut f, &mut kit, key("v", Mods::CTRL, Some("v")));
-        assert_eq!(f.text(), "hola/otra/rutahola");
-        // Rutas copiadas como archivos.
-        kit.state.clipboard.set_files(vec!["/a b".into()], nido_core::state::ClipMode::Copy);
+        // shift+insert también pide pegar; el pegado reemplaza la selección y no deja saltos.
+        let r = feed(&mut f, &mut kit, key("insert", Mods::SHIFT, None));
+        assert!(r.platform.contains(&PlatformRequest::RequestPaste { primary: false }));
         f.select_all();
-        feed(&mut f, &mut kit, key("insert", Mods::SHIFT, None));
-        assert_eq!(f.text(), "/a b");
+        feed(&mut f, &mut kit, UiEvent::Paste { text: "/a b\n/c".into(), primary: false });
+        assert_eq!(f.text(), "/a b /c");
+        // Un Paste vacío no toca nada, y sin foco se ignora.
+        feed(&mut f, &mut kit, UiEvent::Paste { text: String::new(), primary: false });
+        assert_eq!(f.text(), "/a b /c");
+        let _ = f.set_focus(false);
+        feed(&mut f, &mut kit, UiEvent::Paste { text: "x".into(), primary: false });
+        assert_eq!(f.text(), "/a b /c");
+    }
+
+    #[test]
+    fn seleccion_primaria_y_clic_medio() {
+        let mut kit = Kit::new();
+        let mut f = TextField::new("uno dos tres");
+        let b = Rect::new(10.0, 10.0, 300.0, 30.0);
+        let mut c = canvas(&kit, 320.0, 50.0, 1.0);
+        f.paint(&mut c, b, &mut kit.cx());
+        // Arrastrar de un extremo a otro publica la selección primaria al soltar.
+        feed(&mut f, &mut kit, down(12.0, 20.0, 1000));
+        feed(&mut f, &mut kit, moved(300.0, 20.0, 1010));
+        let r = feed(&mut f, &mut kit, up(300.0, 20.0, 1020));
+        assert_eq!(sets(&r), vec![("uno dos tres".into(), true)]);
+        // Doble clic: la palabra.
+        feed(&mut f, &mut kit, down(12.0, 20.0, 5000));
+        feed(&mut f, &mut kit, up(12.0, 20.0, 5010));
+        let r = feed(&mut f, &mut kit, down(12.0, 20.0, 5100));
+        assert_eq!(sets(&r), vec![("uno".into(), true)]);
+        feed(&mut f, &mut kit, up(12.0, 20.0, 5110));
+        // Clic medio: pide la primaria, mueve el cursor, conserva el texto.
+        let r = feed(&mut f, &mut kit, ptr(PointerKind::Down(Button::Middle), 300.0, 20.0, 9000));
+        assert!(r.platform.contains(&PlatformRequest::RequestPaste { primary: true }));
+        assert_eq!(f.cursor(), "uno dos tres".len());
+        assert_eq!(f.selection(), None);
+        let r = feed(&mut f, &mut kit, UiEvent::Paste { text: "!".into(), primary: true });
+        assert!(r.damage.is_some());
+        assert_eq!(f.text(), "uno dos tres!");
+        // Con la primaria el texto no reemplaza una selección.
+        f.set_selection(0..3);
+        feed(&mut f, &mut kit, UiEvent::Paste { text: "X".into(), primary: true });
+        assert_eq!(f.text(), "unoX dos tres!");
     }
 
     #[test]
