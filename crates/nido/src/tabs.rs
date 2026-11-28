@@ -130,7 +130,10 @@ mod tests {
 
     impl Dir {
         fn new() -> Dir {
-            let p = std::env::temp_dir().join(format!("nido-w33-{}", std::process::id()));
+            // Una por prueba: las pruebas corren en paralelo dentro del mismo proceso.
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("nido-w33-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             for d in ["uno", "dos", LARGA] {
                 std::fs::create_dir_all(p.join(d)).expect("crear carpeta de prueba");
