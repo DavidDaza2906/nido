@@ -158,3 +158,62 @@ nido.cmd.run {
 - `nido.plugin`: `{ name, dir }` de este plugin.
 - `nido.log(...)`: va al log de nido (`RUST_LOG=nido_lua=debug`).
 - `nido.api_version` = `1`.
+
+## Aclaraciones (W2-7, implementación en `nido-lua`)
+
+Detalles de cómo se comporta la v1 tal como está implementada. No cambian la API. Hay tres
+plugins de ejemplo comentados en `examples/plugins/` (`preview-md`, `fondo`, `lineas`).
+
+- **Un intérprete por plugin.** Cada plugin tiene su propio estado de LuaJIT (no solo un
+  entorno): no comparte globales, metatablas ni `string` con los demás. Límite de memoria:
+  128 MiB por plugin.
+- **Qué se considera un fallo.** Un error de sintaxis o de ejecución en `init.lua`, en `run`,
+  `enabled`, `render`, `value`, `on_done` o un manejador de `nido.on`, o pasar el límite de
+  tiempo, **desactiva el plugin entero** con un aviso. Los demás plugins y la app siguen. Se
+  vuelve a activar al recargarlo (o al reiniciar nido). Si `init.lua` falla, no queda
+  registrado nada de ese plugin.
+- **El corte por tiempo no se puede atrapar.** `pcall`, `xpcall` y `coroutine.resume` lo
+  vuelven a lanzar. El reloj se mira cada 1000 instrucciones de la VM, así que una sola
+  llamada larga a una función de C (un `string.rep` enorme, `nido.fs.read` de un archivo
+  gigante en un disco lento) termina antes de que se corte.
+- **Registrar solo al cargar.** `nido.action.register`, `nido.keymap.bind`, `nido.menu.add`,
+  `nido.preview.register` y `nido.column.register` solo valen mientras corre `init.lua` (y los
+  módulos que este cargue con `require`). Llamarlos después es un error. `nido.on` vale siempre.
+- **Lo que queda de la biblioteca estándar:** `string` (sin `dump`), `table`, `math`, `bit`,
+  `coroutine`, `os.{clock, date, time, difftime, getenv}`, `io.{open (solo "r"/"rb"), lines,
+  type}`, `load`/`loadstring` (solo texto, nunca bytecode), `require` (solo `.lua` dentro de la
+  carpeta del plugin, con puntos como separador: `require("lib.util")` → `lib/util.lua` o
+  `lib/util/init.lua`). `print` va al log, como `nido.log`. No hay `newproxy` y la metatabla
+  de los archivos de `io.open` está protegida: un `__gc` corre sin el límite de tiempo, así que
+  un plugin no puede instalar finalizadores. `io.lines` necesita una ruta (sin ella leería la
+  entrada estándar de nido).
+- **FIFOs y sockets.** `nido.fs.read`, `nido.fs.lines`, `io.open` e `io.lines` no los abren
+  (abrir un FIFO sin escritor bloquea dentro de C, donde el reloj no corta): `read`/`open`
+  devuelven `nil, error`, `lines` no da líneas e `io.lines` lanza un error.
+- **`ctx` es una copia.** Cambiar sus campos no cambia nada en nido. `ctx.entries()` solo vale
+  durante la llamada a `run`/`enabled`. `ctx` es el del panel donde ocurrió la acción
+  (argumento `pane`, si lo hay), y `enabled` recibe también `args` como segundo argumento.
+- **`nido.config`** es una copia de `config.toml`. Al arrancar tiene los valores por defecto;
+  se actualiza con la configuración real en el primer evento (`startup`) y cada vez que cambia.
+- **`nido.cmd.run`** devuelve un número (el id de la petición). `res.status` es `nil` si el
+  proceso murió por una señal. Si el plugin se recarga antes de que termine, su `on_done` ya
+  no corre.
+- **`nido.preview.update(path, contenido)`** completa todos los previews pendientes de esa
+  ruta de ese plugin y devuelve `true` si había alguno. `contenido` es lo mismo que devuelve
+  `render` (o un texto). Un `render` que devuelve algo mal formado muestra un error en el
+  panel sin desactivar el plugin. `render` también puede devolver un texto suelto.
+- **Columnas.** `value` puede devolver texto, número o booleano; `nil` deja la celda vacía. La
+  caché por `(columna, path, mtime)` vive hasta que se recarga el plugin. `width` es 80 si falta.
+- **`nido.clipboard.*`** se aplica como `nido.run`: al terminar la llamada Lua (es la acción
+  interna `plugin:nido.clipboard`; por eso el nombre de plugin `nido` está reservado).
+- **`nido.fs`.** `read` lee hasta 16 MiB si no se da `max_bytes` y devuelve `nil, error` si
+  falla. `lines` quita `\n` y `\r\n`; si el archivo no se puede abrir no da ninguna línea.
+  `stat`/`list` no siguen enlaces (`kind = "link"` con `link_target`) y no rellenan `mime`.
+  `list` devuelve `nil, error` si falla. Las rutas son bytes (pueden no ser UTF-8) y `~/` se
+  expande.
+- **`nido.keymap.bind`**: `when` es `"list"` (por defecto), `"text"`, `"dialog"`, `"menu"` o
+  `"pick"`. Un atajo mal escrito se avisa y se ignora (devuelve `false`) sin desactivar el
+  plugin.
+- **`nido.on(nombre, fn)`** también recibe los `Event::Plugin { plugin, name, payload }`
+  dirigidos a este plugin: `fn` se llama con `payload` convertido a Lua.
+- Las carpetas que empiezan con `.` y las que no tienen `init.lua` se ignoran.
