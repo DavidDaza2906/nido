@@ -25,6 +25,7 @@ const MAX_DEPTH: u32 = 64;
 pub const METHOD_CALL: u8 = 1;
 pub const METHOD_RETURN: u8 = 2;
 pub const ERROR: u8 = 3;
+pub const SIGNAL: u8 = 4;
 
 /// Bandera `NO_REPLY_EXPECTED`.
 pub const NO_REPLY: u8 = 0x1;

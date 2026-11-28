@@ -143,3 +143,26 @@ fn panico_en_on_request_no_deja_sordo_al_servidor() {
     let _s2 = c.send(&open_file("/org/freedesktop/portal/desktop/request/1_9/p2")).unwrap();
     assert!(matches!(rx.recv_timeout(ESPERA), Ok(Request::Pick { .. })));
 }
+
+#[test]
+fn si_quien_pidio_se_va_el_dialogo_se_cierra() {
+    let bus = PrivateBus::new();
+    let (tx, rx) = channel();
+    let _s = Server::start_on(&bus.address, move |r| {
+        let _ = tx.send(r);
+    })
+    .unwrap();
+    let (c, r) = cliente(&bus);
+    c.send(&open_file("/org/freedesktop/portal/desktop/request/1_9/huerfano")).unwrap();
+    let Ok(Request::Pick { reply, .. }) = rx.recv_timeout(ESPERA) else { panic!() };
+    let (ctx, cerrado) = channel();
+    reply.on_close(move || {
+        let _ = ctx.send(());
+    });
+    assert!(!reply.is_closed());
+    // xdg-desktop-portal se cae: nadie va a mandar Close.
+    c.shutdown();
+    drop(r);
+    cerrado.recv_timeout(ESPERA).expect("on_close al irse quien pidió");
+    assert!(reply.is_closed());
+}

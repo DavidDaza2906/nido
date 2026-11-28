@@ -310,6 +310,23 @@ impl Server {
             conn.shutdown();
             return Err("nido-portal: los nombres del portal y de FileManager1 ya tienen dueño".into());
         }
+        // Avisos de conexiones que se van (`new_owner` vacío), para cerrar los diálogos de quien
+        // pidió y ya no está (p. ej. xdg-desktop-portal reiniciado). Solo llegan al desconectarse
+        // alguien, así que el hilo sigue quieto en reposo.
+        let watch = Message::call(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "AddMatch",
+            vec![Value::Str(
+                "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',\
+                 member='NameOwnerChanged',arg2=''"
+                    .into(),
+            )],
+        );
+        if let Err(e) = conn.call_sync(&mut reader, watch, &mut backlog) {
+            log::warn!("nido-portal: no se pudo vigilar las desconexiones: {e}");
+        }
 
         let shared = Arc::new(Shared { conn, pending: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false) });
         let on_request: Box<dyn Fn(Request) + Send + Sync> = Box::new(on_request);
@@ -373,6 +390,9 @@ fn dispatch_guarded(sh: &Arc<Shared>, on_request: &(dyn Fn(Request) + Send + Syn
 }
 
 fn dispatch(sh: &Arc<Shared>, on_request: &(dyn Fn(Request) + Send + Sync), m: Message) {
+    if m.kind == dbus::SIGNAL {
+        return vanished(sh, &m);
+    }
     if m.kind != dbus::METHOD_CALL {
         return;
     }
@@ -451,6 +471,25 @@ fn dispatch(sh: &Arc<Shared>, on_request: &(dyn Fn(Request) + Send + Sync), m: M
             }
         }
         _ => error("org.freedesktop.DBus.Error.UnknownMethod", &format!("método desconocido: {member} en {path}")),
+    }
+}
+
+/// `NameOwnerChanged(name, old, "")` del bus: si `name` tenía pedidos abiertos, se cierran (sin
+/// responder: ya no hay a quién).
+fn vanished(sh: &Arc<Shared>, m: &Message) {
+    if m.sender.as_deref() != Some("org.freedesktop.DBus")
+        || m.member.as_deref() != Some("NameOwnerChanged")
+        || m.signature != "sss"
+        || m.body[2].as_str() != Some("")
+    {
+        return;
+    }
+    let Some(name) = m.body[0].as_str() else { return };
+    let gone: Vec<Arc<Pending>> =
+        sh.pending().values().filter(|p| p.caller.as_deref() == Some(name)).cloned().collect();
+    for p in gone {
+        log::info!("nido-portal: {name} se desconectó; se cierra {}", p.handle);
+        p.close(false);
     }
 }
 
