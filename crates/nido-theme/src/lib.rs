@@ -68,6 +68,30 @@ impl Color {
         (hi + 0.05) / (lo + 0.05)
     }
 
+    /// Mueve `self` hacia blanco o negro (lo que más contraste dé contra `fondo`) lo mínimo
+    /// necesario para llegar a `min`:1. Si ya cumple, no cambia. Conserva el matiz en lo posible.
+    pub fn with_min_contrast(self, fondo: Color, min: f32) -> Color {
+        if self.contrast(fondo) >= min {
+            return self;
+        }
+        let negro = Color::rgba(0, 0, 0, self.a);
+        let blanco = Color::rgba(255, 255, 255, self.a);
+        let destino = if blanco.contrast(fondo) >= negro.contrast(fondo) { blanco } else { negro };
+        for paso in 1..=50 {
+            let c = self.mix(destino, paso as f32 / 50.0);
+            if c.contrast(fondo) >= min {
+                return c;
+            }
+        }
+        destino
+    }
+
+    /// Blanco o negro, el que mejor se lea sobre `self`.
+    pub fn readable_on(self) -> Color {
+        let (b, n) = (Color::rgba(255, 255, 255, 255), Color::rgba(0, 0, 0, 255));
+        if b.contrast(self) >= n.contrast(self) { b } else { n }
+    }
+
     pub fn to_hex(self) -> String {
         if self.a == 255 {
             format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
@@ -246,6 +270,137 @@ impl Theme {
     }
 }
 
+/// Variante del tema.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    Dark,
+    Light,
+}
+
+/// Paleta clara base (Material 3 «baseline»), para quien quiera un tema claro sin matugen.
+pub const LIGHT_THEME: &str = r##"
+[colors]
+bg = "#fef7ff"
+surface = "#f7f2fa"
+surface_alt = "#ece6f0"
+fg = "#1d1b20"
+fg_dim = "#49454f"
+accent = "#6750a4"
+accent_fg = "#ffffff"
+selection = "#eaddff"
+selection_fg = "#21005d"
+hover = "#00000014"
+border = "#cac4d0"
+danger = "#b3261e"
+warning = "#7d5700"
+success = "#386a20"
+shadow = "#00000040"
+"##;
+
+/// Contraste mínimo para texto principal (WCAG AA).
+const MIN_TEXTO: f32 = 4.5;
+/// Contraste mínimo para texto secundario e iconos de estado.
+const MIN_SECUNDARIO: f32 = 3.0;
+
+/// Error al cargar un `theme.toml` desde disco.
+#[derive(Debug, thiserror::Error)]
+pub enum ThemeLoadError {
+    #[error("no se pudo leer {0}: {1}")]
+    Io(std::path::PathBuf, #[source] std::io::Error),
+    #[error(transparent)]
+    Parse(#[from] ThemeError),
+}
+
+impl Theme {
+    /// Tema por defecto de la variante pedida.
+    pub fn variant(v: Variant) -> Theme {
+        match v {
+            Variant::Dark => Theme::default(),
+            Variant::Light => Theme::from_toml(LIGHT_THEME).expect("LIGHT_THEME debe ser válido"),
+        }
+    }
+
+    /// `true` si el fondo es más oscuro que el texto.
+    pub fn is_dark(&self) -> bool {
+        self.colors.bg.luminance() < self.colors.fg.luminance()
+    }
+
+    /// Color de fondo bajo el puntero sobre `base`: mezcla 8 % con el texto.
+    pub fn hover_over(&self, base: Color) -> Color {
+        base.mix(self.colors.fg.with_alpha(base.a), 0.08)
+    }
+
+    /// Fondo de selección sobre `base`: mezcla 28 % con el acento.
+    pub fn selection_over(&self, base: Color) -> Color {
+        base.mix(self.colors.accent.with_alpha(base.a), 0.28)
+    }
+
+    /// Versión atenuada de `c` (elementos deshabilitados): se acerca 55 % al fondo.
+    pub fn dimmed(&self, c: Color) -> Color {
+        c.mix(self.colors.bg.with_alpha(c.a), 0.55)
+    }
+
+    /// Corrige los pares de colores con poco contraste moviendo el color de primer plano.
+    /// Devuelve una línea por cada corrección hecha (vacío si la paleta ya era legible).
+    pub fn ensure_contrast(&mut self) -> Vec<String> {
+        let mut avisos = Vec::new();
+        let c = &mut self.colors;
+        macro_rules! arreglar {
+            ($n:expr, $fg:ident, $bg:expr, $min:expr) => {{
+                let fondo: Color = $bg;
+                let antes = c.$fg;
+                let ahora = antes.with_min_contrast(fondo, $min);
+                if ahora != antes {
+                    avisos.push(format!(
+                        "{}: contraste {:.1}:1 corregido a {:.1}:1 ({} -> {})",
+                        $n,
+                        antes.contrast(fondo),
+                        ahora.contrast(fondo),
+                        antes.to_hex(),
+                        ahora.to_hex()
+                    ));
+                    c.$fg = ahora;
+                }
+            }};
+        }
+        arreglar!("fg/bg", fg, c.bg, MIN_TEXTO);
+        arreglar!("fg/surface", fg, c.surface, MIN_TEXTO);
+        arreglar!("fg/surface_alt", fg, c.surface_alt, MIN_TEXTO);
+        arreglar!("fg_dim/bg", fg_dim, c.bg, MIN_SECUNDARIO);
+        arreglar!("fg_dim/surface", fg_dim, c.surface, MIN_SECUNDARIO);
+        arreglar!("accent/bg", accent, c.bg, MIN_SECUNDARIO);
+        arreglar!("danger/bg", danger, c.bg, MIN_SECUNDARIO);
+        arreglar!("warning/bg", warning, c.bg, MIN_SECUNDARIO);
+        arreglar!("success/bg", success, c.bg, MIN_SECUNDARIO);
+        // Después de mover accent, su texto debe seguir siendo legible.
+        arreglar!("accent_fg/accent", accent_fg, c.accent, MIN_TEXTO);
+        arreglar!("selection_fg/selection", selection_fg, c.selection, MIN_TEXTO);
+        avisos
+    }
+
+    /// Parsea, corrige el contraste y devuelve el tema junto a lo que se corrigió.
+    pub fn from_toml_fixed(s: &str) -> Result<(Theme, Vec<String>), ThemeError> {
+        let mut t = Theme::from_toml(s)?;
+        let avisos = t.ensure_contrast();
+        Ok((t, avisos))
+    }
+
+    /// Lee y corrige un `theme.toml` desde `path`.
+    pub fn load_file(path: &std::path::Path) -> Result<(Theme, Vec<String>), ThemeLoadError> {
+        let s = std::fs::read_to_string(path).map_err(|e| ThemeLoadError::Io(path.to_path_buf(), e))?;
+        Ok(Theme::from_toml_fixed(&s)?)
+    }
+
+    /// Como [`Theme::load_file`], pero ante cualquier error devuelve el tema por defecto y el
+    /// motivo como aviso: una paleta rota no debe tumbar la ventana.
+    pub fn load_or_default(path: &std::path::Path) -> (Theme, Vec<String>) {
+        match Theme::load_file(path) {
+            Ok(r) => r,
+            Err(e) => (Theme::default(), vec![format!("se usa el tema por defecto: {e}")]),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +425,46 @@ mod tests {
         assert_eq!(p.colors.bg, t.colors.bg);
         assert_eq!(p.metrics, t.metrics);
         assert!(Theme::from_toml("[colors]\nacent = \"#00ff00\"").is_err());
+    }
+
+    #[test]
+    fn corrige_poco_contraste() {
+        let (t, av) =
+            Theme::from_toml_fixed("[colors]\nfg = \"#222222\"\nbg = \"#141318\"\nsurface = \"#1c1b20\"").unwrap();
+        assert!(!av.is_empty());
+        assert!(t.contrast_warnings().is_empty(), "{:?}", t.contrast_warnings());
+        let (_, av) = Theme::from_toml_fixed(DEFAULT_THEME).unwrap();
+        assert!(av.is_empty(), "{av:?}");
+    }
+
+    #[test]
+    fn variantes_y_derivados() {
+        let (d, l) = (Theme::variant(Variant::Dark), Theme::variant(Variant::Light));
+        assert!(d.is_dark() && !l.is_dark());
+        assert!(l.contrast_warnings().is_empty());
+        let (_, av) = Theme::from_toml_fixed(LIGHT_THEME).unwrap();
+        assert!(av.is_empty(), "{av:?}");
+        let h = d.hover_over(d.colors.bg);
+        assert!(h.luminance() > d.colors.bg.luminance());
+        assert!(l.dimmed(l.colors.fg).contrast(l.colors.bg) < l.colors.fg.contrast(l.colors.bg));
+        assert_eq!(Color::rgba(250, 250, 250, 255).readable_on(), Color::rgba(0, 0, 0, 255));
+    }
+
+    #[test]
+    fn carga_desde_disco_y_tolera_errores() {
+        let dir = std::env::temp_dir().join(format!("nido-theme-lib-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("ok.toml");
+        std::fs::write(&ok, "[colors]\naccent = \"#00ff00\"").unwrap();
+        assert_eq!(Theme::load_file(&ok).unwrap().0.colors.accent, Color::rgba(0, 255, 0, 255));
+        let mal = dir.join("mal.toml");
+        std::fs::write(&mal, "[colors\nx").unwrap();
+        let (t, av) = Theme::load_or_default(&mal);
+        assert_eq!(t, Theme::default());
+        assert_eq!(av.len(), 1);
+        let (t, av) = Theme::load_or_default(&dir.join("no-existe.toml"));
+        assert_eq!((t, av.len()), (Theme::default(), 1));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
