@@ -1,0 +1,894 @@
+//! Vista de **cuadrícula** virtualizada (un [`Widget`] para un `Pane` en modo `Grid`).
+//!
+//! - Celdas con icono (o miniatura) y el nombre en hasta 2 líneas con elipsis.
+//! - El tamaño de la celda sale del zoom del panel (`ViewMode::Grid { zoom }` →
+//!   `theme.grid_icon(zoom)`); las columnas, del ancho disponible.
+//! - **Virtualizada**: solo se da forma al texto y se dibuja lo que se ve. Con 100 000 entradas
+//!   el costo de un cuadro no depende del tamaño del listado.
+//! - **Miniaturas perezosas**: se piden con [`ThumbSource::want`] solo para las filas visibles
+//!   más un margen de [`PREFETCH_ROWS`]; mientras no llegan se dibuja el icono del tipo.
+//! - Caché de layouts de texto **por entrada** (se invalida si cambia el nombre, el ancho, el
+//!   tamaño de letra o la escala).
+//! - El scroll vive en `Pane::scroll` (el widget nunca escribe el estado): la rueda devuelve
+//!   `view.scroll { dy }` ya recortado a los límites, y si el cursor se sale de la vista el
+//!   widget propone otro `view.scroll` ([`GridView::follow_action`]).
+//!
+//! ## Qué deja a otros
+//!
+//! - Clic, ctrl/shift+clic, rectángulo elástico y doble clic son de la selección con mouse
+//!   (W2-4); aquí solo se exponen [`Widget::hit`], [`GridView::entry_at`] y
+//!   [`GridView::entries_in`] para que lo hagan sobre esta geometría.
+//! - **ctrl+rueda** no se consume: pasa al keymap (`ctrl+mouse:wheelup` → `view.zoom_in`).
+//! - Las flechas arriba/abajo en 2D necesitan saber cuántas columnas hay: el keymap las manda a
+//!   `sel.prev`/`sel.next` (de a uno). El binario debe usar [`GridView::move_cursor`], que
+//!   devuelve `sel.set`/`sel.range` con la entrada vecina de la cuadrícula.
+
+use crate::{Constraints, Cx, Response, Widget};
+use nido_core::action::{ActionArgs, ActionId};
+use nido_core::config::InputContext;
+use nido_core::entry::{Entry, EntryKind};
+use nido_core::geom::{Point, Rect, Size};
+use nido_core::ids::{EntryId, PaneId};
+use nido_core::input::{HitTarget, Mods, PointerKind, UiEvent};
+use nido_core::sort::Sort;
+use nido_core::state::{Filter, ListStatus, Pane, State, ViewMode};
+use nido_px::{Align, Canvas, Color, Filter as ImgFilter, Overflow, TextLayout, TextStyle, Weight};
+use nido_theme::Theme;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::os::unix::ffi::OsStrExt;
+use std::sync::Arc;
+
+/// Filas extra, arriba y abajo de lo visible, para las que ya se piden miniaturas.
+pub const PREFETCH_ROWS: usize = 2;
+/// Mientras el listado está cargando, el orden no se rehace más seguido que esto (ms).
+const REBUILD_MIN_MS: u32 = 120;
+/// Y tampoco más seguido que este múltiplo de lo que tardó el último orden: con 100 000
+/// entradas ordenar cuesta ~150 ms, y rehacerlo cada 120 ms congelaría el hilo de UI.
+const REBUILD_COST_FACTOR: u32 = 6;
+/// Layouts de texto en caché antes de soltar los que no se usaron en el último cuadro.
+const TEXT_CACHE_MAX: usize = 1500;
+/// Píxeles que baja un paso de rueda discreto (120 = un paso) si el evento no trae `dy`.
+const WHEEL_STEP: f32 = 64.0;
+/// Margen interno de una celda.
+const CELL_PAD: f32 = 6.0;
+/// Espacio entre el icono y el nombre.
+const ICON_GAP: f32 = 4.0;
+
+/// Una dirección de flecha.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// La geometría de la cuadrícula para un ancho dado. Es pura (no toca el estado), así que sirve
+/// igual para pintar, para el hit-test, para el rectángulo elástico y para las flechas.
+///
+/// Las coordenadas son **locales al contenido**: `(0, 0)` es la esquina superior izquierda del
+/// área del widget con scroll 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridGeometry {
+    /// Ancho del área del widget.
+    pub width: f32,
+    /// Lado del icono (`theme.grid_icon(zoom)`).
+    pub icon: f32,
+    /// Columnas que caben (siempre ≥ 1).
+    pub cols: usize,
+    /// Ancho de cada celda (el sobrante se reparte entre las columnas).
+    pub cell_w: f32,
+    /// Alto de cada celda.
+    pub cell_h: f32,
+    /// Espacio vertical entre filas.
+    pub row_gap: f32,
+    /// Margen alrededor de todo el contenido.
+    pub margin: f32,
+    /// Entradas visibles (filtro aplicado).
+    pub count: usize,
+}
+
+impl GridGeometry {
+    /// `line_h`: alto de una línea de nombre. Cada celda reserva dos.
+    pub fn new(width: f32, icon: f32, line_h: f32, theme: &Theme, count: usize) -> Self {
+        let margin = theme.metrics.padding.max(0.0);
+        let row_gap = theme.metrics.gap.max(0.0);
+        let min_w = (icon + 24.0).max(72.0);
+        let avail = (width - 2.0 * margin).max(1.0);
+        let cols = ((avail / min_w).floor() as usize).max(1);
+        GridGeometry {
+            width,
+            icon,
+            cols,
+            cell_w: avail / cols as f32,
+            cell_h: CELL_PAD + icon + ICON_GAP + 2.0 * line_h + CELL_PAD,
+            row_gap,
+            margin,
+            count,
+        }
+    }
+
+    pub fn rows(&self) -> usize {
+        self.count.div_ceil(self.cols)
+    }
+
+    /// Alto total del contenido (con márgenes).
+    pub fn content_height(&self) -> f32 {
+        let r = self.rows();
+        if r == 0 {
+            return 0.0;
+        }
+        2.0 * self.margin + r as f32 * self.cell_h + (r - 1) as f32 * self.row_gap
+    }
+
+    /// Cuánto se puede bajar con una ventana de `viewport_h` de alto.
+    pub fn max_scroll(&self, viewport_h: f32) -> f32 {
+        (self.content_height() - viewport_h).max(0.0)
+    }
+
+    fn row_pitch(&self) -> f32 {
+        self.cell_h + self.row_gap
+    }
+
+    /// La celda `i` en coordenadas de contenido.
+    pub fn cell(&self, i: usize) -> Rect {
+        let (r, c) = (i / self.cols, i % self.cols);
+        Rect::new(
+            self.margin + c as f32 * self.cell_w,
+            self.margin + r as f32 * self.row_pitch(),
+            self.cell_w,
+            self.cell_h,
+        )
+    }
+
+    /// El índice de la celda bajo `p` (coordenadas de contenido), si hay una entrada ahí.
+    pub fn index_at(&self, p: Point) -> Option<usize> {
+        let (x, y) = (p.x - self.margin, p.y - self.margin);
+        if x < 0.0 || y < 0.0 || x >= self.cell_w * self.cols as f32 {
+            return None;
+        }
+        let (row, in_row) = ((y / self.row_pitch()) as usize, y % self.row_pitch());
+        if in_row >= self.cell_h {
+            return None; // en el hueco entre filas
+        }
+        let i = row * self.cols + (x / self.cell_w) as usize;
+        (i < self.count).then_some(i)
+    }
+
+    /// Las filas que tocan el intervalo vertical `[top, top + h)` (coordenadas de contenido),
+    /// ampliadas `extra` filas por cada lado.
+    pub fn rows_in(&self, top: f32, h: f32, extra: usize) -> Range<usize> {
+        let rows = self.rows();
+        if rows == 0 || h <= 0.0 {
+            return 0..0;
+        }
+        let p = self.row_pitch();
+        let first = (((top - self.margin) / p).floor().max(0.0) as usize).min(rows);
+        let last = ((((top + h - self.margin) / p).floor().max(-1.0) + 1.0) as usize).min(rows);
+        first.saturating_sub(extra)..(last + extra).min(rows)
+    }
+
+    /// Los índices de entradas de esas filas.
+    pub fn indices_of_rows(&self, rows: Range<usize>) -> Range<usize> {
+        (rows.start * self.cols).min(self.count)..(rows.end * self.cols).min(self.count)
+    }
+
+    /// La entrada vecina de `i` en la dirección `d`, o `None` si ya está en el borde.
+    /// Izquierda/derecha avanzan de a una (siguen el orden del listado); arriba/abajo, de a una
+    /// fila. Si debajo hay una fila corta que no llega a la columna, baja a la última entrada.
+    pub fn neighbor(&self, i: usize, d: Dir) -> Option<usize> {
+        if i >= self.count {
+            return None;
+        }
+        match d {
+            Dir::Left => i.checked_sub(1),
+            Dir::Right => (i + 1 < self.count).then_some(i + 1),
+            Dir::Up => i.checked_sub(self.cols),
+            Dir::Down if i + self.cols < self.count => Some(i + self.cols),
+            Dir::Down => ((i / self.cols) + 1 < self.rows()).then_some(self.count - 1),
+        }
+    }
+
+    /// Reduce el scroll para que quepa `i` completa en una ventana de `viewport_h`.
+    pub fn reveal(&self, i: usize, scroll: f32, viewport_h: f32) -> f32 {
+        let c = self.cell(i);
+        let mut s = scroll;
+        if c.y - self.margin < s {
+            s = c.y - self.margin;
+        }
+        if c.bottom() + self.margin > s + viewport_h {
+            s = c.bottom() + self.margin - viewport_h;
+        }
+        s.clamp(0.0, self.max_scroll(viewport_h))
+    }
+}
+
+/// Lado (px físicos) de la miniatura que se pide para un icono de `icon` px lógicos: los tamaños
+/// de la caché freedesktop que sirve `nido-thumbs` (128, 256, 512).
+pub fn thumb_px(icon: f32, scale: f32) -> u32 {
+    let px = (icon * scale).ceil().max(1.0) as u32;
+    match px {
+        0..=128 => 128,
+        129..=256 => 256,
+        _ => 512,
+    }
+}
+
+/// Si vale la pena pedir miniatura de esta entrada (imágenes, video, PDF).
+fn thumbable(e: &Entry) -> bool {
+    if matches!(e.kind, EntryKind::Dir | EntryKind::Other) || e.is_dir_like() {
+        return false;
+    }
+    match guess_mime(e) {
+        Some(m) => m.starts_with("image/") || m.starts_with("video/") || m == "application/pdf",
+        None => false,
+    }
+}
+
+/// El MIME que se conoce o se adivina por la extensión, solo para elegir icono/miniatura
+/// (el MIME real lo completa `nido-open`).
+fn guess_mime(e: &Entry) -> Option<&str> {
+    if let Some(m) = &e.mime {
+        return Some(m.0.as_str());
+    }
+    if e.is_dir_like() {
+        return Some("inode/directory");
+    }
+    let name = e.name.as_bytes();
+    let dot = name.iter().rposition(|&b| b == b'.')?;
+    let ext = &name[dot + 1..];
+    let eq = |s: &str| ext.eq_ignore_ascii_case(s.as_bytes());
+    Some(match () {
+        _ if eq("png") => "image/png",
+        _ if eq("jpg") || eq("jpeg") => "image/jpeg",
+        _ if eq("gif") => "image/gif",
+        _ if eq("webp") => "image/webp",
+        _ if eq("svg") => "image/svg+xml",
+        _ if eq("mp4") || eq("mkv") || eq("webm") => "video/mp4",
+        _ if eq("pdf") => "application/pdf",
+        _ if eq("mp3") || eq("flac") || eq("ogg") => "audio/mpeg",
+        _ if eq("zip") || eq("tar") || eq("gz") => "application/zip",
+        _ if eq("txt") || eq("md") || eq("rs") || eq("toml") => "text/plain",
+        _ => "application/octet-stream",
+    })
+}
+
+fn mix(h: u64, x: u64) -> u64 {
+    (h.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+
+fn hash_bytes(mut h: u64, b: &[u8]) -> u64 {
+    for c in b.chunks(8) {
+        let mut a = [0u8; 8];
+        a[..c.len()].copy_from_slice(c);
+        h = mix(h, u64::from_le_bytes(a));
+    }
+    mix(h, b.len() as u64)
+}
+
+/// Huella barata de lo que determina el orden visible: si no cambia, no se vuelve a ordenar.
+#[derive(Clone, Debug, PartialEq)]
+struct Fingerprint {
+    generation: u64,
+    len: usize,
+    loading: bool,
+    sort: Sort,
+    filter: Filter,
+    entries: u64,
+}
+
+impl Fingerprint {
+    fn of(p: &Pane) -> Self {
+        let mut h = 0u64;
+        for e in &p.listing.entries {
+            h = mix(h, e.id.0);
+            h = hash_bytes(h, e.name.as_bytes());
+            h = mix(h, e.size.unwrap_or(u64::MAX));
+            h = mix(h, e.hidden as u64 | (e.is_dir_like() as u64) << 1);
+            if let Some(t) = e.mtime.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+                h = mix(h, t.as_secs());
+            }
+        }
+        Fingerprint {
+            generation: p.listing.generation,
+            len: p.listing.entries.len(),
+            loading: p.listing.status == ListStatus::Loading,
+            sort: p.sort.clone(),
+            filter: p.filter.clone(),
+            entries: h,
+        }
+    }
+}
+
+struct CachedText {
+    name_hash: u64,
+    layout: TextLayout,
+    used: u64,
+}
+
+/// El widget. Uno por panel en modo cuadrícula.
+pub struct GridView {
+    pane: PaneId,
+    family: Arc<str>,
+    /// Índices en `listing.entries` en orden de pantalla.
+    order: Vec<u32>,
+    print: Option<Fingerprint>,
+    /// Hay cambios sin reflejar en `order` (se difirieron por estar cargando).
+    stale: bool,
+    last_build_ms: Option<u32>,
+    /// Lo que tardó el último orden (ms), para espaciar los siguientes mientras carga.
+    last_build_cost_ms: u32,
+    zoom: u8,
+    cursor_seen: Option<EntryId>,
+    /// El cursor cambió y hay que traerlo a la vista.
+    follow: bool,
+    /// `Pane::scroll` cuando se empezó a seguir al cursor: si cambia (rueda o la acción de
+    /// seguimiento ya aplicada), se deja de seguir.
+    follow_scroll: f32,
+    geo: Option<GridGeometry>,
+    /// Posición del cursor en `order`.
+    cursor_idx: Option<usize>,
+    /// El scroll con el que se dibujó por última vez (para el hit-test).
+    last_scroll: f32,
+    /// Alto del área visible (de la última vez que se pintó o se lo preguntó).
+    viewport_h: f32,
+    line_h: Option<(u32, f32)>,
+    hover: Option<usize>,
+    texts: HashMap<EntryId, CachedText>,
+    text_key: (u32, u32, u32),
+    frame: u64,
+    /// Miniaturas ya pedidas y todavía en la ventana de interés.
+    requested: HashSet<(EntryId, u32)>,
+    wants_sent: u64,
+}
+
+impl GridView {
+    pub fn new(pane: PaneId) -> Self {
+        GridView {
+            pane,
+            family: Arc::from(""),
+            order: Vec::new(),
+            print: None,
+            stale: false,
+            last_build_ms: None,
+            last_build_cost_ms: 0,
+            zoom: 0,
+            cursor_seen: None,
+            follow: false,
+            follow_scroll: 0.0,
+            geo: None,
+            cursor_idx: None,
+            last_scroll: 0.0,
+            viewport_h: 0.0,
+            line_h: None,
+            hover: None,
+            texts: HashMap::new(),
+            text_key: (0, 0, 0),
+            frame: 0,
+            requested: HashSet::new(),
+            wants_sent: 0,
+        }
+    }
+
+    pub fn pane(&self) -> PaneId {
+        self.pane
+    }
+
+    /// Columnas de la última geometría calculada (1 si todavía no se pintó). Es lo que
+    /// necesitan `sel.up`/`sel.down` y `sel.page_*` para moverse en 2D.
+    pub fn columns(&self) -> usize {
+        self.geo.map_or(1, |g| g.cols)
+    }
+
+    /// Filas que caben en una página (para `sel.page_down`/`sel.page_up`).
+    pub fn rows_per_page(&self) -> usize {
+        match self.geo {
+            Some(g) if self.viewport_h > 0.0 => ((self.viewport_h / g.row_pitch()).floor() as usize).max(1),
+            _ => 1,
+        }
+    }
+
+    /// La última geometría calculada.
+    pub fn geometry(&self) -> Option<GridGeometry> {
+        self.geo
+    }
+
+    /// Cuántas veces se llamó a `ThumbSource::want` desde que existe el widget.
+    pub fn thumb_requests(&self) -> u64 {
+        self.wants_sent
+    }
+
+    /// Cuántos layouts de texto hay en caché.
+    pub fn text_cache_len(&self) -> usize {
+        self.texts.len()
+    }
+
+    /// Las entradas visibles, en orden de pantalla.
+    pub fn visible_ids<'a>(&'a self, state: &'a State) -> impl Iterator<Item = &'a Entry> + 'a {
+        let entries = state.pane(self.pane).map(|p| &p.listing.entries[..]).unwrap_or(&[]);
+        self.order.iter().filter_map(move |&i| entries.get(i as usize))
+    }
+
+    /// Cuántas entradas tiene el orden actual.
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    fn entry<'a>(&self, p: &'a Pane, i: usize) -> Option<&'a Entry> {
+        p.listing.entries.get(*self.order.get(i)? as usize)
+    }
+
+    /// La entrada bajo `pos` (coordenadas de ventana) para un widget en `bounds`.
+    pub fn entry_at(&self, pos: Point, bounds: Rect, state: &State) -> Option<EntryId> {
+        let p = state.pane(self.pane)?;
+        let i = self.index_at(pos, bounds, p)?;
+        self.entry(p, i).map(|e| e.id)
+    }
+
+    fn index_at(&self, pos: Point, bounds: Rect, p: &Pane) -> Option<usize> {
+        if !bounds.contains(pos) {
+            return None;
+        }
+        let g = self.geo_for(bounds.w)?;
+        let s = self.scroll_for(p, &g, bounds.h);
+        g.index_at(Point::new(pos.x - bounds.x, pos.y - bounds.y + s))
+    }
+
+    /// Las entradas cuya celda toca `r` (coordenadas de ventana): para el rectángulo elástico.
+    pub fn entries_in(&self, r: Rect, bounds: Rect, state: &State) -> Vec<EntryId> {
+        let (Some(p), Some(g)) = (state.pane(self.pane), self.geo_for(bounds.w)) else { return vec![] };
+        let s = self.scroll_for(p, &g, bounds.h);
+        let local = Rect::new(r.x - bounds.x, r.y - bounds.y + s, r.w, r.h);
+        let rows = g.rows_in(local.y, local.h, 0);
+        g.indices_of_rows(rows)
+            .filter(|&i| g.cell(i).intersects(&local))
+            .filter_map(|i| self.entry(p, i).map(|e| e.id))
+            .collect()
+    }
+
+    /// Las rutas de lo que se ve (y el margen de [`PREFETCH_ROWS`]), para
+    /// `Command::ThumbsVisible`.
+    pub fn visible_paths(&self, state: &State, bounds: Rect) -> Vec<std::path::PathBuf> {
+        let (Some(p), Some(g)) = (state.pane(self.pane), self.geo_for(bounds.w)) else { return vec![] };
+        let s = self.scroll_for(p, &g, bounds.h);
+        let rows = g.rows_in(s, bounds.h, PREFETCH_ROWS);
+        g.indices_of_rows(rows)
+            .filter_map(|i| self.entry(p, i))
+            .filter(|e| thumbable(e))
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    /// La geometría para este ancho, reutilizando la última si el ancho no cambió.
+    fn geo_for(&self, width: f32) -> Option<GridGeometry> {
+        let g = self.geo?;
+        (g.width == width).then_some(g)
+    }
+
+    /// El scroll con el que se dibuja: el del estado, recortado y con el cursor a la vista si
+    /// hace falta (aunque la acción todavía no se haya despachado).
+    fn scroll_for(&self, p: &Pane, g: &GridGeometry, viewport_h: f32) -> f32 {
+        let mut s = p.scroll.clamp(0.0, g.max_scroll(viewport_h));
+        if self.follow
+            && let Some(i) = self.cursor_index(p)
+        {
+            s = g.reveal(i, s, viewport_h);
+        }
+        s
+    }
+
+    fn cursor_index(&self, _p: &Pane) -> Option<usize> {
+        self.cursor_idx
+    }
+
+    /// Busca el cursor en `order` (una pasada; solo al cambiar el cursor o el orden).
+    fn find_cursor(&mut self, p: &Pane) {
+        self.cursor_idx = p.cursor.and_then(|c| {
+            let ents = &p.listing.entries;
+            self.order.iter().position(|&i| ents.get(i as usize).is_some_and(|e| e.id == c))
+        });
+    }
+
+    fn line_height(&mut self, cx: &mut Cx, zoom: u8) -> f32 {
+        let size = name_size(cx.theme, zoom);
+        if let Some((k, v)) = self.line_h
+            && k == size.to_bits()
+        {
+            return v;
+        }
+        let v = cx.text.measure("Ag", &self.name_style(size)).h.max(size);
+        self.line_h = Some((size.to_bits(), v));
+        v
+    }
+
+    fn name_style(&self, size: f32) -> TextStyle {
+        TextStyle {
+            family: self.family.clone(),
+            size,
+            weight: Weight::REGULAR,
+            italic: false,
+            align: Align::Center,
+            overflow: Overflow::Wrap,
+            max_lines: 2,
+        }
+    }
+
+    /// Recalcula la geometría para `width`.
+    fn update_geometry(&mut self, width: f32, cx: &mut Cx) -> Option<GridGeometry> {
+        let zoom = match &cx.state.pane(self.pane)?.view {
+            ViewMode::Grid { zoom } => *zoom,
+            ViewMode::List { .. } => return None,
+        };
+        let lh = self.line_height(cx, zoom);
+        let g = GridGeometry::new(width, cx.theme.grid_icon(zoom), lh, cx.theme, self.order.len());
+        self.zoom = zoom;
+        self.geo = Some(g);
+        Some(g)
+    }
+
+    fn rebuild(&mut self, p: &Pane, print: Fingerprint, now_ms: u32) {
+        let t0 = std::time::Instant::now();
+        self.order = p.visible_order().into_iter().map(|i| i as u32).collect();
+        self.last_build_cost_ms = t0.elapsed().as_millis().min(u32::MAX as u128) as u32;
+        self.print = Some(print);
+        self.stale = false;
+        self.last_build_ms = Some(now_ms);
+        self.hover = None;
+        self.find_cursor(p);
+        if let Some(g) = &mut self.geo {
+            g.count = self.order.len();
+        }
+    }
+
+    /// Dibuja o prepara; devuelve el `view.scroll` que alinea el estado con lo que se ve, si
+    /// hace falta. Ver [`GridView::follow_action`].
+    fn fix_scroll(&self, p: &Pane) -> Option<f32> {
+        let g = self.geo?;
+        if self.viewport_h <= 0.0 {
+            return None;
+        }
+        let target = self.scroll_for(p, &g, self.viewport_h);
+        let dy = target - p.scroll;
+        (dy.abs() >= 0.5).then_some(dy)
+    }
+
+    /// Si el cursor se salió de la vista (o el scroll del estado se pasó del final), el
+    /// `view.scroll` relativo que lo corrige. El binario lo despacha después de cada `sync`;
+    /// `event` también lo agrega a sus respuestas.
+    pub fn follow_action(&self, state: &State) -> Option<(ActionId, ActionArgs)> {
+        let p = state.pane(self.pane)?;
+        self.fix_scroll(p).map(|dy| self.scroll_action(dy))
+    }
+
+    fn scroll_action(&self, dy: f32) -> (ActionId, ActionArgs) {
+        (
+            ActionId::new("view.scroll"),
+            ActionArgs::new().with("dy", dy as f64).with("pane", ActionArgs::id_value(self.pane.0)),
+        )
+    }
+
+    /// Mueve el cursor en 2D. Devuelve `sel.set { entry }` o, con `extend`, `sel.range { entry }`
+    /// (desde el ancla). Sin cursor, parte de la primera entrada. `None` si ya está en el borde
+    /// o no hay entradas. Es lo que el binario debe despachar en lugar de `sel.next`/`sel.prev`
+    /// cuando el panel está en cuadrícula.
+    pub fn move_cursor(&self, state: &State, d: Dir, extend: bool) -> Option<Response> {
+        let p = state.pane(self.pane)?;
+        let g = self.geo?;
+        let to = match self.cursor_index(p) {
+            Some(i) => g.neighbor(i, d)?,
+            None => 0,
+        };
+        Some(self.select_action(p, to, extend))
+    }
+
+    /// Salta una página hacia abajo o arriba conservando la columna.
+    pub fn move_page(&self, state: &State, down: bool, extend: bool) -> Option<Response> {
+        let p = state.pane(self.pane)?;
+        let g = self.geo?;
+        let cur = self.cursor_index(p).unwrap_or(0);
+        let step = self.rows_per_page() * g.cols;
+        let to = if down { (cur + step).min(g.count.checked_sub(1)?) } else { cur.saturating_sub(step) };
+        (to != cur || self.cursor_index(p).is_none()).then(|| self.select_action(p, to, extend))
+    }
+
+    fn select_action(&self, p: &Pane, to: usize, extend: bool) -> Response {
+        let id = self.entry(p, to).map_or(0, |e| e.id.0);
+        let args =
+            ActionArgs::new().with("entry", ActionArgs::id_value(id)).with("pane", ActionArgs::id_value(self.pane.0));
+        Response::action(ActionId::new(if extend { "sel.range" } else { "sel.set" }), args)
+    }
+
+    fn text_for(&mut self, e: &Entry, style: &TextStyle, width: f32, scale: f32, cx: &mut Cx) -> TextLayout {
+        let key = (width.to_bits(), style.size.to_bits(), scale.to_bits());
+        if key != self.text_key {
+            self.texts.clear();
+            self.text_key = key;
+        }
+        let name = e.name_lossy();
+        let h = hash_bytes(0, name.as_bytes());
+        if let Some(c) = self.texts.get_mut(&e.id)
+            && c.name_hash == h
+        {
+            c.used = self.frame;
+            return c.layout.clone();
+        }
+        let shown = breakable(&name, width, style.size);
+        let layout = cx.text.layout(&shown, style, Some(width), scale);
+        self.texts.insert(e.id, CachedText { name_hash: h, layout: layout.clone(), used: self.frame });
+        layout
+    }
+}
+
+/// El nombre con oportunidades de corte de línea: después de `-` y `_`, y cada cierto número
+/// de caracteres dentro de una palabra más ancha que `width` (si no, un nombre sin espacios
+/// como `foto-000272.png` se saldría de la celda en lugar de partirse en dos líneas).
+/// Se usa U+200B (espacio de ancho cero), que no se dibuja.
+fn breakable(name: &str, width: f32, size: f32) -> String {
+    const ZWSP: char = '\u{200B}';
+    let per_line = ((width / (size * 0.52)).floor() as usize).max(3);
+    let mut out = String::with_capacity(name.len() + 8);
+    let mut run = 0usize;
+    for ch in name.chars() {
+        if ch.is_whitespace() {
+            run = 0;
+        } else if run >= per_line {
+            out.push(ZWSP);
+            run = 0;
+        }
+        out.push(ch);
+        run += 1;
+        if ch == '-' || ch == '_' {
+            out.push(ZWSP);
+            run = 0;
+        }
+    }
+    out
+}
+
+fn name_size(theme: &Theme, zoom: u8) -> f32 {
+    if zoom == 0 { theme.font.size_small } else { theme.font.size }
+}
+
+impl Widget for GridView {
+    fn layout(&mut self, c: Constraints, cx: &mut Cx) -> Size {
+        let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        let s = c.clamp(Size::new(fin(c.max.w, 800.0), fin(c.max.h, 600.0)));
+        self.viewport_h = s.h;
+        self.update_geometry(s.w, cx);
+        s
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, bounds: Rect, cx: &mut Cx) {
+        let colors = &cx.theme.colors;
+        canvas.fill_rect(bounds, colors.bg);
+        self.viewport_h = bounds.h;
+        let state = cx.state;
+        let (Some(pane), Some(g)) = (state.pane(self.pane), self.update_geometry(bounds.w, cx)) else { return };
+        if self.print.is_none() {
+            // Primer cuadro sin `sync` previo.
+            self.rebuild(pane, Fingerprint::of(pane), cx.now_ms);
+            self.update_geometry(bounds.w, cx);
+        }
+        let g = self.geo.unwrap_or(g);
+        self.frame += 1;
+        let scale = canvas.scale();
+        let scroll = self.scroll_for(pane, &g, bounds.h);
+        self.last_scroll = scroll;
+
+        let style = self.name_style(name_size(cx.theme, self.zoom));
+        let text_w = (g.cell_w - 8.0).max(8.0);
+        let thumb = thumb_px(g.icon, scale);
+        let icon_px = (g.icon * scale).ceil().max(1.0) as u32;
+
+        // Lo que se ve, y el margen para las miniaturas.
+        let vis_rows = g.rows_in(scroll, bounds.h, 0);
+        let pre_rows = g.rows_in(scroll, bounds.h, PREFETCH_ROWS);
+        let vis = g.indices_of_rows(vis_rows);
+        let pre = g.indices_of_rows(pre_rows);
+
+        canvas.clip_push(bounds, 0.0);
+        let col = &cx.theme.colors;
+        let (sel_bg, sel_fg, fg, hover_bg, accent, dim) =
+            (col.selection, col.selection_fg, col.fg, col.hover, col.accent, col.fg_dim);
+        let radius = cx.theme.metrics.radius;
+        for i in vis.clone() {
+            let Some(e) = self.entry(pane, i) else { continue };
+            let cell = g.cell(i).translate(bounds.x, bounds.y - scroll);
+            let selected = pane.selection.ids.contains(&e.id);
+            let is_cursor = pane.cursor == Some(e.id);
+            let inner = cell.inset(1.0);
+            if selected {
+                canvas.fill_rounded(inner, radius, sel_bg);
+            } else if self.hover == Some(i) {
+                canvas.fill_rounded(inner, radius, hover_bg);
+            }
+            if is_cursor {
+                canvas.stroke_rounded(inner, radius, 1.5, accent);
+            }
+
+            // Icono o miniatura.
+            let ibox = Rect::new(cell.x + (cell.w - g.icon) / 2.0, cell.y + CELL_PAD, g.icon, g.icon);
+            let opacity = if e.hidden { 0.55 } else { 1.0 };
+            let img = if thumbable(e) { cx.thumbs.get(&e.path, thumb) } else { None };
+            let img = match img {
+                Some(t) => Some(t),
+                None => guess_mime(e).and_then(|m| cx.icons.for_mime(m, icon_px)),
+            };
+            match img {
+                Some(im) => {
+                    let h = canvas.upload(&im);
+                    canvas.image(&h, ibox, ImgFilter::Smooth, opacity);
+                }
+                None => {
+                    // Sin tema de iconos: un bloque con el color del tipo.
+                    let base = if e.is_dir_like() { accent } else { dim };
+                    let b = ibox.inset(g.icon * 0.12);
+                    canvas.fill_rounded(b, radius, base.with_alpha((255.0 * opacity * 0.5) as u8));
+                }
+            }
+
+            // Nombre.
+            let t = self.text_for(e, &style, text_w, scale, cx);
+            let tx = cell.x + (cell.w - text_w) / 2.0;
+            let ty = ibox.bottom() + ICON_GAP;
+            let c: Color = if selected { sel_fg } else { fg };
+            canvas.text(&t, Point::new(tx, ty), c);
+        }
+
+        // Miniaturas del margen (arriba y abajo de lo visible) y de lo visible que falta.
+        let mut keep: HashSet<(EntryId, u32)> = HashSet::new();
+        for i in pre {
+            let Some(e) = self.entry(pane, i) else { continue };
+            if !thumbable(e) {
+                continue;
+            }
+            let k = (e.id, thumb);
+            if self.requested.contains(&k) {
+                keep.insert(k);
+            } else if cx.thumbs.get(&e.path, thumb).is_none() {
+                cx.thumbs.want(&e.path, thumb);
+                self.wants_sent += 1;
+                keep.insert(k);
+            }
+        }
+        // Lo que salió de la ventana se olvida: si vuelve y no llegó, se pide otra vez.
+        self.requested = keep;
+
+        canvas.clip_pop();
+        paint_scrollbar(canvas, bounds, &g, scroll, cx.theme);
+
+        // Caché de textos acotada: suelta lo que no se usó en este cuadro.
+        if self.texts.len() > TEXT_CACHE_MAX {
+            let f = self.frame;
+            self.texts.retain(|_, c| c.used == f);
+        }
+    }
+
+    fn event(&mut self, ev: &UiEvent, bounds: Rect, cx: &mut Cx) -> Response {
+        let UiEvent::Pointer { kind, pos, mods, .. } = ev else {
+            if let UiEvent::Resize(_) | UiEvent::Scale(_) = ev {
+                return Response { relayout: true, ..Default::default() };
+            }
+            return Response::default();
+        };
+        let Some(p) = cx.state.pane(self.pane) else { return Response::default() };
+        if !matches!(p.view, ViewMode::Grid { .. }) {
+            return Response::default();
+        }
+        match kind {
+            PointerKind::Move | PointerKind::Enter => {
+                let new = self.index_at(*pos, bounds, p);
+                if new == self.hover {
+                    return Response::default();
+                }
+                let (old, g) = (self.hover, self.geo);
+                self.hover = new;
+                let s = g.map_or(0.0, |g| self.scroll_for(p, &g, bounds.h));
+                let mut damage: Option<Rect> = None;
+                for i in [old, new].into_iter().flatten() {
+                    if let Some(g) = g {
+                        let r = g.cell(i).translate(bounds.x, bounds.y - s);
+                        damage = Some(damage.map_or(r, |d| d.union(&r)));
+                    }
+                }
+                Response { damage, ..Default::default() }
+            }
+            PointerKind::Leave => match self.hover.take() {
+                Some(_) => Response { damage: Some(bounds), ..Default::default() },
+                None => Response::default(),
+            },
+            PointerKind::Scroll { dy, discrete_y, .. } => {
+                if mods.contains(Mods::CTRL) || !bounds.contains(*pos) {
+                    // ctrl+rueda es zoom: lo resuelve el keymap.
+                    return Response::default();
+                }
+                let Some(g) = self.geo_for(bounds.w) else { return Response::default() };
+                let delta = if *dy != 0.0 { *dy } else { *discrete_y as f32 / 120.0 * WHEEL_STEP };
+                let cur = p.scroll.clamp(0.0, g.max_scroll(bounds.h));
+                let to = (cur + delta).clamp(0.0, g.max_scroll(bounds.h));
+                let step = to - p.scroll;
+                if step.abs() < 0.01 {
+                    return Response::consumed();
+                }
+                let (id, args) = self.scroll_action(step);
+                Response { actions: vec![(id, args)], damage: Some(bounds), consumed: true, ..Default::default() }
+            }
+            // Los clics son de la selección con mouse (W2-4).
+            PointerKind::Down(_) | PointerKind::Up(_) => Response::default(),
+        }
+    }
+
+    fn hit(&self, p: Point, bounds: Rect) -> Option<HitTarget> {
+        if !bounds.contains(p) || self.geo.is_none() {
+            return None;
+        }
+        // Sin el estado no se conoce el scroll exacto: se usa el último dibujado.
+        let g = self.geo_for(bounds.w)?;
+        let local = Point::new(p.x - bounds.x, p.y - bounds.y + self.last_scroll);
+        Some(if g.index_at(local).is_some() { HitTarget::Entry } else { HitTarget::Empty })
+    }
+
+    fn input_context(&self) -> InputContext {
+        InputContext::List
+    }
+
+    fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {
+        let Some(p) = state.pane(self.pane) else { return false };
+        let mut relayout = false;
+        let zoom = match &p.view {
+            ViewMode::Grid { zoom } => *zoom,
+            ViewMode::List { .. } => return false,
+        };
+        if zoom != self.zoom {
+            self.zoom = zoom;
+            self.requested.clear();
+            relayout = true;
+        }
+        let print = Fingerprint::of(p);
+        if self.print.as_ref() != Some(&print) {
+            let throttled = print.loading
+                && self.print.is_some()
+                && self.last_build_ms.is_some_and(|t| {
+                    let min = REBUILD_MIN_MS.max(self.last_build_cost_ms.saturating_mul(REBUILD_COST_FACTOR));
+                    cx.now_ms.wrapping_sub(t) < min
+                });
+            if throttled {
+                self.stale = true;
+            } else {
+                let before = self.order.len();
+                self.rebuild(p, print, cx.now_ms);
+                relayout |= before != self.order.len();
+            }
+        }
+        if p.cursor != self.cursor_seen {
+            self.cursor_seen = p.cursor;
+            self.find_cursor(p);
+            self.follow = p.cursor.is_some();
+            self.follow_scroll = p.scroll;
+        } else if self.follow && (p.scroll != self.follow_scroll || self.fix_scroll(p).is_none()) {
+            // Ya se aplicó el seguimiento, o el usuario movió el scroll (p. ej. con la rueda):
+            // desde ahora manda `Pane::scroll`, aunque el cursor quede fuera de la vista.
+            self.follow = false;
+        }
+        relayout
+    }
+}
+
+fn paint_scrollbar(canvas: &mut Canvas, bounds: Rect, g: &GridGeometry, scroll: f32, theme: &Theme) {
+    let content = g.content_height();
+    if content <= bounds.h || bounds.h < 24.0 {
+        return;
+    }
+    let track = bounds.h - 8.0;
+    let h = (track * bounds.h / content).max(24.0).min(track);
+    let y = bounds.y + 4.0 + (track - h) * (scroll / (content - bounds.h)).clamp(0.0, 1.0);
+    canvas.fill_rounded(Rect::new(bounds.right() - 7.0, y, 4.0, h), 2.0, theme.colors.fg_dim.with_alpha(110));
+}
+
+#[cfg(test)]
+mod tests;
