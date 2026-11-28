@@ -586,7 +586,7 @@ fn same_fs(st: &nido_core::State, a: &Path, b: &Path) -> bool {
 /// `ask`; sin ella decide `drag_same_fs` / `drag_other_fs` de la configuración. Los bytes
 /// sueltos (una imagen) no caben en los argumentos: el binario manda `JobSpec::WriteData`.
 ///
-/// `ask` no tiene diálogo propio en el estado: copia y lo avisa (RFC 0001).
+/// `ask` abre `Modal::DropAsk` (RFC 0006).
 fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let dest = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.drop"))?;
@@ -608,6 +608,13 @@ fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
     }
     let mut seen = std::collections::HashSet::new();
     files.retain(|p| seen.insert(p.clone()));
+    // Nunca soltar algo sobre sí mismo ni dentro de sí mismo (una carpeta en su propia
+    // subcarpeta): se descarta y se avisa. Es una guarda léxica, sin E/S.
+    let before = files.len();
+    files.retain(|p| !dest.starts_with(p));
+    if files.len() != before {
+        ctx.state.notice(NoticeLevel::Warning, "No se puede soltar algo sobre sí mismo ni dentro de sí mismo");
+    }
     for url in urls {
         send_job(ctx, JobSpec::Download { url, dest: dest.clone() });
     }
@@ -643,9 +650,11 @@ fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
             send_job(ctx, JobSpec::Link { sources: files, dest });
         }
         Some("ask") => {
-            ctx.state
-                .notice(NoticeLevel::Info, "Soltar: se copió (aún no hay diálogo para elegir entre copiar y mover)");
-            send_job(ctx, JobSpec::Copy { sources: files, dest });
+            // Pregunta con `Modal::DropAsk`; la UI responde con `ops.drop { action }`.
+            let pane = ctx.target_pane(args).map(|p| p.id);
+            if let (Some(pane), Some(w)) = (pane, ctx.win_mut()) {
+                w.modals.push(Modal::DropAsk { pane, dest, paths: files });
+            }
         }
         _ => return Err(bad("ops.drop", "action", "debe ser copy, move, link o ask")),
     }
@@ -1156,8 +1165,29 @@ mod tests {
         assert!(matches!(job_spec(&f.take()[0]), JobSpec::Copy { .. }));
         f.s.config.general.drag_same_fs = DragDefault::Ask;
         f.ok("ops.drop", mismo);
-        assert!(matches!(job_spec(&f.take()[0]), JobSpec::Copy { .. }));
-        assert_eq!(f.s.notices.len(), 1);
+        assert!(f.take().is_empty(), "preguntar no lanza nada todavía");
+        let w = f.s.windows[0].modals.last().cloned();
+        assert!(
+            matches!(w, Some(Modal::DropAsk { dest, paths, .. }) if dest == Path::new("/p") && paths == [PathBuf::from("/x/f")])
+        );
+    }
+
+    #[test]
+    fn drop_sobre_si_mismo_se_descarta() {
+        let mut f = fx();
+        let a = ActionArgs::new().set_paths("paths", &["/p/d".into()]).with("action", "copy");
+        f.ok("ops.drop", a.clone().set_path("dest", Path::new("/p/d")));
+        assert!(f.take().is_empty());
+        f.ok("ops.drop", a.set_path("dest", Path::new("/p/d/hijo")));
+        assert!(f.take().is_empty());
+        f.ok(
+            "ops.drop",
+            ActionArgs::new()
+                .set_paths("paths", &["/p/dd".into()])
+                .with("action", "copy")
+                .set_path("dest", Path::new("/p/d")),
+        );
+        assert_eq!(f.take().len(), 1, "/p/dd no es ancestro de /p/d");
     }
 
     #[test]
