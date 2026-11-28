@@ -1,0 +1,93 @@
+//! Pintar el árbol: solo los nodos que tocan el daño del cuadro.
+//!
+//! El núcleo pinta los fondos (`props.fill`), los separadores y las barras de scroll; cada hoja
+//! se pinta recortada a su parte visible.
+
+use super::hit::scrollbar;
+use super::tree::{Axis, Fill, Kind, NodeId, Tree};
+use crate::Cx;
+use nido_core::geom::{Point, Rect};
+use nido_px::{Align as TextAlign, Canvas, Color, Overflow, TextStyle, Weight};
+use nido_theme::Theme;
+use std::sync::Arc;
+
+/// Un estilo de texto de una línea con la fuente del tema.
+pub fn text_style(size: f32, weight: Weight) -> TextStyle {
+    TextStyle {
+        family: Arc::from(""),
+        size,
+        weight,
+        italic: false,
+        align: TextAlign::Start,
+        overflow: Overflow::EllipsisEnd,
+        max_lines: 1,
+    }
+}
+
+pub(crate) fn fill_color(f: Fill, t: &Theme) -> Color {
+    match f {
+        Fill::Bg => t.colors.bg,
+        Fill::Surface => t.colors.surface,
+        Fill::SurfaceAlt => t.colors.surface_alt,
+    }
+}
+
+fn touches(clip: &Rect, damage: &[Rect]) -> bool {
+    !clip.is_empty() && damage.iter().any(|d| d.intersects(clip))
+}
+
+/// Pinta `id` y sus hijos. Devuelve cuántas hojas se pintaron (para medir y para tests).
+pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &mut Cx, damage: &[Rect]) -> usize {
+    let Some(n) = tree.get(id) else { return 0 };
+    if n.props.hidden || !touches(&n.clip, damage) {
+        return 0;
+    }
+    let (bounds, clip) = (n.bounds, n.clip);
+    if let Some(f) = n.props.fill {
+        canvas.fill_rect(clip, fill_color(f, cx.theme));
+    }
+    let kids = n.children.clone();
+    let mut painted = 0;
+    match tree.get_mut(id).map(|n| &mut n.kind) {
+        Some(Kind::Leaf(w)) => {
+            canvas.clip_push(clip, 0.0);
+            w.paint(canvas, bounds, cx);
+            canvas.clip_pop();
+            painted += 1;
+        }
+        Some(Kind::Splitter(sp)) => {
+            let c = if sp.drag.is_some() || sp.hover { cx.theme.colors.accent } else { cx.theme.colors.border };
+            let w = if sp.drag.is_some() || sp.hover { 2.0 } else { 1.0 };
+            match sp.axis {
+                Axis::Horizontal => {
+                    let x = bounds.x + bounds.w / 2.0;
+                    canvas.line(Point::new(x, bounds.y), Point::new(x, bounds.bottom()), w, c);
+                }
+                Axis::Vertical => {
+                    let y = bounds.y + bounds.h / 2.0;
+                    canvas.line(Point::new(bounds.x, y), Point::new(bounds.right(), y), w, c);
+                }
+            }
+        }
+        Some(Kind::Scroll(_)) => {
+            canvas.clip_push(clip, 0.0);
+            for k in &kids {
+                painted += paint_node(tree, *k, canvas, cx, damage);
+            }
+            canvas.clip_pop();
+            if let Some(Kind::Scroll(s)) = tree.get(id).map(|n| &n.kind)
+                && let Some((_, thumb)) = scrollbar(bounds, s)
+            {
+                let c = cx.theme.colors.fg_dim.with_alpha(if s.drag.is_some() { 200 } else { 110 });
+                canvas.fill_rounded(thumb, thumb.w.min(thumb.h) / 2.0, c);
+            }
+        }
+        Some(_) => {
+            for k in &kids {
+                painted += paint_node(tree, *k, canvas, cx, damage);
+            }
+        }
+        None => {}
+    }
+    painted
+}

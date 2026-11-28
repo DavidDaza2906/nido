@@ -1,0 +1,694 @@
+//! El esqueleto de la ventana según `layout.toml`, con lugares ([`Slot`]) donde se enchufan
+//! los widgets de verdad:
+//!
+//! ```text
+//! columna
+//! ├── cabecera (fila): [barra de herramientas] [barra de ruta ··············]
+//! ├── ─────
+//! ├── cuerpo (fila)
+//! │   ├── barra lateral (scroll) │ separador
+//! │   ├── centro (columna)
+//! │   │   ├── pestañas
+//! │   │   └── paneles (fila): [panel 1] │ [panel 2]      ← vista de lista / cuadrícula
+//! │   └── separador │ vista previa
+//! ├── ─────
+//! └── barra de estado
+//! ```
+//!
+//! Mientras el coordinador no enchufe los widgets de W2-2…W2-5 y de la ola 3, cada lugar tiene
+//! un [`Placeholder`] que muestra qué va ahí y algo del estado (sirve para los snapshots).
+//! Para enchufar: [`Ui::plug`](crate::Ui::plug) con el [`Slot`], o
+//! [`Ui::set_pane_factory`](crate::Ui::set_pane_factory) para que la vista de cada panel se
+//! elija según su `ViewMode`.
+
+use super::paint::text_style;
+use super::tree::{
+    Align, Axis, Fill, Kind, NodeId, PaneSlot, Props, ScrollState, SplitMode, SplitterState, Tree, Watch,
+};
+use crate::{Constraints, Cx, Response, Widget};
+use nido_core::action::{ActionArgs, ActionId, ActionQuery, Query};
+use nido_core::config::{Layout, ToolbarItem};
+use nido_core::geom::{Point, Rect, Size};
+use nido_core::ids::EntryId;
+use nido_core::input::{Button, HitTarget, PointerKind, UiEvent};
+use nido_core::location::Location;
+use nido_core::state::{ListStatus, Pane, Panes, State, ViewMode, Window};
+use nido_px::{Align as TextAlign, Canvas, Filter, Weight};
+use nido_theme::Theme;
+
+/// Los lugares del esqueleto donde se enchufan widgets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    /// La fila de botones (contenedor: [`Ui::plug`](crate::Ui::plug) la reemplaza entera).
+    Toolbar,
+    /// Barra de ruta (W2-5).
+    PathBar,
+    /// Barra de pestañas (W3-3).
+    Tabs,
+    /// Barra lateral (W3-2). Está dentro de un scroll vertical.
+    Sidebar,
+    /// La vista de un panel: lista (W2-2) o cuadrícula (W2-3), con la selección de W2-4.
+    View(PaneSlot),
+    /// Panel de vista previa (W3-8).
+    Preview,
+    /// Barra de estado.
+    StatusBar,
+}
+
+/// Los nodos del esqueleto.
+#[derive(Clone, Debug)]
+pub struct Slots {
+    pub header: NodeId,
+    pub toolbar: NodeId,
+    pub pathbar: NodeId,
+    pub header_rule: NodeId,
+    pub body: NodeId,
+    pub sidebar_scroll: NodeId,
+    pub sidebar: NodeId,
+    pub sidebar_splitter: NodeId,
+    pub center: NodeId,
+    pub tabs: NodeId,
+    pub panes: NodeId,
+    /// El contenedor de cada panel (lleva `props.pane`).
+    pub pane: [NodeId; 2],
+    /// La hoja con la vista de cada panel.
+    pub view: [NodeId; 2],
+    pub pane_splitter: NodeId,
+    pub preview_splitter: NodeId,
+    pub preview: NodeId,
+    pub status_rule: NodeId,
+    pub statusbar: NodeId,
+}
+
+impl Slots {
+    pub fn node(&self, s: Slot) -> NodeId {
+        match s {
+            Slot::Toolbar => self.toolbar,
+            Slot::PathBar => self.pathbar,
+            Slot::Tabs => self.tabs,
+            Slot::Sidebar => self.sidebar,
+            Slot::View(PaneSlot::First) => self.view[0],
+            Slot::View(PaneSlot::Second) => self.view[1],
+            Slot::Preview => self.preview,
+            Slot::StatusBar => self.statusbar,
+        }
+    }
+}
+
+pub const HEADER_H: f32 = 44.0;
+pub const TABS_H: f32 = 34.0;
+pub const STATUS_H: f32 = 26.0;
+pub const SIDEBAR_MIN: f32 = 120.0;
+pub const SIDEBAR_MAX: f32 = 480.0;
+pub const PREVIEW_MIN: f32 = 160.0;
+pub const PREVIEW_MAX: f32 = 900.0;
+
+/// Arma el árbol de la ventana. Lo que depende del estado (qué se ve, qué panel es cuál) lo
+/// ajusta después `Ui::sync`.
+pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
+    let mut t = Tree::new(Kind::Column, Props::named("ventana").fill(Fill::Bg));
+    let root = t.root();
+    let header =
+        t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(6.0).gap(6.0).fill(Fill::Surface));
+    let toolbar = t.add(header, Kind::Row, Props::named("herramientas").gap(2.0).align(Align::Center));
+    let pathbar = t.leaf(
+        header,
+        Box::new(Placeholder::new(PlaceholderKind::PathBar)),
+        Props::named("ruta").grow(1.0).height(32.0).align(Align::Center).zone(HitTarget::PathBar).watch(Watch::Path),
+    );
+    let header_rule = t.leaf(root, Box::new(Rule), Props::named("raya-cabecera").height(1.0));
+    let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0));
+    let sidebar_scroll = t.add(
+        body,
+        Kind::Scroll(ScrollState::vertical(theme.metrics.sidebar_row_height * 3.0)),
+        Props::named("lateral-scroll")
+            .width(layout.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
+            .min(SIDEBAR_MIN, 0.0)
+            .max(SIDEBAR_MAX, f32::INFINITY)
+            .fill(Fill::Surface)
+            .zone(HitTarget::Sidebar),
+    );
+    let sidebar = t.leaf(
+        sidebar_scroll,
+        Box::new(Placeholder::new(PlaceholderKind::Sidebar)),
+        Props::named("lateral").watch(Watch::Sidebar),
+    );
+    let sidebar_splitter = t.add(
+        body,
+        Kind::Splitter(SplitterState::new(
+            Axis::Horizontal,
+            SplitMode::Size { target: sidebar_scroll, sign: 1.0 },
+            SIDEBAR_MIN,
+            SIDEBAR_MAX,
+        )),
+        Props::named("separador-lateral"),
+    );
+    let center = t.add(body, Kind::Column, Props::named("centro").grow(1.0));
+    let tabs = t.leaf(
+        center,
+        Box::new(Placeholder::new(PlaceholderKind::Tabs)),
+        Props::named("pestañas").height(TABS_H).fill(Fill::Surface).zone(HitTarget::Tab).watch(Watch::Tabs),
+    );
+    let panes = t.add(center, Kind::Row, Props::named("paneles").grow(1.0));
+    let mut pane = [root; 2];
+    let mut view = [root; 2];
+    for (i, slot) in [PaneSlot::First, PaneSlot::Second].into_iter().enumerate() {
+        pane[i] = t.add(panes, Kind::Column, Props::named(["panel-1", "panel-2"][i]).grow(1.0).zone(HitTarget::Empty));
+        view[i] = t.leaf(
+            pane[i],
+            Box::new(Placeholder::new(PlaceholderKind::Pane(slot))),
+            Props::named(["vista-1", "vista-2"][i]).grow(1.0).focusable().watch(Watch::Pane(slot)),
+        );
+    }
+    // El separador de paneles se arma después, cuando ya existen los dos.
+    let pane_splitter = insert_before(
+        &mut t,
+        panes,
+        pane[1],
+        Kind::Splitter(SplitterState::new(
+            Axis::Horizontal,
+            SplitMode::Ratio { first: pane[0], second: pane[1] },
+            0.1,
+            0.9,
+        )),
+        Props::named("separador-paneles"),
+    );
+    let preview = t.leaf(
+        body,
+        Box::new(Placeholder::new(PlaceholderKind::Preview)),
+        Props::named("vista-previa")
+            .width(layout.preview_width.clamp(PREVIEW_MIN, PREVIEW_MAX))
+            .fill(Fill::Surface)
+            .watch(Watch::Pane(PaneSlot::First)),
+    );
+    let preview_splitter = insert_before(
+        &mut t,
+        body,
+        preview,
+        Kind::Splitter(SplitterState::new(
+            Axis::Horizontal,
+            SplitMode::Size { target: preview, sign: -1.0 },
+            PREVIEW_MIN,
+            PREVIEW_MAX,
+        )),
+        Props::named("separador-previa"),
+    );
+    let status_rule = t.leaf(root, Box::new(Rule), Props::named("raya-estado").height(1.0));
+    let statusbar = t.leaf(
+        root,
+        Box::new(Placeholder::new(PlaceholderKind::Status)),
+        Props::named("estado").height(STATUS_H).fill(Fill::Surface).watch(Watch::Status),
+    );
+    let slots = Slots {
+        header,
+        toolbar,
+        pathbar,
+        header_rule,
+        body,
+        sidebar_scroll,
+        sidebar,
+        sidebar_splitter,
+        center,
+        tabs,
+        panes,
+        pane,
+        view,
+        pane_splitter,
+        preview_splitter,
+        preview,
+        status_rule,
+        statusbar,
+    };
+    (t, slots)
+}
+
+/// Agrega un nodo a `parent` justo antes de `before`.
+fn insert_before(t: &mut Tree, parent: NodeId, before: NodeId, kind: Kind, props: Props) -> NodeId {
+    let id = t.add(parent, kind, props);
+    if let Some(p) = t.get_mut(parent) {
+        p.children.retain(|c| *c != id);
+        let i = p.children.iter().position(|c| *c == before).unwrap_or(p.children.len());
+        p.children.insert(i, id);
+    }
+    id
+}
+
+/// Vuelve a llenar la barra de herramientas (al crear la ventana o si cambió `layout.toml`).
+pub(crate) fn fill_toolbar(t: &mut Tree, toolbar: NodeId, items: &[ToolbarItem], actions: &dyn ActionQuery) {
+    let old: Vec<NodeId> = t.get(toolbar).map(|n| n.children.clone()).unwrap_or_default();
+    for c in old {
+        t.remove(c);
+    }
+    for (i, it) in items.iter().enumerate() {
+        let title = actions
+            .info(&it.action)
+            .map(|a| a.title)
+            .or_else(|| it.label.clone())
+            .unwrap_or_else(|| it.action.to_string());
+        t.leaf(
+            toolbar,
+            Box::new(ToolButton::new(it.clone())),
+            Props { name: TOOL_NAMES.get(i).copied().unwrap_or("herramienta"), ..Props::default() }
+                .width(32.0)
+                .height(32.0)
+                .align(Align::Center)
+                .tooltip(title)
+                .watch(Watch::Toolbar),
+        );
+    }
+}
+
+const TOOL_NAMES: &[&str] = &[
+    "herramienta-0",
+    "herramienta-1",
+    "herramienta-2",
+    "herramienta-3",
+    "herramienta-4",
+    "herramienta-5",
+    "herramienta-6",
+    "herramienta-7",
+];
+
+/// El panel de la pestaña activa que va en `slot`.
+pub fn pane_in_slot(win: &Window, slot: PaneSlot) -> Option<&Pane> {
+    match (&win.tab().panes, slot) {
+        (Panes::Single(p), PaneSlot::First) => Some(p),
+        (Panes::Single(_), PaneSlot::Second) => None,
+        (Panes::Split { left, .. }, PaneSlot::First) => Some(left),
+        (Panes::Split { right, .. }, PaneSlot::Second) => Some(right),
+    }
+}
+
+/// Cómo se muestra una ubicación (barra de ruta, pestañas).
+pub fn location_label(l: &Location) -> String {
+    match l {
+        Location::Local(p) => p.to_string_lossy().into_owned(),
+        Location::Trash => "Papelera".into(),
+        Location::Device(d) => format!("Dispositivo {}", d.0),
+        Location::Remote(u) => u.clone(),
+        Location::Search { root, query } => format!("Buscar «{query}» en {}", root.to_string_lossy()),
+    }
+}
+
+fn short_label(l: &Location) -> String {
+    match l {
+        Location::Local(p) => {
+            p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned())
+        }
+        other => location_label(other),
+    }
+}
+
+// ------------------------------------------------------------------ widgets del esqueleto
+
+/// Una raya de 1 px con el color de borde del tema.
+pub struct Rule;
+
+impl Widget for Rule {
+    fn layout(&mut self, c: Constraints, _cx: &mut Cx) -> Size {
+        c.clamp(Size::new(c.max.w.min(1e6), c.min.h.max(1.0)))
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, bounds: Rect, cx: &mut Cx) {
+        canvas.fill_rect(bounds, cx.theme.colors.border);
+    }
+
+    fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
+        Response::default()
+    }
+}
+
+/// Un botón de la barra de herramientas: icono, hover y la acción al soltar el clic.
+pub struct ToolButton {
+    item: ToolbarItem,
+    hover: bool,
+    pressed: bool,
+}
+
+impl ToolButton {
+    pub fn new(item: ToolbarItem) -> Self {
+        ToolButton { item, hover: false, pressed: false }
+    }
+
+    fn enabled(&self, cx: &Cx) -> bool {
+        // Una acción que el registro no conoce no se atenúa (todavía no se registró).
+        cx.actions.info(&self.item.action).is_none()
+            || cx
+                .actions
+                .is_enabled(&self.item.action, &Query { state: cx.state, window: cx.window, args: &self.item.args })
+    }
+}
+
+impl Widget for ToolButton {
+    fn layout(&mut self, c: Constraints, _cx: &mut Cx) -> Size {
+        c.clamp(Size::new(32.0, 32.0))
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, bounds: Rect, cx: &mut Cx) {
+        let k = &cx.theme.colors;
+        let enabled = self.enabled(cx);
+        if enabled && (self.hover || self.pressed) {
+            let c = if self.pressed { k.selection } else { k.hover };
+            canvas.fill_rounded(bounds, cx.theme.metrics.radius_small, c);
+        }
+        let opacity = if enabled { 1.0 } else { 0.4 };
+        let side = 18.0;
+        let px = (side * canvas.scale()).round() as u32;
+        let icon = self.item.icon.as_deref().and_then(|n| cx.icons.get(n, px));
+        if let Some(img) = icon {
+            let h = canvas.upload(&img);
+            let r = Rect::new(bounds.x + (bounds.w - side) / 2.0, bounds.y + (bounds.h - side) / 2.0, side, side);
+            canvas.image(&h, r, Filter::Smooth, opacity);
+        } else {
+            let label = self.item.label.clone().unwrap_or_else(|| {
+                self.item.action.as_str().rsplit('.').next().unwrap_or("?").chars().take(2).collect()
+            });
+            let mut st = text_style(cx.theme.font.size_small, Weight::MEDIUM);
+            st.align = TextAlign::Center;
+            let l = cx.text.layout(&label, &st, Some(bounds.w), canvas.scale());
+            let c = if enabled { k.fg } else { k.fg_dim };
+            canvas.text(
+                &l,
+                Point::new(bounds.x + (bounds.w - l.size.w) / 2.0, bounds.y + (bounds.h - l.size.h) / 2.0),
+                c,
+            );
+        }
+    }
+
+    fn event(&mut self, ev: &UiEvent, bounds: Rect, cx: &mut Cx) -> Response {
+        let UiEvent::Pointer { kind, pos, .. } = ev else { return Response::default() };
+        match kind {
+            PointerKind::Enter | PointerKind::Move if !self.hover => {
+                self.hover = true;
+                Response { damage: Some(bounds), ..Default::default() }
+            }
+            PointerKind::Leave => {
+                self.hover = false;
+                self.pressed = false;
+                Response { damage: Some(bounds), ..Default::default() }
+            }
+            PointerKind::Down(Button::Left) => {
+                self.pressed = true;
+                Response::repaint(bounds)
+            }
+            PointerKind::Up(Button::Left) => {
+                let was = std::mem::replace(&mut self.pressed, false);
+                let mut r = Response::repaint(bounds);
+                if was && bounds.contains(*pos) && self.enabled(cx) {
+                    r.actions.push((self.item.action.clone(), self.item.args.clone()));
+                }
+                r
+            }
+            _ => Response::default(),
+        }
+    }
+
+    fn hit(&self, _p: Point, _bounds: Rect) -> Option<HitTarget> {
+        None
+    }
+}
+
+/// Qué muestra un [`Placeholder`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceholderKind {
+    PathBar,
+    Tabs,
+    Sidebar,
+    Pane(PaneSlot),
+    Preview,
+    Status,
+}
+
+/// Lo que ocupa un lugar del esqueleto hasta que se enchufa el widget de verdad. Pinta algo
+/// razonable a partir del estado (para los snapshots) y responde al hit-test de su zona.
+///
+/// El de panel muestra las primeras entradas en filas simples y su hit-test devuelve `Entry`
+/// con el `entry` bajo el puntero, así el despacho por keymap funciona de punta a punta antes
+/// de que llegue la vista de lista.
+pub struct Placeholder {
+    kind: PlaceholderKind,
+    /// Panel: los ids visibles, en orden (los primeros, los que entran).
+    rows: Vec<EntryId>,
+    /// Pestañas: sus ids.
+    tabs: Vec<u64>,
+    /// Alto de fila del tema (el hit-test no recibe `cx`; se actualiza en `layout` y `sync`).
+    row_h: f32,
+    /// Barra lateral: cuántos lugares había (si cambia, cambia la altura).
+    places: usize,
+}
+
+const PANE_HEADER: f32 = 30.0;
+const MAX_ROWS: usize = 400;
+
+impl Placeholder {
+    pub fn new(kind: PlaceholderKind) -> Self {
+        Placeholder { kind, rows: vec![], tabs: vec![], row_h: 28.0, places: 0 }
+    }
+
+    fn label(&self) -> &'static str {
+        match self.kind {
+            PlaceholderKind::PathBar => "barra de ruta · W2-5",
+            PlaceholderKind::Tabs => "pestañas · W3-3",
+            PlaceholderKind::Sidebar => "barra lateral · W3-2",
+            PlaceholderKind::Pane(_) => "vista de lista (W2-2) / cuadrícula (W2-3)",
+            PlaceholderKind::Preview => "vista previa · W3-8",
+            PlaceholderKind::Status => "",
+        }
+    }
+}
+
+impl Widget for Placeholder {
+    fn layout(&mut self, c: Constraints, cx: &mut Cx) -> Size {
+        self.row_h = cx.theme.metrics.row_height;
+        let h = match self.kind {
+            PlaceholderKind::Sidebar => {
+                let n = cx.state.config.places.iter().filter(|p| !p.hidden).count() as f32;
+                28.0 + n * cx.theme.metrics.sidebar_row_height + 8.0
+            }
+            _ => c.min.h,
+        };
+        c.clamp(Size::new(c.max.w.min(1e6), h))
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
+        let theme = cx.theme;
+        let k = &theme.colors;
+        let s = canvas.scale();
+        let Some(win) = cx.state.window(cx.window) else { return };
+        let small = text_style(theme.font.size_small, Weight::REGULAR);
+        let normal = text_style(theme.font.size, Weight::REGULAR);
+        match self.kind {
+            PlaceholderKind::PathBar => {
+                canvas.fill_rounded(b, theme.metrics.radius_small, k.bg);
+                canvas.stroke_rounded(b, theme.metrics.radius_small, 1.0, k.border);
+                let txt = location_label(&win.pane().location);
+                let l = cx.text.layout(&txt, &normal, Some(b.w - 20.0), s);
+                canvas.text(&l, Point::new(b.x + 10.0, b.y + (b.h - l.size.h) / 2.0), k.fg);
+                let tag = cx.text.layout(self.label(), &small, Some(200.0), s);
+                canvas.text(&tag, Point::new(b.right() - tag.size.w - 10.0, b.y + (b.h - tag.size.h) / 2.0), k.fg_dim);
+            }
+            PlaceholderKind::Tabs => {
+                let n = win.tabs.len().max(1);
+                let w = (b.w / n as f32).min(220.0);
+                for (i, tab) in win.tabs.iter().enumerate() {
+                    let r = Rect::new(b.x + i as f32 * w, b.y, w, b.h);
+                    let active = i == win.active_tab;
+                    let cell = Rect::new(r.x + 4.0, r.y + 4.0, r.w - 8.0, r.h - 4.0);
+                    if active {
+                        canvas.fill_rounded(cell, theme.metrics.radius_small, k.bg);
+                    }
+                    let title = short_label(&tab.panes.focused().location);
+                    let l = cx.text.layout(&title, &small, Some(cell.w - 16.0), s);
+                    canvas.text(
+                        &l,
+                        Point::new(cell.x + 8.0, cell.y + (cell.h - l.size.h) / 2.0),
+                        if active { k.fg } else { k.fg_dim },
+                    );
+                }
+                canvas.fill_rect(Rect::new(b.x, b.bottom() - 1.0, b.w, 1.0), k.border);
+            }
+            PlaceholderKind::Sidebar => {
+                let title = text_style(theme.font.size_small, Weight::BOLD);
+                let l = cx.text.layout("Lugares", &title, Some(b.w - 24.0), s);
+                canvas.text(&l, Point::new(b.x + 12.0, b.y + 8.0), k.fg_dim);
+                let rh = theme.metrics.sidebar_row_height;
+                let here = win.pane().location.path().map(|p| p.to_path_buf());
+                let places: Vec<_> = cx.state.config.places.iter().filter(|p| !p.hidden).cloned().collect();
+                for (i, p) in places.iter().enumerate() {
+                    let r = Rect::new(b.x + 6.0, b.y + 28.0 + i as f32 * rh, b.w - 12.0, rh);
+                    let path = nido_core::config::expand_home(&p.path);
+                    let selected = here.as_deref() == Some(path.as_path());
+                    if selected {
+                        canvas.fill_rounded(r, theme.metrics.radius_small, k.selection);
+                    }
+                    let side = 16.0;
+                    let icon = p.icon.as_deref().unwrap_or("folder");
+                    if let Some(img) = cx.icons.get(icon, (side * s).round() as u32) {
+                        let h = canvas.upload(&img);
+                        canvas.image(
+                            &h,
+                            Rect::new(r.x + 8.0, r.y + (rh - side) / 2.0, side, side),
+                            Filter::Smooth,
+                            1.0,
+                        );
+                    }
+                    let l = cx.text.layout(&p.label, &normal, Some(r.w - 40.0), s);
+                    let c = if selected { k.selection_fg } else { k.fg };
+                    canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), c);
+                }
+            }
+            PlaceholderKind::Pane(slot) => {
+                let Some(pane) = pane_in_slot(win, slot) else { return };
+                let split = matches!(win.tab().panes, Panes::Split { .. });
+                let focused = win.pane().id == pane.id;
+                // Encabezado: qué vista va aquí y cuántas entradas hay.
+                let mode = match pane.view {
+                    ViewMode::List { .. } => "lista",
+                    ViewMode::Grid { .. } => "cuadrícula",
+                };
+                let status = match &pane.listing.status {
+                    ListStatus::Loading => "cargando…".to_string(),
+                    ListStatus::Ready => format!("{} entradas", pane.listing.entries.len()),
+                    ListStatus::Error(e) => format!("error: {e}"),
+                };
+                let head = format!("{} · {mode} · {status}", self.label());
+                let l = cx.text.layout(&head, &small, Some(b.w - 24.0), s);
+                canvas.text(&l, Point::new(b.x + 12.0, b.y + (PANE_HEADER - l.size.h) / 2.0), k.fg_dim);
+                canvas.fill_rect(Rect::new(b.x, b.y + PANE_HEADER - 1.0, b.w, 1.0), k.border);
+                let rh = self.row_h;
+                let top = b.y + PANE_HEADER;
+                for (i, id) in self.rows.iter().enumerate() {
+                    let y = top + i as f32 * rh;
+                    if y > b.bottom() {
+                        break;
+                    }
+                    let Some(e) = pane.listing.by_id(*id) else { continue };
+                    let r = Rect::new(b.x + 4.0, y, b.w - 8.0, rh);
+                    let sel = pane.selection.ids.contains(id);
+                    if sel {
+                        canvas.fill_rounded(r, theme.metrics.radius_small, k.selection);
+                    } else if i % 2 == 1 {
+                        canvas.fill_rect(r, k.hover.with_alpha(k.hover.a / 2));
+                    }
+                    let side = theme.metrics.list_icon;
+                    let icon_name =
+                        if e.kind == nido_core::entry::EntryKind::Dir { "folder" } else { "text-x-generic" };
+                    if let Some(img) = cx.icons.get(icon_name, (side * s).round() as u32) {
+                        let h = canvas.upload(&img);
+                        canvas.image(&h, Rect::new(r.x + 6.0, y + (rh - side) / 2.0, side, side), Filter::Smooth, 1.0);
+                    }
+                    let name = e.name.to_string_lossy();
+                    let l = cx.text.layout(&name, &normal, Some(r.w - side - 24.0), s);
+                    canvas.text(
+                        &l,
+                        Point::new(r.x + side + 14.0, y + (rh - l.size.h) / 2.0),
+                        if sel { k.selection_fg } else { k.fg },
+                    );
+                }
+                if self.rows.is_empty() {
+                    let msg = "carpeta vacía";
+                    let l = cx.text.layout(msg, &normal, Some(b.w), s);
+                    canvas.text(&l, Point::new(b.x + (b.w - l.size.w) / 2.0, b.y + b.h / 2.0), k.fg_dim);
+                }
+                if split && focused {
+                    canvas.stroke_rounded(b.inset(1.0), 0.0, 2.0, k.accent);
+                }
+            }
+            PlaceholderKind::Preview => {
+                let l = cx.text.layout(self.label(), &small, Some(b.w - 24.0), s);
+                canvas.text(&l, Point::new(b.x + (b.w - l.size.w) / 2.0, b.y + b.h / 2.0), k.fg_dim);
+            }
+            PlaceholderKind::Status => {
+                let p = win.pane();
+                let n = p.listing.entries.len();
+                let sel = p.selection.ids.len();
+                let mut txt = format!("{n} elementos");
+                if sel > 0 {
+                    txt.push_str(&format!(" · {sel} seleccionados"));
+                }
+                let l = cx.text.layout(&txt, &small, Some(b.w - 24.0), s);
+                canvas.text(&l, Point::new(b.x + 12.0, b.y + (b.h - l.size.h) / 2.0), k.fg_dim);
+                let jobs = cx.state.jobs.len();
+                if jobs > 0 {
+                    let t = format!("{jobs} trabajos en curso");
+                    let l = cx.text.layout(&t, &small, Some(200.0), s);
+                    canvas.text(&l, Point::new(b.right() - l.size.w - 12.0, b.y + (b.h - l.size.h) / 2.0), k.accent);
+                }
+            }
+        }
+    }
+
+    fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
+        Response::default()
+    }
+
+    fn hit(&self, p: Point, b: Rect) -> Option<HitTarget> {
+        match self.kind {
+            PlaceholderKind::Pane(_) => {
+                Some(if self.row_at(p, b).is_some() { HitTarget::Entry } else { HitTarget::Empty })
+            }
+            PlaceholderKind::Tabs => Some(HitTarget::Tab),
+            PlaceholderKind::Sidebar => Some(HitTarget::Sidebar),
+            PlaceholderKind::PathBar => Some(HitTarget::PathBar),
+            _ => None,
+        }
+    }
+
+    fn hit_args(&self, p: Point, b: Rect) -> ActionArgs {
+        match self.kind {
+            PlaceholderKind::Pane(_) => match self.row_at(p, b) {
+                Some(id) => ActionArgs::new().with("entry", ActionArgs::id_value(id.0)),
+                None => ActionArgs::new(),
+            },
+            PlaceholderKind::Tabs if !self.tabs.is_empty() => {
+                let w = (b.w / self.tabs.len() as f32).min(220.0);
+                let i = ((p.x - b.x) / w).floor();
+                if i >= 0.0 && (i as usize) < self.tabs.len() {
+                    ActionArgs::new().with("tab", ActionArgs::id_value(self.tabs[i as usize]))
+                } else {
+                    ActionArgs::new()
+                }
+            }
+            _ => ActionArgs::new(),
+        }
+    }
+
+    fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {
+        self.row_h = cx.theme.metrics.row_height;
+        let Some(win) = state.window(cx.window) else { return false };
+        match self.kind {
+            PlaceholderKind::Pane(slot) => {
+                let rows: Vec<EntryId> = pane_in_slot(win, slot)
+                    .map(|p| p.visible_order().into_iter().take(MAX_ROWS).map(|i| p.listing.entries[i].id).collect())
+                    .unwrap_or_default();
+                self.rows = rows;
+            }
+            PlaceholderKind::Tabs => self.tabs = win.tabs.iter().map(|t| t.id.0).collect(),
+            PlaceholderKind::Sidebar => {
+                // La altura de la barra lateral depende de cuántos lugares hay.
+                let n = state.config.places.iter().filter(|p| !p.hidden).count();
+                return std::mem::replace(&mut self.places, n) != n;
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+impl Placeholder {
+    /// La entrada bajo `p` (panel). Usa el alto de fila por defecto del tema (no hay `cx` en
+    /// el hit-test); la vista de verdad (W2-2) hace lo suyo.
+    fn row_at(&self, p: Point, b: Rect) -> Option<EntryId> {
+        let rh = self.row_h;
+        let y = p.y - b.y - PANE_HEADER;
+        if y < 0.0 || rh <= 0.0 {
+            return None;
+        }
+        self.rows.get((y / rh) as usize).copied()
+    }
+}
+
+/// Lo que se usa para decidir si hay que rehacer la barra de herramientas.
+pub(crate) fn toolbar_key(items: &[ToolbarItem]) -> Vec<(ActionId, Option<String>)> {
+    items.iter().map(|i| (i.action.clone(), i.icon.clone())).collect()
+}

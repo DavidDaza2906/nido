@@ -1,7 +1,7 @@
 //! # nido-ui
 //!
 //! Widgets retenidos sobre `nido-px`. No sabe nada de Wayland: recibe
-//! [`UiEvent`](nido_core::input::UiEvent)s y devuelve [`Response`]s.
+//! [`UiEvent`]s y devuelve [`Response`]s.
 //!
 //! **Regla de oro: los widgets nunca escriben el [`State`].** Lo leen para pintarse y
 //! devuelven acciones (`ActionId` + `ActionArgs`) que el binario despacha por el
@@ -28,6 +28,10 @@ use nido_core::state::State;
 use nido_px::{Canvas, Icons, TextEngine};
 use nido_theme::Theme;
 use std::path::PathBuf;
+
+pub mod core;
+
+pub use crate::core::{Hit, NodeId, PaneSlot, Props, Slot, Tree};
 
 /// Restricciones de layout: el widget elige su tamaño entre `min` y `max`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,6 +213,17 @@ pub trait Widget {
         None
     }
 
+    /// Argumentos de destino que esta hoja conoce en `p` (`entry`, `tab`, `device`, `place`…,
+    /// ver la convención en [`nido_core::action`]). La UI los agrega, sin pisar lo que trae el
+    /// keymap, a la acción que dispara un botón del mouse o la rueda sobre `p`; `pane` lo pone
+    /// la UI sola. Así `mouse:middle@entry` llega con el `entry` bajo el puntero.
+    ///
+    /// Agregado por W2-1 con implementación por defecto (vacía): no rompe a quien no lo
+    /// implementa. Ver `rfcs/0001-W2-1-hit-args.md`.
+    fn hit_args(&self, _p: Point, _bounds: Rect) -> ActionArgs {
+        ActionArgs::new()
+    }
+
     /// En qué contexto de teclado está este widget si tiene el foco.
     fn input_context(&self) -> InputContext {
         InputContext::List
@@ -225,14 +240,25 @@ pub trait Widget {
 ///
 /// Cada superficie (la ventana y cada popup abierto) tiene su propio árbol de widgets y su
 /// propio `Canvas`; el binario llama a `event`/`paint` con la superficie correspondiente.
+///
+/// Cómo se usa desde el binario (W3-1):
+/// - después de cada evento o acción, `sync` con el estado; si `needs_paint`, `paint` y
+///   `wl_surface.damage_buffer` con lo que devuelve (solo lo dañado);
+/// - ejecutar los `PlatformRequest` de cada respuesta (y de [`Ui::take_pending`]); cuando
+///   vence un `WakeIn`, llamar a [`Ui::wake`]. No hay otros timers.
+///
+/// Dónde se enchufan los widgets de W2-2…W2-5 y de la ola 3: [`Ui::plug`] con un
+/// [`Slot`] (barra de ruta, pestañas, barra lateral, vista de cada panel, previa, estado),
+/// [`Ui::set_pane_factory`] para elegir lista o cuadrícula según el `ViewMode` del panel, y
+/// [`Ui::set_menu_factory`] para el menú contextual como popup. Ver [`core::skeleton`].
 pub struct Ui {
-    _private: (),
+    pub(crate) inner: crate::core::ui::Inner,
 }
 
 impl Ui {
     /// Arma el árbol a partir del estado y de `layout.toml`.
-    pub fn new(_state: &State, _window: WindowId, _cx: &mut Cx) -> Self {
-        todo!("W2-1")
+    pub fn new(state: &State, window: WindowId, cx: &mut Cx) -> Self {
+        Ui { inner: crate::core::ui::Inner::new(state, window, cx) }
     }
 
     /// Procesa un evento: primero el keymap (atajos y botones del mouse según la zona del
@@ -241,32 +267,32 @@ impl Ui {
     /// Orden: primero los widgets que capturan texto (campo con foco, type-ahead con algo
     /// escrito: ahí backspace borra), después el keymap (la UI agrega `pane`/`entry` a los args
     /// según el hit-test), después el resto de los widgets.
-    pub fn event(&mut self, _surface: SurfaceId, _ev: &UiEvent, _cx: &mut Cx) -> Response {
-        todo!("W2-1")
+    pub fn event(&mut self, surface: SurfaceId, ev: &UiEvent, cx: &mut Cx) -> Response {
+        self.inner.event(surface, ev, cx)
     }
 
     /// La plataforma abrió el popup pedido con `PlatformRequest::OpenPopup { key }`.
-    pub fn popup_opened(&mut self, _key: u32) {
-        todo!("W2-1")
+    pub fn popup_opened(&mut self, key: u32) {
+        self.inner.popup_opened(key)
     }
 
     /// El compositor cerró el popup (clic afuera, escape).
-    pub fn popup_closed(&mut self, _key: u32) {
-        todo!("W2-1")
+    pub fn popup_closed(&mut self, key: u32) {
+        self.inner.popup_closed(key)
     }
 
     /// Avisar que el estado cambió.
-    pub fn sync(&mut self, _state: &State, _cx: &mut Cx) {
-        todo!("W2-1")
+    pub fn sync(&mut self, state: &State, cx: &mut Cx) {
+        self.inner.sync(state, cx)
     }
 
     /// Dibuja lo dañado. Devuelve el daño físico para la superficie.
-    pub fn paint(&mut self, _surface: SurfaceId, _canvas: &mut Canvas, _cx: &mut Cx) -> Vec<(i32, i32, i32, i32)> {
-        todo!("W2-1")
+    pub fn paint(&mut self, surface: SurfaceId, canvas: &mut Canvas, cx: &mut Cx) -> Vec<(i32, i32, i32, i32)> {
+        self.inner.paint(surface, canvas, cx)
     }
 
     /// Hay algo pendiente de dibujar.
-    pub fn needs_paint(&self, _surface: SurfaceId) -> bool {
-        todo!("W2-1")
+    pub fn needs_paint(&self, surface: SurfaceId) -> bool {
+        self.inner.needs_paint(surface)
     }
 }
