@@ -1,0 +1,28 @@
+# Disposición de la ventana. ~/.config/nido/layout.toml
+
+sidebar = true
+sidebar_width = 200.0
+info_panel = false
+preview_panel = false
+preview_width = 320.0
+pathbar = "crumbs"           # crumbs | text
+statusbar = true
+tabs = "auto"                # auto | always | never
+
+# Columnas de la vista de lista, en orden. width = 0 ocupa lo que sobra.
+# Integradas: name, size, mtime, kind, perms. Plugins: "plugin:<plugin>.<columna>".
+list_columns = [
+  { id = "name", width = 0.0 },
+  { id = "size", width = 90.0 },
+  { id = "mtime", width = 150.0 },
+  { id = "kind", width = 140.0 },
+]
+
+# Barra de herramientas. Vacía = sin barra.
+toolbar = [
+  { action = "nav.back", icon = "go-previous" },
+  { action = "nav.forward", icon = "go-next" },
+  { action = "nav.up", icon = "go-up" },
+  { action = "view.toggle_mode", icon = "view-grid" },
+  { action = "pane.toggle_split", icon = "view-split-left-right" },
+]

@@ -1,0 +1,11 @@
+[package]
+name = "nido-portal"
+description = "xdg-desktop-portal FileChooser y org.freedesktop.FileManager1."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nido-core.workspace = true

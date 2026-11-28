@@ -1,0 +1,68 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# Versiones únicas para todo el workspace. Un crate las usa con `dep = { workspace = true }`.
+# Agregar o cambiar una dependencia aquí requiere aprobación del coordinador (PLAN.md §5, regla 5).
+# vello_cpu, parley y fontique van con versión exacta: son 0.x y rompen API seguido.
+[workspace.dependencies]
+nido-core = { path = "crates/nido-core" }
+nido-actions = { path = "crates/nido-actions" }
+nido-fs = { path = "crates/nido-fs" }
+nido-ops = { path = "crates/nido-ops" }
+nido-trash = { path = "crates/nido-trash" }
+nido-open = { path = "crates/nido-open" }
+nido-thumbs = { path = "crates/nido-thumbs" }
+nido-devices = { path = "crates/nido-devices" }
+nido-px = { path = "crates/nido-px" }
+nido-ui = { path = "crates/nido-ui" }
+nido-theme = { path = "crates/nido-theme" }
+nido-config = { path = "crates/nido-config" }
+nido-lua = { path = "crates/nido-lua" }
+nido-portal = { path = "crates/nido-portal" }
+nido-wl = { path = "crates/nido-wl" }
+
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1"
+toml = "1.2"
+thiserror = "2.0"
+anyhow = "1.0"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+
+smithay-client-toolkit = "0.21.1"
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+calloop = "0.14.5"
+calloop-wayland-source = "0.4.1"
+
+vello_cpu = "=0.4.0"
+tiny-skia = "0.12"
+parley = "=0.13.0"
+fontique = "=0.13.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+resvg = { version = "0.50", default-features = false }
+
+zbus = { version = "6", default-features = false, features = ["blocking-api", "async-io"] }
+mlua = { version = "0.12", features = ["luajit", "send"] }
+libc = "0.2"
+md-5 = "0.11"
+inotify = { version = "0.11", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# unwind y no abort: un plugin o un hilo de servicio que entra en pánico no debe tumbar la ventana.
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 2

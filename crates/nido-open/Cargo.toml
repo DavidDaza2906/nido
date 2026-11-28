@@ -1,0 +1,11 @@
+[package]
+name = "nido-open"
+description = "MIME, entradas .desktop, mimeapps.list y abrir con."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nido-core.workspace = true

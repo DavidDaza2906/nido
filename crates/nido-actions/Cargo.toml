@@ -1,0 +1,11 @@
+[package]
+name = "nido-actions"
+description = "Las acciones integradas de nido (BUILTIN), registradas en el Registry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nido-core.workspace = true

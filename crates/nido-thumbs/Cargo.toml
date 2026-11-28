@@ -1,0 +1,11 @@
+[package]
+name = "nido-thumbs"
+description = "Miniaturas con la caché freedesktop."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nido-core.workspace = true

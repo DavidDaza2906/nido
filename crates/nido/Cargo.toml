@@ -1,0 +1,27 @@
+[package]
+name = "nido"
+description = "Explorador de archivos para Wayland."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nido-core.workspace = true
+nido-actions.workspace = true
+nido-fs.workspace = true
+nido-ops.workspace = true
+nido-trash.workspace = true
+nido-open.workspace = true
+nido-thumbs.workspace = true
+nido-devices.workspace = true
+nido-px.workspace = true
+nido-ui.workspace = true
+nido-theme.workspace = true
+nido-config.workspace = true
+nido-lua.workspace = true
+nido-portal.workspace = true
+nido-wl.workspace = true
+anyhow.workspace = true
+log.workspace = true

@@ -1,0 +1,72 @@
+# Configuración de nido. Copia lo que quieras cambiar a ~/.config/nido/config.toml;
+# lo que no pongas toma estos valores.
+
+[general]
+default_view = "grid"        # grid | list
+zoom = 2                     # 0…4
+show_hidden = false
+single_click = false         # abrir con un clic
+confirm_trash = false
+confirm_delete = true        # borrar para siempre siempre pregunta
+terminal = ["kitty", "--directory", "{dir}"]
+start_split = false
+width = 1060.0
+height = 680.0
+drag_same_fs = "move"        # move | copy | ask   (arrastrar dentro del mismo disco)
+drag_other_fs = "copy"       # move | copy | ask   (arrastrar a otro disco)
+language = ""                # vacío = el del sistema
+
+[general.sort]
+key = "name"                 # name | size | mtime | kind | extension
+desc = false
+folders_first = true
+
+[thumbnails]
+enabled = true
+max_file_mb = 40
+video = true
+local_only = true
+
+[plugins]
+disabled = []
+call_timeout_ms = 200
+
+[[places]]
+label = "Inicio"
+path = "~"
+icon = "user-home"
+
+[[places]]
+label = "Escritorio"
+path = "~/Escritorio"
+icon = "user-desktop"
+
+[[places]]
+label = "Documentos"
+path = "~/Documentos"
+icon = "folder-documents"
+
+[[places]]
+label = "Descargas"
+path = "~/Descargas"
+icon = "folder-download"
+
+[[places]]
+label = "Imágenes"
+path = "~/Imágenes"
+icon = "folder-pictures"
+
+[[places]]
+label = "Música"
+path = "~/Música"
+icon = "folder-music"
+
+[[places]]
+label = "Videos"
+path = "~/Vídeos"
+icon = "folder-videos"
+
+[[places]]
+label = "Papelera"
+path = "trash:"
+icon = "user-trash"

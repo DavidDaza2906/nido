@@ -1,0 +1,11 @@
+[package]
+name = "nido-devices"
+description = "Discos, MTP y red: udisks2 y gvfs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nido-core.workspace = true

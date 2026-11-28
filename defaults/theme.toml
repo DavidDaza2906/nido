@@ -1,0 +1,38 @@
+# Tema de nido. Lo normal es que lo genere matugen (templates/nido-theme.toml) en
+# ~/.config/nido/theme.toml; se recarga en vivo al cambiar.
+# Colores: "#rrggbb" o "#rrggbbaa".
+
+[colors]
+bg = "#141318"              # fondo del listado
+surface = "#1c1b20"         # barra lateral, barras
+surface_alt = "#2a292f"     # pestañas inactivas, campos
+fg = "#e6e1e9"              # texto
+fg_dim = "#a09ca6"          # texto secundario (tamaño, fecha)
+accent = "#cbbeff"          # foco, enlaces, barra de progreso
+accent_fg = "#32285f"       # texto sobre accent
+selection = "#4a4078"       # fondo de lo seleccionado
+selection_fg = "#e7deff"
+hover = "#ffffff14"         # fondo bajo el puntero
+border = "#48454e"
+danger = "#ffb4ab"
+warning = "#e8c26b"
+success = "#9fd49b"
+shadow = "#00000066"
+
+[metrics]
+radius = 8.0                # bordes redondeados de paneles y botones
+radius_small = 4.0          # elementos de lista
+padding = 8.0
+gap = 6.0
+row_height = 28.0           # vista de lista
+sidebar_row_height = 30.0
+# Lado del icono en la cuadrícula para zoom 0…4.
+grid_icon = [32.0, 48.0, 64.0, 96.0, 128.0]
+list_icon = 20.0
+border_width = 1.0
+
+[font]
+family = "sans-serif"       # cualquier familia de fontconfig
+size = 13.0
+size_small = 11.0
+monospace = "monospace"

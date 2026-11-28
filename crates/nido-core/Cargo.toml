@@ -1,0 +1,14 @@
+[package]
+name = "nido-core"
+description = "Núcleo de nido: tipos, estado, acciones, comandos y eventos. Sin Wayland, sin D-Bus, sin Lua."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+log.workspace = true

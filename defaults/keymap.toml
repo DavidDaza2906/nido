@@ -1,0 +1,255 @@
+# Atajos de nido. ~/.config/nido/keymap.toml se suma por encima de estos.
+#
+#   keys   = "ctrl+c"  o una lista ["ctrl+c", "ctrl+insert"]
+#            mouse: "[mods+]mouse:<left|right|middle|back|forward|wheelup|wheeldown>[x2][@entry|empty|sidebar|tab|pathbar]"
+#   action = id de acción (ver `nido actions`), o "plugin:<plugin>.<acción>"
+#   args   = { ... } opcional
+#   when   = list (por defecto) | text | dialog | menu | pick
+#
+# Para quitar uno sin reemplazarlo:  unbind = ["f5"]
+# Para empezar de cero:               inherit_defaults = false
+#
+# Las teclas se reconocen por posición física (distribución US): ctrl+c funciona igual en
+# cualquier distribución de teclado. "+" es la tecla "equal" (ctrl++ = ctrl+equal).
+#
+# Escribir letras sin modificadores en el listado busca por nombre (type-ahead, sel.type_ahead);
+# mientras hay algo escrito, backspace borra lo escrito en vez de subir de carpeta.
+
+# ---- navegar
+[[bind]]
+keys = ["alt+up", "backspace"]
+action = "nav.up"
+[[bind]]
+keys = ["alt+left", "mouse:back"]
+action = "nav.back"
+[[bind]]
+keys = ["alt+right", "mouse:forward"]
+action = "nav.forward"
+[[bind]]
+keys = "alt+home"
+action = "nav.home"
+[[bind]]
+keys = ["return", "kp_enter", "mouse:leftx2@entry"]
+action = "nav.open"
+[[bind]]
+keys = ["ctrl+return", "mouse:middle@entry"]
+action = "nav.open_new_tab"
+[[bind]]
+keys = ["f5", "ctrl+r"]
+action = "nav.refresh"
+[[bind]]
+keys = ["ctrl+l", "f6"]
+action = "nav.edit_path"
+[[bind]]
+keys = "ctrl+f"
+action = "nav.search"
+[[bind]]
+keys = "alt+1"
+action = "nav.place"
+args = { index = 1 }
+[[bind]]
+keys = "alt+2"
+action = "nav.place"
+args = { index = 2 }
+[[bind]]
+keys = "alt+3"
+action = "nav.place"
+args = { index = 3 }
+[[bind]]
+keys = "alt+4"
+action = "nav.place"
+args = { index = 4 }
+
+# ---- selección y cursor
+[[bind]]
+keys = "ctrl+a"
+action = "sel.all"
+[[bind]]
+keys = "ctrl+shift+a"
+action = "sel.none"
+[[bind]]
+keys = "ctrl+i"
+action = "sel.invert"
+[[bind]]
+keys = "ctrl+space"
+action = "sel.toggle"
+[[bind]]
+keys = "down"
+action = "sel.next"
+[[bind]]
+keys = "up"
+action = "sel.prev"
+[[bind]]
+keys = "left"
+action = "sel.left"
+[[bind]]
+keys = "right"
+action = "sel.right"
+[[bind]]
+keys = "shift+down"
+action = "sel.extend_next"
+[[bind]]
+keys = "shift+up"
+action = "sel.extend_prev"
+[[bind]]
+keys = "page_down"
+action = "sel.page_down"
+[[bind]]
+keys = "page_up"
+action = "sel.page_up"
+[[bind]]
+keys = "home"
+action = "sel.first"
+[[bind]]
+keys = "end"
+action = "sel.last"
+
+# ---- operaciones
+[[bind]]
+keys = "ctrl+c"
+action = "ops.copy"
+[[bind]]
+keys = "ctrl+x"
+action = "ops.cut"
+[[bind]]
+keys = "ctrl+v"
+action = "ops.paste"
+[[bind]]
+keys = "ctrl+shift+v"
+action = "ops.paste_link"
+[[bind]]
+keys = "ctrl+shift+c"
+action = "ops.copy_path"
+[[bind]]
+keys = "delete"
+action = "ops.trash"
+[[bind]]
+keys = "shift+delete"
+action = "ops.delete"
+[[bind]]
+keys = "f2"
+action = "ops.rename"
+[[bind]]
+keys = "ctrl+shift+n"
+action = "ops.mkdir"
+[[bind]]
+keys = "ctrl+alt+n"
+action = "ops.touch"
+[[bind]]
+keys = "ctrl+d"
+action = "ops.duplicate"
+[[bind]]
+keys = "ctrl+z"
+action = "ops.undo"
+
+# ---- abrir
+[[bind]]
+keys = "f4"
+action = "open.terminal"
+[[bind]]
+keys = "alt+return"
+action = "open.properties"
+
+# ---- vista
+[[bind]]
+keys = ["ctrl+h", "alt+period"]
+action = "view.toggle_hidden"
+[[bind]]
+keys = "ctrl+1"
+action = "view.grid"
+[[bind]]
+keys = "ctrl+2"
+action = "view.list"
+[[bind]]
+keys = ["ctrl+equal", "ctrl+kp_add", "ctrl+mouse:wheelup"]
+action = "view.zoom_in"
+[[bind]]
+keys = ["ctrl+minus", "ctrl+kp_subtract", "ctrl+mouse:wheeldown"]
+action = "view.zoom_out"
+[[bind]]
+keys = "ctrl+0"
+action = "view.zoom_reset"
+[[bind]]
+keys = "f9"
+action = "view.toggle_sidebar"
+[[bind]]
+keys = "f11"
+action = "view.toggle_preview"
+[[bind]]
+keys = "ctrl+shift+i"
+action = "view.toggle_info"
+
+# ---- pestañas
+[[bind]]
+keys = "ctrl+t"
+action = "tab.new"
+[[bind]]
+keys = ["ctrl+w", "mouse:middle@tab"]
+action = "tab.close"
+[[bind]]
+keys = ["ctrl+tab", "ctrl+page_down"]
+action = "tab.next"
+[[bind]]
+keys = ["ctrl+shift+tab", "ctrl+page_up"]
+action = "tab.prev"
+[[bind]]
+keys = "ctrl+shift+t"
+action = "tab.reopen"
+
+# ---- paneles
+[[bind]]
+keys = "f3"
+action = "pane.toggle_split"
+[[bind]]
+keys = "tab"
+action = "pane.focus_other"
+[[bind]]
+keys = "f7"
+action = "pane.copy_to_other"
+[[bind]]
+keys = "f8"
+action = "pane.move_to_other"
+
+# ---- ventana
+[[bind]]
+keys = "ctrl+n"
+action = "win.new"
+[[bind]]
+keys = "ctrl+q"
+action = "win.close"
+[[bind]]
+keys = "ctrl+p"
+action = "win.palette"
+[[bind]]
+keys = ["menu", "shift+f10"]
+action = "win.context_menu"
+[[bind]]
+keys = "escape"
+action = "win.escape"
+[[bind]]
+keys = "f1"
+action = "win.help"
+
+# ---- diálogos
+[[bind]]
+keys = "escape"
+action = "win.escape"
+when = "dialog"
+[[bind]]
+keys = "escape"
+action = "win.escape"
+when = "text"
+[[bind]]
+keys = "escape"
+action = "win.escape"
+when = "menu"
+
+# ---- modo diálogo de archivos
+[[bind]]
+keys = ["return", "kp_enter"]
+action = "pick.accept"
+when = "pick"
+[[bind]]
+keys = "escape"
+action = "pick.cancel"
+when = "pick"
