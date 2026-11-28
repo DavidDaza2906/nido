@@ -181,3 +181,19 @@ fn usa_el_cache_de_gtk() {
     assert_eq!(&f.data[..3], &[9, 9, 9]);
     assert!(ic.get("fantasma", 16).is_none(), "el caché de GTK manda");
 }
+
+/// Una ruta absoluta (como las de algunos `.desktop`) también queda en caché: la segunda
+/// llamada no vuelve a leer el archivo.
+#[test]
+fn ruta_absoluta_en_cache() {
+    let d = TempDir::new("iconos-abs");
+    let p = d.path().join("app.png");
+    png(&p, 24, [9, 8, 7, 255]);
+    let mut ic = Icons::with_search_paths("hicolor", vec![d.path().to_path_buf()]);
+    let name = p.to_str().expect("ruta utf-8");
+    let a = ic.get(name, 24).expect("icono por ruta absoluta");
+    assert_eq!(&a.data[..4], &[9, 8, 7, 255]);
+    std::fs::remove_file(&p).expect("borrar el png de prueba");
+    let b = ic.get(name, 24).expect("sale de la caché aunque el archivo ya no esté");
+    assert!(std::sync::Arc::ptr_eq(&a, &b));
+}

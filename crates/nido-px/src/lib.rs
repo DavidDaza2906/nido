@@ -606,7 +606,8 @@ fn prune_clips(items: Vec<Item>) -> Vec<Item> {
 /// RGBA recto → textura premultiplicada para el backend.
 fn make_texture(img: &Rgba, backend: Backend) -> Texture {
     let (w, h) = (img.width, img.height);
-    let ok = w > 0 && h > 0 && w <= u16::MAX as u32 && h <= u16::MAX as u32 && img.data.len() == (w * h * 4) as usize;
+    let ok =
+        w > 0 && h > 0 && w <= u16::MAX as u32 && h <= u16::MAX as u32 && img.data.len() == w as usize * h as usize * 4;
     if !ok {
         return Texture { vello: None, skia: None, w: 0, h: 0 };
     }

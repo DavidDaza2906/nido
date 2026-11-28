@@ -36,10 +36,11 @@ impl SubDir {
     fn matches(&self, px: u32) -> bool {
         let s = self.scale.max(1);
         match self.kind {
-            Kind::Fixed => self.size * s == px,
-            Kind::Scalable => self.min * s <= px && px <= self.max * s,
+            Kind::Fixed => self.size.saturating_mul(s) == px,
+            Kind::Scalable => self.min.saturating_mul(s) <= px && px <= self.max.saturating_mul(s),
             Kind::Threshold => {
-                (self.size.saturating_sub(self.threshold)) * s <= px && px <= (self.size + self.threshold) * s
+                self.size.saturating_sub(self.threshold).saturating_mul(s) <= px
+                    && px <= self.size.saturating_add(self.threshold).saturating_mul(s)
             }
         }
     }
@@ -48,9 +49,12 @@ impl SubDir {
     fn distance(&self, px: u32) -> u32 {
         let s = self.scale.max(1);
         let (lo, hi) = match self.kind {
-            Kind::Fixed => (self.size * s, self.size * s),
-            Kind::Scalable => (self.min * s, self.max * s),
-            Kind::Threshold => ((self.size.saturating_sub(self.threshold)) * s, (self.size + self.threshold) * s),
+            Kind::Fixed => (self.size.saturating_mul(s), self.size.saturating_mul(s)),
+            Kind::Scalable => (self.min.saturating_mul(s), self.max.saturating_mul(s)),
+            Kind::Threshold => (
+                self.size.saturating_sub(self.threshold).saturating_mul(s),
+                self.size.saturating_add(self.threshold).saturating_mul(s),
+            ),
         };
         lo.saturating_sub(px).max(px.saturating_sub(hi))
     }
@@ -106,38 +110,38 @@ impl GtkCache {
             return None;
         }
         c.hash = c.u32_at(4)?;
-        let dir_list = c.u32_at(8)?;
-        c.buckets = c.u32_at(c.hash)?;
-        let n = c.u32_at(dir_list)?.min(1 << 16);
+        let dir_list = c.u32_at(8)? as u64;
+        c.buckets = c.u32_at(c.hash as u64)?;
+        let n = c.u32_at(dir_list)?.min(1 << 16) as u64;
         for i in 0..n {
             let off = c.u32_at(dir_list + 4 + 4 * i)?;
-            c.dirs.push(c.str_at(off)?);
+            c.dirs.push(c.str_at(off as u64)?);
         }
         (c.buckets > 0).then_some(c)
     }
 
-    fn read(&self, off: u32, buf: &mut [u8]) -> Option<()> {
+    fn read(&self, off: u64, buf: &mut [u8]) -> Option<()> {
         use std::os::unix::fs::FileExt;
-        self.file.read_exact_at(buf, off as u64).ok()
+        self.file.read_exact_at(buf, off).ok()
     }
 
-    fn u16_at(&self, off: u32) -> Option<u16> {
+    fn u16_at(&self, off: u64) -> Option<u16> {
         let mut b = [0; 2];
         self.read(off, &mut b)?;
         Some(u16::from_be_bytes(b))
     }
 
-    fn u32_at(&self, off: u32) -> Option<u32> {
+    fn u32_at(&self, off: u64) -> Option<u32> {
         let mut b = [0; 4];
         self.read(off, &mut b)?;
         Some(u32::from_be_bytes(b))
     }
 
-    fn str_at(&self, off: u32) -> Option<String> {
+    fn str_at(&self, off: u64) -> Option<String> {
         use std::os::unix::fs::FileExt;
         let mut out = Vec::new();
         let mut buf = [0u8; 128];
-        let mut pos = off as u64;
+        let mut pos = off;
         loop {
             let n = self.file.read_at(&mut buf, pos).ok()?;
             if n == 0 {
@@ -169,15 +173,17 @@ impl GtkCache {
     /// no se pudo leer (entonces se busca a mano).
     fn lookup(&self, name: &str) -> Option<Vec<(&str, u16)>> {
         let bucket = Self::hash_name(name) % self.buckets;
-        let mut off = self.u32_at(self.hash + 4 + 4 * bucket)?;
+        // Desplazamientos en u64: un caché corrupto no puede desbordar la suma.
+        let mut off = self.u32_at(self.hash as u64 + 4 + 4 * bucket as u64)?;
         let mut guard = 0;
         while off != u32::MAX && guard < 10_000 {
             guard += 1;
-            let next = self.u32_at(off)?;
-            let name_off = self.u32_at(off + 4)?;
-            if self.str_at(name_off)? == name {
-                let list = self.u32_at(off + 8)?;
-                let n = self.u32_at(list)?.min(4096);
+            let o = off as u64;
+            let next = self.u32_at(o)?;
+            let name_off = self.u32_at(o + 4)?;
+            if self.str_at(name_off as u64)? == name {
+                let list = self.u32_at(o + 8)? as u64;
+                let n = self.u32_at(list)?.min(4096) as u64;
                 let mut out = Vec::with_capacity(n as usize);
                 for i in 0..n {
                     let dir = self.u16_at(list + 4 + 8 * i)? as usize;
@@ -463,15 +469,19 @@ impl IconsInner {
         None
     }
 
-    fn cached(&mut self, key: &str, px: u32, names: impl FnOnce() -> Vec<String>) -> Option<SharedImage> {
+    fn cached(
+        &mut self,
+        key: &str,
+        px: u32,
+        fetch: impl FnOnce(&mut Self) -> Option<SharedImage>,
+    ) -> Option<SharedImage> {
         self.tick += 1;
         let tick = self.tick;
         if let Some(e) = self.cache.get_mut(&(Box::from(key), px)) {
             e.1 = tick;
             return e.0.clone();
         }
-        let names = names();
-        let img = self.find(&names, px).and_then(|p| load(&p, px));
+        let img = fetch(self);
         if self.cache.len() >= self.limit {
             let mut ticks: Vec<u64> = self.cache.values().map(|e| e.1).collect();
             ticks.sort_unstable();
@@ -487,11 +497,11 @@ impl IconsInner {
             return None;
         }
         // Una ruta absoluta (las de algunos `.desktop`) se carga tal cual.
+        // También va a la caché (si no, cada cuadro volvería a leer y decodificar el archivo).
         if name.starts_with('/') {
-            let n = name.to_string();
-            return self.cached(name, px, || vec![n]).or_else(|| load(Path::new(name), px));
+            return self.cached(name, px, |_| load(Path::new(name), px));
         }
-        self.cached(name, px, || fallback_names(name))
+        self.cached(name, px, |s| s.find(&fallback_names(name), px).and_then(|p| load(&p, px)))
     }
 
     pub fn for_mime(&mut self, mime: &str, px: u32) -> Option<SharedImage> {
@@ -499,7 +509,7 @@ impl IconsInner {
             return None;
         }
         let key = format!("mime:{mime}");
-        self.cached(&key, px, || mime_names(mime))
+        self.cached(&key, px, |s| s.find(&mime_names(mime), px).and_then(|p| load(&p, px)))
     }
 }
 
