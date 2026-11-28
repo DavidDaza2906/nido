@@ -11,3 +11,4 @@ publish.workspace = true
 nido-core.workspace = true
 nido-px.workspace = true
 nido-theme.workspace = true
+libc.workspace = true

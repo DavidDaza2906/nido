@@ -15,6 +15,8 @@
 //! **Contrato congelado (ola 0).** W2-1 implementa el núcleo (árbol, layout, foco, hit-test);
 //! W2-2…W2-5 los widgets concretos contra estos traits.
 
+pub mod list;
+
 use nido_core::action::{ActionArgs, ActionId, ActionQuery};
 use nido_core::config::{InputContext, Keymap, Layout, Menus};
 use nido_core::entry::Entry;
