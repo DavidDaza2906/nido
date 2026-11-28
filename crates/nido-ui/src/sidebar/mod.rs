@@ -1,0 +1,725 @@
+//! Barra lateral (W3-2): lugares, dispositivos, red y papelera.
+//!
+//! [`Sidebar`] es una sola hoja que cabe dentro del scroll del esqueleto
+//! ([`Slot::Sidebar`](crate::Slot::Sidebar)). Tiene tres secciones plegables:
+//!
+//! - **Lugares**: `config.places` en el orden local (se reordenan arrastrando). El que coincide
+//!   con la ubicación del panel con foco se resalta. `trash:` muestra el icono lleno o vacío
+//!   según [`Sidebar::trash_flag`].
+//! - **Dispositivos**: `State::devices` que no son de red, con espacio libre (barra y texto) y,
+//!   a la derecha, un botón de desmontar o expulsar.
+//! - **Red**: los dispositivos de red guardados y la fila "Conectar a un servidor…".
+//!
+//! ## Qué devuelve cada clic
+//!
+//! | Clic izquierdo sobre | Acción |
+//! |---|---|
+//! | un lugar | `nav.place { place }` (en el panel con foco) |
+//! | un dispositivo sin montar | `dev.mount { device }` |
+//! | un dispositivo montado | `nav.open { device }` |
+//! | el botón de un dispositivo | `dev.eject { device }` si `can_eject`, si no `dev.unmount` |
+//! | "Conectar a un servidor…" | `dev.connect` |
+//! | el título de una sección | (se pliega o despliega, sin acción) |
+//!
+//! El clic medio y el derecho no pasan por aquí: los resuelve `keymap.toml`
+//! (`mouse:middle@sidebar` → `nav.open_new_tab`, `mouse:right@sidebar` → `win.context_menu`)
+//! con los argumentos de [`Widget::hit_args`] (`place` o `device`). El módulo del binario
+//! (`places.rs`) le pasa a este widget los clics izquierdos *antes* que al keymap, porque
+//! `mouse:left@sidebar` está ligado a `nav.open` y se llevaría el clic (y el arrastre).
+//!
+//! ## Estado local
+//!
+//! No hay acciones integradas para plegar secciones, ocultar lugares ni reordenarlos, así que
+//! eso vive solo en el widget y dura lo que la ventana (ver `rfcs/0010-W3-2-barra-lateral.md`).
+//! Los lugares con `hidden = true` en `config.toml` no se muestran nunca.
+//!
+//! El widget nunca toca el disco: la papelera llena/vacía se la avisa el módulo con un
+//! `AtomicBool`.
+
+use crate::core::paint::text_style;
+use crate::{Constraints, Cx, PlatformRequest, Response, Widget};
+use nido_core::action::{ActionArgs, ActionId};
+use nido_core::config::expand_home;
+use nido_core::geom::{Point, Rect, Size};
+use nido_core::ids::DeviceId;
+use nido_core::input::{Button, HitTarget, PointerKind, UiEvent};
+use nido_core::location::Location;
+use nido_core::state::{Device, DeviceKind, SidebarSection, State};
+use nido_px::{Canvas, Filter, Weight};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(test)]
+mod tests;
+
+/// Alto de un título de sección.
+const HEADER_H: f32 = 26.0;
+/// Alto extra de un dispositivo montado con tamaño conocido (texto y barra de espacio libre).
+const DEVICE_EXTRA: f32 = 16.0;
+const TOP: f32 = 4.0;
+const SECTION_GAP: f32 = 6.0;
+const BOTTOM: f32 = 8.0;
+const ICON: f32 = 16.0;
+const BUTTON: f32 = 22.0;
+/// Cuánto hay que mover el mouse con el botón apretado para que sea un arrastre.
+const DRAG_SLOP: f32 = 5.0;
+
+/// Una fila de la barra lateral.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Header(SidebarSection),
+    /// Índice en `config.places`.
+    Place(usize),
+    Device(DeviceId),
+    /// "Conectar a un servidor…".
+    Connect,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Row {
+    kind: Kind,
+    /// Posición y alto relativos a lo alto del widget.
+    y: f32,
+    h: f32,
+    /// Tiene botón de desmontar/expulsar a la derecha.
+    button: bool,
+}
+
+/// A qué apunta el puntero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Row(usize),
+    /// El botón de desmontar/expulsar de la fila `n`.
+    Button(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Press {
+    target: Target,
+    pos: Point,
+    dragging: bool,
+}
+
+/// La barra lateral.
+pub struct Sidebar {
+    rows: Vec<Row>,
+    /// Alto de fila de lugares (del tema; el hit-test no tiene `cx`).
+    row_h: f32,
+    /// Secciones plegadas (empieza con las de `Window::sidebar.collapsed`).
+    collapsed: Vec<SidebarSection>,
+    initialized: bool,
+    /// Orden de `config.places` (una permutación de `0..n`).
+    order: Vec<usize>,
+    /// Lugares ocultos en esta sesión.
+    hidden: HashSet<usize>,
+    hover: Option<Target>,
+    press: Option<Press>,
+    /// Posición de soltado de un arrastre en curso (índice entre los lugares visibles).
+    drop_slot: Option<usize>,
+    trash_full: Arc<AtomicBool>,
+}
+
+impl Default for Sidebar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Una fila de dispositivo con texto de espacio libre y barra.
+fn two_lines(d: &Device) -> bool {
+    d.mount.is_some() && d.size.is_some() && d.free.is_some()
+}
+
+/// La acción del botón de un dispositivo: expulsar si se puede, si no desmontar.
+fn button_action(d: &Device) -> Option<&'static str> {
+    if d.can_eject {
+        Some("dev.eject")
+    } else if d.mount.is_some() && d.can_unmount {
+        Some("dev.unmount")
+    } else {
+        None
+    }
+}
+
+/// `12,3 GB`, `850 kB`, `120 B` (unidades de 1000, como los discos).
+pub fn human_size(bytes: u64) -> String {
+    let units = ["B", "kB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i < units.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{bytes} B")
+    } else if v < 10.0 {
+        format!("{v:.1} {}", units[i]).replace('.', ",")
+    } else {
+        format!("{v:.0} {}", units[i])
+    }
+}
+
+fn device_icons(d: &Device) -> Vec<&str> {
+    let mut v: Vec<&str> = vec![];
+    if let Some(i) = &d.icon {
+        v.push(i);
+    }
+    v.extend(match d.kind {
+        DeviceKind::Disk => ["drive-harddisk", "drive-harddisk-symbolic"],
+        DeviceKind::Usb => ["drive-removable-media-usb", "drive-removable-media"],
+        DeviceKind::Card => ["media-flash", "drive-removable-media"],
+        DeviceKind::Optical => ["media-optical", "drive-optical"],
+        DeviceKind::Phone => ["phone", "multimedia-player"],
+        DeviceKind::Camera => ["camera-photo", "camera"],
+        DeviceKind::Network => ["folder-remote", "network-server"],
+    });
+    v.push("drive-harddisk");
+    v
+}
+
+/// ¿Esta ubicación es la de este lugar?
+fn place_is_here(path: &str, here: &Location) -> bool {
+    match here {
+        Location::Trash => path == "trash:" || path == "trash:///",
+        Location::Local(p) => !path.contains("://") && path != "trash:" && expand_home(path) == *p,
+        Location::Remote(u) => path == u,
+        _ => false,
+    }
+}
+
+fn device_is_here(d: &Device, here: &Location) -> bool {
+    match here {
+        Location::Device(id) => *id == d.id,
+        Location::Local(p) => {
+            d.mount.as_ref().is_some_and(|m| p == m || (m != std::path::Path::new("/") && p.starts_with(m)))
+        }
+        _ => false,
+    }
+}
+
+impl Sidebar {
+    pub fn new() -> Self {
+        Sidebar {
+            rows: vec![],
+            row_h: 30.0,
+            collapsed: vec![],
+            initialized: false,
+            order: vec![],
+            hidden: HashSet::new(),
+            hover: None,
+            press: None,
+            drop_slot: None,
+            trash_full: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// El aviso de "la papelera tiene cosas". Lo escribe quien mira el disco (en otro hilo).
+    pub fn trash_flag(&self) -> Arc<AtomicBool> {
+        self.trash_full.clone()
+    }
+
+    /// Usa este aviso en lugar del propio (para compartirlo entre ventanas).
+    pub fn set_trash_flag(&mut self, f: Arc<AtomicBool>) {
+        self.trash_full = f;
+    }
+
+    /// Pliega o despliega una sección.
+    pub fn set_collapsed(&mut self, s: SidebarSection, collapsed: bool) {
+        self.collapsed.retain(|x| *x != s);
+        if collapsed {
+            self.collapsed.push(s);
+        }
+    }
+
+    pub fn is_collapsed(&self, s: SidebarSection) -> bool {
+        self.collapsed.contains(&s)
+    }
+
+    /// Oculta o muestra un lugar (índice de `config.places`) en esta sesión.
+    pub fn set_place_hidden(&mut self, place: usize, hidden: bool) {
+        if hidden {
+            self.hidden.insert(place);
+        } else {
+            self.hidden.remove(&place);
+        }
+    }
+
+    /// El orden actual de los lugares (índices de `config.places`), incluidos los ocultos.
+    pub fn place_order(&self) -> &[usize] {
+        &self.order
+    }
+
+    /// Mueve el lugar `place` para que quede antes de `before` (`None` = al final).
+    pub fn move_place(&mut self, place: usize, before: Option<usize>) {
+        let Some(from) = self.order.iter().position(|p| *p == place) else { return };
+        if before == Some(place) {
+            return;
+        }
+        self.order.remove(from);
+        let at = before.and_then(|b| self.order.iter().position(|p| *p == b)).unwrap_or(self.order.len());
+        self.order.insert(at, place);
+    }
+
+    /// Cuántas filas hay (títulos incluidos), para los tests.
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// El alto de contenido que ocupa.
+    pub fn content_height(&self) -> f32 {
+        self.rows.last().map(|r| r.y + r.h + BOTTOM).unwrap_or(TOP + BOTTOM)
+    }
+
+    /// Los lugares visibles, en orden.
+    fn visible_places(&self, state: &State) -> Vec<usize> {
+        self.order
+            .iter()
+            .copied()
+            .filter(|i| state.config.places.get(*i).is_some_and(|p| !p.hidden) && !self.hidden.contains(i))
+            .collect()
+    }
+
+    /// Rehace la lista de filas a partir del estado. Devuelve si cambió algo que pida layout.
+    fn rebuild(&mut self, state: &State, win: nido_core::ids::WindowId, row_h: f32) -> bool {
+        self.row_h = row_h;
+        if !self.initialized {
+            self.initialized = true;
+            if let Some(w) = state.window(win) {
+                self.collapsed = w.sidebar.collapsed.clone();
+            }
+        }
+        // El orden local sigue a `config.places`: si cambió la cantidad, se rehace.
+        let n = state.config.places.len();
+        if self.order.len() != n {
+            self.order = (0..n).collect();
+        }
+        let sig = |rows: &[Row]| -> Vec<(Kind, i32, i32, bool)> {
+            rows.iter().map(|r| (r.kind, r.y as i32, r.h as i32, r.button)).collect()
+        };
+        let before = sig(&self.rows);
+        let mut rows = vec![];
+        let mut y = TOP;
+        let push = |rows: &mut Vec<Row>, kind: Kind, h: f32, button: bool, y: &mut f32| {
+            rows.push(Row { kind, y: *y, h, button });
+            *y += h;
+        };
+
+        let places = self.visible_places(state);
+        if !places.is_empty() {
+            push(&mut rows, Kind::Header(SidebarSection::Places), HEADER_H, false, &mut y);
+            if !self.is_collapsed(SidebarSection::Places) {
+                for i in places {
+                    push(&mut rows, Kind::Place(i), row_h, false, &mut y);
+                }
+            }
+            y += SECTION_GAP;
+        }
+        let (net, local): (Vec<&Device>, Vec<&Device>) =
+            state.devices.iter().partition(|d| d.kind == DeviceKind::Network);
+        if !local.is_empty() {
+            push(&mut rows, Kind::Header(SidebarSection::Devices), HEADER_H, false, &mut y);
+            if !self.is_collapsed(SidebarSection::Devices) {
+                for d in local {
+                    let h = row_h + if two_lines(d) { DEVICE_EXTRA } else { 0.0 };
+                    push(&mut rows, Kind::Device(d.id), h, button_action(d).is_some(), &mut y);
+                }
+            }
+            y += SECTION_GAP;
+        }
+        push(&mut rows, Kind::Header(SidebarSection::Network), HEADER_H, false, &mut y);
+        if !self.is_collapsed(SidebarSection::Network) {
+            for d in net {
+                push(&mut rows, Kind::Device(d.id), row_h, button_action(d).is_some(), &mut y);
+            }
+            push(&mut rows, Kind::Connect, row_h, false, &mut y);
+        }
+        self.rows = rows;
+        if self.hover.is_some_and(|t| self.row_of(t).is_none()) {
+            self.hover = None;
+        }
+        if self.press.is_some_and(|p| self.row_of(p.target).is_none()) {
+            self.press = None;
+            self.drop_slot = None;
+        }
+        before != sig(&self.rows)
+    }
+
+    fn row_of(&self, t: Target) -> Option<&Row> {
+        match t {
+            Target::Row(i) | Target::Button(i) => self.rows.get(i),
+        }
+    }
+
+    fn row_rect(&self, i: usize, b: Rect) -> Rect {
+        match self.rows.get(i) {
+            Some(r) => Rect::new(b.x + 6.0, b.y + r.y, (b.w - 12.0).max(0.0), r.h),
+            None => Rect::default(),
+        }
+    }
+
+    /// El botón de desmontar/expulsar de la fila `i` (si tiene).
+    fn button_rect(&self, i: usize, b: Rect) -> Option<Rect> {
+        if !self.rows.get(i)?.button {
+            return None;
+        }
+        let r = self.row_rect(i, b);
+        Some(Rect::new(r.right() - BUTTON - 4.0, r.y + (self.row_h - BUTTON) / 2.0, BUTTON, BUTTON))
+    }
+
+    /// Qué hay bajo `p`.
+    fn target_at(&self, p: Point, b: Rect) -> Option<Target> {
+        if !b.contains(p) {
+            return None;
+        }
+        let y = p.y - b.y;
+        let i = self.rows.iter().position(|r| y >= r.y && y < r.y + r.h)?;
+        if self.button_rect(i, b).is_some_and(|r| r.contains(p)) {
+            return Some(Target::Button(i));
+        }
+        Some(Target::Row(i))
+    }
+
+    fn target_rect(&self, t: Target, b: Rect) -> Rect {
+        match t {
+            Target::Row(i) => self.row_rect(i, b),
+            Target::Button(i) => self.button_rect(i, b).unwrap_or_else(|| self.row_rect(i, b)),
+        }
+    }
+
+    /// Entre los lugares visibles, antes de cuál cae `y` (0…n).
+    fn slot_for(&self, y: f32, b: Rect) -> usize {
+        let mut n = 0;
+        for r in self.rows.iter().filter(|r| matches!(r.kind, Kind::Place(_))) {
+            if y < b.y + r.y + r.h / 2.0 {
+                return n;
+            }
+            n += 1;
+        }
+        n
+    }
+
+    /// Y (absoluta) de la línea que marca dónde caería un arrastre.
+    fn slot_y(&self, slot: usize, b: Rect) -> Option<f32> {
+        let places: Vec<&Row> = self.rows.iter().filter(|r| matches!(r.kind, Kind::Place(_))).collect();
+        match places.get(slot) {
+            Some(r) => Some(b.y + r.y),
+            None => places.last().map(|r| b.y + r.y + r.h),
+        }
+    }
+
+    fn act(id: &'static str, args: ActionArgs) -> Response {
+        Response::action(ActionId::new(id), args)
+    }
+
+    fn click(&mut self, t: Target, b: Rect, cx: &Cx) -> Response {
+        let Some(row) = self.row_of(t).copied() else { return Response::default() };
+        match (t, row.kind) {
+            (Target::Button(_), Kind::Device(id)) => {
+                let act = cx.state.devices.iter().find(|d| d.id == id).and_then(button_action);
+                match act {
+                    Some(a) => Self::act(a, ActionArgs::new().with("device", ActionArgs::id_value(id.0))),
+                    None => Response::default(),
+                }
+            }
+            (_, Kind::Header(s)) => {
+                let now = !self.is_collapsed(s);
+                self.set_collapsed(s, now);
+                self.hover = None;
+                Response { damage: Some(b), relayout: true, consumed: true, ..Default::default() }
+            }
+            (_, Kind::Place(i)) => Self::act("nav.place", ActionArgs::new().with("place", i as i64)),
+            (_, Kind::Device(id)) => {
+                let Some(d) = cx.state.devices.iter().find(|d| d.id == id) else { return Response::default() };
+                let args = ActionArgs::new().with("device", ActionArgs::id_value(id.0));
+                if d.mount.is_none() { Self::act("dev.mount", args) } else { Self::act("nav.open", args) }
+            }
+            (_, Kind::Connect) => Self::act("dev.connect", ActionArgs::new()),
+        }
+    }
+
+    /// Termina un arrastre: reordena si soltó en otro lugar.
+    fn finish_drag(&mut self, p: Press, state: &State, b: Rect) -> Response {
+        if let Some(slot) = self.drop_slot.take()
+            && let Some(Kind::Place(pi)) = self.row_of(p.target).map(|r| r.kind)
+        {
+            let visible = self.visible_places(state);
+            if let Some(from) = visible.iter().position(|v| *v == pi)
+                && slot != from
+                && slot != from + 1
+            {
+                self.move_place(pi, visible.get(slot).copied());
+            }
+        }
+        self.rebuild_after_move(state);
+        Response {
+            damage: Some(b),
+            relayout: true,
+            consumed: true,
+            platform: vec![PlatformRequest::Cursor("default")],
+            ..Default::default()
+        }
+    }
+
+    fn rebuild_after_move(&mut self, state: &State) {
+        // Solo reordena las filas ya armadas: el `sync` que sigue al `relayout` las rehace con
+        // el estado completo, pero el hit-test de antes de eso ya debe ver el orden nuevo.
+        let places = self.visible_places(state);
+        let mut it = places.into_iter();
+        for r in self.rows.iter_mut() {
+            if matches!(r.kind, Kind::Place(_))
+                && let Some(i) = it.next()
+            {
+                r.kind = Kind::Place(i);
+            }
+        }
+    }
+
+    fn moved(&mut self, pos: Point, b: Rect) -> Response {
+        if let Some(p) = self.press.as_mut() {
+            if !p.dragging
+                && ((pos.x - p.pos.x).abs() > DRAG_SLOP || (pos.y - p.pos.y).abs() > DRAG_SLOP)
+                && let Target::Row(i) = p.target
+                && matches!(self.rows.get(i).map(|r| r.kind), Some(Kind::Place(_)))
+            {
+                p.dragging = true;
+            }
+            if p.dragging {
+                let slot = self.slot_for(pos.y, b);
+                self.drop_slot = Some(slot);
+                return Response {
+                    damage: Some(b),
+                    consumed: true,
+                    platform: vec![PlatformRequest::Cursor("grabbing")],
+                    ..Default::default()
+                };
+            }
+        }
+        let now = self.target_at(pos, b);
+        if now == self.hover {
+            return Response::default();
+        }
+        let mut dmg = None;
+        for t in [self.hover, now].into_iter().flatten() {
+            let r = self.target_rect(t, b);
+            dmg = Some(dmg.map_or(r, |d: Rect| d.union(&r)));
+        }
+        self.hover = now;
+        Response { damage: dmg, ..Default::default() }
+    }
+
+    /// Una fila de lugar o dispositivo sin botón (donde el keymap puede actuar).
+    fn row_icon(cx: &mut Cx, canvas: &mut Canvas, names: &[&str], dst: Rect) {
+        let s = canvas.scale();
+        for n in names {
+            if let Some(img) = cx.icons.get(n, (ICON * s).round() as u32) {
+                let h = canvas.upload(&img);
+                canvas.image(&h, dst, Filter::Smooth, 1.0);
+                return;
+            }
+        }
+    }
+}
+
+impl Widget for Sidebar {
+    fn layout(&mut self, c: Constraints, cx: &mut Cx) -> Size {
+        self.rebuild(cx.state, cx.window, cx.theme.metrics.sidebar_row_height);
+        c.clamp(Size::new(c.max.w.min(1e6), self.content_height()))
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
+        let theme = cx.theme;
+        let k = &theme.colors;
+        let s = canvas.scale();
+        let Some(win) = cx.state.window(cx.window) else { return };
+        let here = win.pane().location.clone();
+        let title = text_style(theme.font.size_small, Weight::BOLD);
+        let small = text_style(theme.font.size_small, Weight::REGULAR);
+        let normal = text_style(theme.font.size, Weight::REGULAR);
+        let radius = theme.metrics.radius_small;
+        let dragged = self.press.filter(|p| p.dragging).map(|p| p.target);
+        let rh = self.row_h;
+        let full = self.trash_full.load(Ordering::Relaxed);
+
+        for i in 0..self.rows.len() {
+            let row = self.rows[i];
+            let r = self.row_rect(i, b);
+            let hovered = self.hover == Some(Target::Row(i)) || self.hover == Some(Target::Button(i));
+            match row.kind {
+                Kind::Header(sec) => {
+                    if hovered {
+                        canvas.fill_rounded(r, radius, k.hover);
+                    }
+                    let (mx, my) = (r.x + 14.0, r.y + r.h / 2.0);
+                    let pts = if self.is_collapsed(sec) {
+                        [(mx - 2.0, my - 4.0), (mx + 2.0, my), (mx - 2.0, my + 4.0)]
+                    } else {
+                        [(mx - 4.0, my - 2.0), (mx, my + 2.0), (mx + 4.0, my - 2.0)]
+                    };
+                    canvas.line(Point::new(pts[0].0, pts[0].1), Point::new(pts[1].0, pts[1].1), 1.5, k.fg_dim);
+                    canvas.line(Point::new(pts[1].0, pts[1].1), Point::new(pts[2].0, pts[2].1), 1.5, k.fg_dim);
+                    let name = match sec {
+                        SidebarSection::Places => "Lugares",
+                        SidebarSection::Devices => "Dispositivos",
+                        SidebarSection::Network => "Red",
+                    };
+                    let l = cx.text.layout(name, &title, Some(r.w - 32.0), s);
+                    canvas.text(&l, Point::new(r.x + 26.0, r.y + (r.h - l.size.h) / 2.0), k.fg_dim);
+                }
+                Kind::Place(pi) => {
+                    let Some(p) = cx.state.config.places.get(pi) else { continue };
+                    let selected = place_is_here(&p.path, &here);
+                    let is_trash = p.path == "trash:" || p.path == "trash:///";
+                    if selected {
+                        canvas.fill_rounded(r, radius, k.selection);
+                    } else if hovered && dragged.is_none() {
+                        canvas.fill_rounded(r, radius, k.hover);
+                    }
+                    let icon = [p.icon.as_deref().unwrap_or("folder"), "folder"];
+                    let trash = ["user-trash-full", "user-trash", "folder"];
+                    let empty = ["user-trash", "user-trash-empty", "folder"];
+                    let names: &[&str] = if is_trash { if full { &trash } else { &empty } } else { &icon };
+                    Self::row_icon(cx, canvas, names, Rect::new(r.x + 8.0, r.y + (rh - ICON) / 2.0, ICON, ICON));
+                    let is_dragged = dragged == Some(Target::Row(i));
+                    let color = if selected {
+                        k.selection_fg
+                    } else if is_dragged {
+                        k.fg_dim
+                    } else {
+                        k.fg
+                    };
+                    let l = cx.text.layout(&p.label, &normal, Some(r.w - 40.0), s);
+                    canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), color);
+                }
+                Kind::Device(id) => {
+                    let Some(d) = cx.state.devices.iter().find(|d| d.id == id) else { continue };
+                    let selected = device_is_here(d, &here);
+                    if selected {
+                        canvas.fill_rounded(r, radius, k.selection);
+                    } else if hovered {
+                        canvas.fill_rounded(r, radius, k.hover);
+                    }
+                    Self::row_icon(
+                        cx,
+                        canvas,
+                        &device_icons(d),
+                        Rect::new(r.x + 8.0, r.y + (rh - ICON) / 2.0, ICON, ICON),
+                    );
+                    let button = self.button_rect(i, b);
+                    let tw = r.w - 40.0 - if button.is_some() { BUTTON + 4.0 } else { 0.0 };
+                    let mounted = d.mount.is_some();
+                    let color = if selected {
+                        k.selection_fg
+                    } else if mounted {
+                        k.fg
+                    } else {
+                        k.fg_dim
+                    };
+                    let l = cx.text.layout(&d.label, &normal, Some(tw), s);
+                    if two_lines(d) {
+                        let (size, free) = (d.size.unwrap_or(0), d.free.unwrap_or(0).min(d.size.unwrap_or(0)));
+                        canvas.text(&l, Point::new(r.x + 32.0, r.y + 5.0), color);
+                        let txt = format!("{} libres", human_size(free));
+                        let sl = cx.text.layout(&txt, &small, Some(tw), s);
+                        let dim = if selected { k.selection_fg } else { k.fg_dim };
+                        canvas.text(&sl, Point::new(r.x + 32.0, r.y + 6.0 + l.size.h), dim);
+                        let track = Rect::new(r.x + 32.0, r.bottom() - 8.0, (r.w - 40.0).max(0.0), 3.0);
+                        canvas.fill_rounded(track, 1.5, k.border);
+                        if size > 0 {
+                            let used = 1.0 - free as f32 / size as f32;
+                            let fill = Rect::new(track.x, track.y, (track.w * used).max(2.0).min(track.w), 3.0);
+                            canvas.fill_rounded(fill, 1.5, if used > 0.9 { k.danger } else { k.accent });
+                        }
+                    } else {
+                        canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), color);
+                    }
+                    if let Some(br) = button {
+                        let over = self.hover == Some(Target::Button(i));
+                        if over {
+                            canvas.fill_rounded(br, radius, k.hover.mix(k.fg, 0.15));
+                        }
+                        let c = if over { k.fg } else { k.fg_dim };
+                        // Un símbolo de expulsar: triángulo y barra.
+                        let (cx0, cy0) = (br.x + br.w / 2.0, br.y + br.h / 2.0);
+                        let p = |dx: f32, dy: f32| Point::new(cx0 + dx, cy0 + dy);
+                        canvas.line(p(-5.0, 1.0), p(0.0, -4.0), 1.5, c);
+                        canvas.line(p(0.0, -4.0), p(5.0, 1.0), 1.5, c);
+                        canvas.line(p(-5.0, 1.0), p(5.0, 1.0), 1.5, c);
+                        canvas.line(p(-5.0, 4.5), p(5.0, 4.5), 1.5, c);
+                    }
+                }
+                Kind::Connect => {
+                    if hovered {
+                        canvas.fill_rounded(r, radius, k.hover);
+                    }
+                    Self::row_icon(
+                        cx,
+                        canvas,
+                        &["network-server", "folder-remote", "network-workgroup"],
+                        Rect::new(r.x + 8.0, r.y + (rh - ICON) / 2.0, ICON, ICON),
+                    );
+                    let l = cx.text.layout("Conectar a un servidor…", &normal, Some(r.w - 40.0), s);
+                    canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), k.fg_dim);
+                }
+            }
+        }
+        if let (Some(slot), true) = (self.drop_slot, dragged.is_some())
+            && let Some(y) = self.slot_y(slot, b)
+        {
+            canvas.fill_rounded(Rect::new(b.x + 10.0, y - 1.0, (b.w - 20.0).max(0.0), 2.0), 1.0, k.accent);
+        }
+    }
+
+    fn event(&mut self, ev: &UiEvent, b: Rect, cx: &mut Cx) -> Response {
+        let UiEvent::Pointer { kind, pos, .. } = ev else { return Response::default() };
+        match kind {
+            PointerKind::Enter | PointerKind::Move => self.moved(*pos, b),
+            PointerKind::Leave => match self.hover.take() {
+                Some(t) => Response { damage: Some(self.target_rect(t, b)), ..Default::default() },
+                None => Response::default(),
+            },
+            PointerKind::Down(Button::Left) => {
+                self.press = self.target_at(*pos, b).map(|target| Press { target, pos: *pos, dragging: false });
+                Response::consumed()
+            }
+            PointerKind::Up(Button::Left) => {
+                let Some(p) = self.press.take() else { return Response::default() };
+                if p.dragging {
+                    return self.finish_drag(p, cx.state, b);
+                }
+                // Solo cuenta si se suelta donde se apretó.
+                match self.target_at(*pos, b) {
+                    Some(t) if t == p.target => self.click(t, b, cx),
+                    _ => Response::consumed(),
+                }
+            }
+            _ => Response::default(),
+        }
+    }
+
+    fn hit(&self, p: Point, b: Rect) -> Option<HitTarget> {
+        // Los títulos, los botones y "Conectar" quedan sin zona: el clic llega al widget en vez
+        // de al keymap.
+        match self.target_at(p, b)? {
+            Target::Row(i) => {
+                matches!(self.rows[i].kind, Kind::Place(_) | Kind::Device(_)).then_some(HitTarget::Sidebar)
+            }
+            Target::Button(_) => None,
+        }
+    }
+
+    fn hit_args(&self, p: Point, b: Rect) -> ActionArgs {
+        match self.target_at(p, b) {
+            Some(Target::Row(i)) => match self.rows[i].kind {
+                Kind::Place(pi) => ActionArgs::new().with("place", pi as i64),
+                Kind::Device(id) => ActionArgs::new().with("device", ActionArgs::id_value(id.0)),
+                _ => ActionArgs::new(),
+            },
+            _ => ActionArgs::new(),
+        }
+    }
+
+    fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {
+        self.rebuild(state, cx.window, cx.theme.metrics.sidebar_row_height)
+    }
+}
