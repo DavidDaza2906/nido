@@ -226,6 +226,8 @@ pub(crate) struct Engine {
     scratch: Layout<()>,
     family: Arc<str>,
     pub cache: LayoutCache,
+    /// Ancho de "…" por estilo y escala (se usa en cada corte).
+    ellipsis: HashMap<u64, f32>,
 }
 
 impl Engine {
@@ -236,6 +238,7 @@ impl Engine {
             scratch: Layout::default(),
             family: family.into(),
             cache: LayoutCache::new(DEFAULT_CACHE_LIMIT),
+            ellipsis: HashMap::new(),
         }
     }
 
@@ -261,6 +264,21 @@ impl Engine {
         }
         b.build_into(scratch, text);
         scratch.break_all_lines(wrap);
+    }
+
+    /// Ancho físico de "…" con este estilo (cacheado; si hay que calcularlo, pisa `scratch`).
+    fn ellipsis_width(&mut self, style: &TextStyle, scale: f32) -> f32 {
+        let k = key_hash(ELLIPSIS, style, 0, scale.to_bits());
+        if let Some(w) = self.ellipsis.get(&k) {
+            return *w;
+        }
+        self.shape(ELLIPSIS, style, scale, None);
+        let w = self.scratch_width();
+        if self.ellipsis.len() > 256 {
+            self.ellipsis.clear();
+        }
+        self.ellipsis.insert(k, w);
+        w
     }
 
     /// Ancho físico de la primera línea de `scratch`.
@@ -323,6 +341,7 @@ impl Engine {
                     let head = text[..cut].trim_end();
                     let rest = &text[cut..];
                     // La última línea visible se corta con elipsis al final.
+                    self.shape(rest, style, scale, None);
                     let (last, mut last_segs) = self.elide_end(rest, style, scale, maxw);
                     let mut shown = String::with_capacity(head.len() + 1 + last.len());
                     shown.push_str(head);
@@ -364,11 +383,11 @@ impl Engine {
     }
 
     /// Corta `text` al final para que con la elipsis entre en `maxw` (físicos).
+    ///
+    /// Supone que `scratch` tiene `text` ya con forma en una línea (así no se repite).
     fn elide_end(&mut self, text: &str, style: &TextStyle, scale: f32, maxw: f32) -> (String, Vec<Segment>) {
-        self.shape(ELLIPSIS, style, scale, None);
-        let ell = self.scratch_width();
-        self.shape(text, style, scale, None);
         let pw = self.prefix_widths();
+        let ell = self.ellipsis_width(style, scale);
         let mut k = pw.iter().rposition(|&(_, w)| w + ell <= maxw).unwrap_or(0);
         loop {
             let cut = pw.get(k).map_or(0, |p| p.0);
@@ -390,11 +409,11 @@ impl Engine {
     }
 
     /// `nombre-m….pdf`: conserva la extensión (o la segunda mitad si no hay) y corta el medio.
+    ///
+    /// Igual que [`Self::elide_end`], supone `text` ya con forma en `scratch`.
     fn elide_middle(&mut self, text: &str, style: &TextStyle, scale: f32, maxw: f32) -> (String, Vec<Segment>) {
-        self.shape(ELLIPSIS, style, scale, None);
-        let ell = self.scratch_width();
-        self.shape(text, style, scale, None);
         let pw = self.prefix_widths();
+        let ell = self.ellipsis_width(style, scale);
         let total = pw.last().map_or(0.0, |p| p.1);
         let width_at = |b: usize| pw.iter().find(|p| p.0 >= b).map_or(total, |p| p.1);
         let tail_start = match text.rfind('.') {
@@ -407,6 +426,7 @@ impl Engine {
         };
         let tail_w = total - width_at(tail_start);
         if tail_w + ell > maxw {
+            self.shape(text, style, scale, None);
             return self.elide_end(text, style, scale, maxw);
         }
         let mut k = pw.iter().rposition(|&(b, w)| b <= tail_start && w + ell + tail_w <= maxw).unwrap_or(0);
@@ -511,5 +531,6 @@ impl Engine {
 
     pub fn set_family(&mut self, family: &str) {
         self.family = family.into();
+        self.ellipsis.clear();
     }
 }

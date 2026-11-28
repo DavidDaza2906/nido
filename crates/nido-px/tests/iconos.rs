@@ -117,3 +117,67 @@ fn tema_del_sistema() {
         assert!(p.for_mime("application/x-cosa-rara", 24).is_some(), "alguna alternativa genérica");
     }
 }
+
+/// Un `icon-theme.cache` mínimo, armado a mano con el formato de GTK.
+fn gtk_cache(dirs: &[&str], icons: &[(&str, u16, u16)]) -> Vec<u8> {
+    let mut b: Vec<u8> = vec![0; 12];
+    let put32 = |b: &mut Vec<u8>, at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_be_bytes());
+    let dir_list = b.len();
+    b.extend(std::iter::repeat_n(0, 4 + 4 * dirs.len()));
+    put32(&mut b, dir_list, dirs.len() as u32);
+    for (i, d) in dirs.iter().enumerate() {
+        let off = b.len() as u32;
+        b.extend_from_slice(d.as_bytes());
+        b.push(0);
+        put32(&mut b, dir_list + 4 + 4 * i, off);
+    }
+    // Una sola cubeta: todos los iconos encadenados.
+    let hash = b.len();
+    b.extend([0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff]);
+    let mut prev: Option<usize> = None;
+    for (name, dir, flags) in icons {
+        let icon = b.len();
+        b.extend([0xff; 4]);
+        b.extend([0; 8]);
+        let name_off = b.len() as u32;
+        b.extend_from_slice(name.as_bytes());
+        b.push(0);
+        let list = b.len() as u32;
+        b.extend(1u32.to_be_bytes());
+        b.extend(dir.to_be_bytes());
+        b.extend(flags.to_be_bytes());
+        b.extend(0u32.to_be_bytes());
+        put32(&mut b, icon + 4, name_off);
+        put32(&mut b, icon + 8, list);
+        match prev {
+            None => put32(&mut b, hash + 4, icon as u32),
+            Some(p) => put32(&mut b, p, icon as u32),
+        }
+        prev = Some(icon);
+    }
+    b[0..2].copy_from_slice(&1u16.to_be_bytes());
+    put32(&mut b, 4, hash as u32);
+    put32(&mut b, 8, dir_list as u32);
+    b
+}
+
+#[test]
+fn usa_el_cache_de_gtk() {
+    let d = TempDir::new("gtkcache");
+    let root = d.path().join("cacheado");
+    std::fs::create_dir_all(&root).expect("tema");
+    std::fs::write(
+        root.join("index.theme"),
+        "[Icon Theme]\nName=C\nDirectories=16x16/places\n[16x16/places]\nSize=16\nType=Fixed\n",
+    )
+    .expect("index.theme");
+    png(&root.join("16x16/places/folder.png"), 16, [9, 9, 9, 255]);
+    // Existe en disco pero no en el caché: con el caché al día, no se ve (como en GTK).
+    png(&root.join("16x16/places/fantasma.png"), 16, [1, 1, 1, 255]);
+    // El caché se escribe último, así queda más nuevo que la carpeta.
+    std::fs::write(root.join("icon-theme.cache"), gtk_cache(&["16x16/places"], &[("folder", 0, 4)])).expect("caché");
+    let mut ic = Icons::with_search_paths("cacheado", vec![d.path().to_path_buf()]);
+    let f = ic.get("folder", 16).expect("folder desde el caché");
+    assert_eq!(&f.data[..3], &[9, 9, 9]);
+    assert!(ic.get("fantasma", 16).is_none(), "el caché de GTK manda");
+}

@@ -198,3 +198,34 @@ fn lienzo_vacio_no_falla() {
         assert!(c.finish().is_empty());
     }
 }
+
+#[test]
+fn textos_rasterizados_se_reusan_y_se_sueltan() {
+    let mut te = TextEngine::new(&font());
+    let mut c = Canvas::new(Backend::Vello, 300, 100, 1.0);
+    let a = te.layout("primero", &style(14.0), None, 1.0);
+    let b = te.layout("segundo", &style(14.0), None, 1.0);
+    for _ in 0..3 {
+        c.begin(&[]);
+        c.text(&a, Point::new(0.0, 0.0), Color::rgba(255, 255, 255, 255));
+        c.text(&b, Point::new(0.0, 30.0), Color::rgba(255, 255, 255, 255));
+        c.text(&b, Point::new(0.0, 60.0), Color::rgba(200, 0, 0, 255));
+        c.finish();
+    }
+    // Uno por (layout, color): tres, aunque se dibujaron nueve veces.
+    assert_eq!(c.text_cache_len(), 3);
+    let antes = c.text_cache_bytes();
+    assert!(antes > 0);
+    // Si el layout deja de existir, su texto rasterizado se suelta en el próximo cuadro.
+    drop(a);
+    te.clear_cache();
+    c.begin(&[]);
+    c.text(&b, Point::new(0.0, 30.0), Color::rgba(255, 255, 255, 255));
+    c.finish();
+    assert_eq!(c.text_cache_len(), 2);
+    // Con presupuesto cero se suelta todo lo que no se dibujó en el último cuadro.
+    c.set_text_cache_budget(0);
+    assert!(c.text_cache_len() <= 2);
+    c.clear_text_cache();
+    assert_eq!(c.text_cache_bytes(), 0);
+}

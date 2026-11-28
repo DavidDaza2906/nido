@@ -226,6 +226,16 @@ impl TextBitmaps {
 
     /// Si se pasa del presupuesto, suelta lo más viejo que no se usó en este cuadro.
     pub fn trim(&mut self) {
+        // Los textos cuyo layout ya no existe no se van a volver a pedir.
+        let mut freed = 0;
+        self.map.retain(|_, b| {
+            let alive = b.src.strong_count() > 0;
+            if !alive {
+                freed += b.bytes;
+            }
+            alive
+        });
+        self.bytes -= freed;
         if self.bytes <= self.budget {
             return;
         }
