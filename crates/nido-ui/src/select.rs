@@ -48,6 +48,9 @@ pub trait SelectView {
     fn entries_in(&self, r: Rect) -> Vec<EntryId>;
     /// Desplazamiento actual del contenido (esquina superior izquierda visible).
     fn scroll(&self) -> Point;
+    /// Desplazamiento máximo en cada eje (`0` si en ese eje no hay scroll). El autoscroll no
+    /// pide despertares hacia un eje que ya llegó a su límite.
+    fn max_scroll(&self) -> Point;
     /// Si la entrada está seleccionada **ahora** (según el `State`).
     fn is_selected(&self, id: EntryId) -> bool;
     /// La selección actual, para llevar al arrastre y para restaurar al cancelar o achicar el
@@ -115,7 +118,7 @@ enum Drag {
         start: Point,
         active: bool,
         add: bool,
-        /// Selección al empezar (para ctrl: base sobre la que se suma).
+        /// Selección al empezar: base sobre la que se suma con ctrl y lo que restaura Escape.
         base: Vec<EntryId>,
         /// Último conjunto emitido, ordenado.
         emitted: Option<Vec<EntryId>>,
@@ -313,7 +316,7 @@ impl MouseSelect {
                     start: pos,
                     active: false,
                     add: ctrl,
-                    base: if ctrl { sorted(view.selected()) } else { vec![] },
+                    base: sorted(view.selected()),
                     emitted: None,
                 };
             }
@@ -430,7 +433,7 @@ impl MouseSelect {
         out.response.damage = union_opt(self.last_band, new_band).map(|r| r.inset(-2.0));
         self.last_band = new_band;
         // Autoscroll.
-        let v = self.velocity(viewport);
+        let v = self.velocity(viewport, view, extra);
         if (v.x != 0.0 || v.y != 0.0) && !self.wake_pending {
             self.wake_pending = true;
             out.response.platform.push(PlatformRequest::WakeIn { ms: self.config.tick_ms });
@@ -443,8 +446,10 @@ impl MouseSelect {
     }
 
     /// Velocidad de autoscroll (px/s) según qué tan cerca (o afuera) está el puntero del
-    /// borde. Solo con el rectángulo activo.
-    fn velocity(&self, viewport: Rect) -> Point {
+    /// borde. Solo con el rectángulo activo, y cero en un eje que ya está en su límite (así no
+    /// hay despertares inútiles con el puntero quieto al final de la lista o en un costado de
+    /// una vista sin scroll horizontal). `extra` es scroll pedido y aún no aplicado.
+    fn velocity(&self, viewport: Rect, view: &dyn SelectView, extra: Point) -> Point {
         if !self.is_banding() {
             return Point::default();
         }
@@ -459,9 +464,12 @@ impl MouseSelect {
             };
             depth * self.config.max_speed
         };
+        let (s, max) = (view.scroll(), view.max_scroll());
+        let limit =
+            |v: f32, s: f32, max: f32| -> f32 { if (v < 0.0 && s <= 0.0) || (v > 0.0 && s >= max) { 0.0 } else { v } };
         Point::new(
-            axis(self.pointer.x, viewport.x, viewport.right()),
-            axis(self.pointer.y, viewport.y, viewport.bottom()),
+            limit(axis(self.pointer.x, viewport.x, viewport.right()), s.x + extra.x, max.x),
+            limit(axis(self.pointer.y, viewport.y, viewport.bottom()), s.y + extra.y, max.y),
         )
     }
 
@@ -470,7 +478,7 @@ impl MouseSelect {
     /// puntero sigue en el borde.
     pub fn tick(&mut self, now_ms: u32, pane: PaneId, viewport: Rect, view: &dyn SelectView) -> SelectOutcome {
         self.wake_pending = false;
-        let v = self.velocity(viewport);
+        let v = self.velocity(viewport, view, Point::default());
         if v.x == 0.0 && v.y == 0.0 {
             self.last_tick_ms = None;
             return SelectOutcome::default();
@@ -480,7 +488,13 @@ impl MouseSelect {
             None => self.config.tick_ms,
         };
         self.last_tick_ms = Some(now_ms);
-        let by = Point::new(v.x * dt as f32 / 1000.0, v.y * dt as f32 / 1000.0);
+        // Recortado a lo que queda hasta el límite: la zona del rectángulo no se adelanta a lo
+        // que la vista realmente puede desplazar.
+        let (s, max) = (view.scroll(), view.max_scroll());
+        let by = Point::new(
+            (v.x * dt as f32 / 1000.0).clamp(-s.x.max(0.0), (max.x - s.x).max(0.0)),
+            (v.y * dt as f32 / 1000.0).clamp(-s.y.max(0.0), (max.y - s.y).max(0.0)),
+        );
         let mut out = self.update_band(pane, viewport, view, by);
         out.scroll_by = Some(by);
         // `update_band` ya pidió el despertar si seguía en el borde.
@@ -586,6 +600,11 @@ mod tests {
         }
         fn scroll(&self) -> Point {
             self.scroll.get()
+        }
+        fn max_scroll(&self) -> Point {
+            // Sin scroll horizontal; vertical hasta la última fila (vista de 300 de alto).
+            let rows = self.n.div_ceil(self.cols) as f32;
+            Point::new(0.0, (rows * self.cell.1 - VIEWPORT.h).max(0.0))
         }
         fn is_selected(&self, id: EntryId) -> bool {
             self.sel.borrow().contains(&id)
@@ -913,9 +932,9 @@ mod tests {
         let by = o.scroll_by.expect("debe desplazar");
         assert!(by.y > 0.0 && by.x == 0.0, "{by:?}");
         assert!(o.response.platform.contains(&PlatformRequest::WakeIn { ms: 16 }));
-        // La zona nueva incluye filas que antes estaban fuera: la selección crece.
-        let before_ids = before.map(|_| ()).is_some();
-        assert!(before_ids);
+        // El rectángulo en pantalla se estira hacia arriba con el scroll pedido.
+        let before = before.expect("hay rectángulo");
+        assert!(o.response.damage.is_some_and(|d| d.y <= before.y));
         // La vista aplica el desplazamiento y el siguiente tick sigue.
         g.scroll.set(Point::new(0.0, by.y));
         let o = ms.tick(52, PANE, VIEWPORT, &g);
@@ -945,6 +964,32 @@ mod tests {
         assert!(lento.y < 0.0 && rapido.y < lento.y, "{lento:?} {rapido:?}");
         // 900 px/s * 16 ms = 14.4 px.
         assert!((rapido.y + 14.4).abs() < 0.1, "{rapido:?}");
+    }
+
+    #[test]
+    fn autoscroll_se_detiene_en_el_limite_y_sin_scroll_horizontal() {
+        // 12 entradas = 3 filas de 60 en una vista de 300: no hay nada que desplazar.
+        let g = Grid::new(12);
+        let mut ms = MouseSelect::new();
+        down(&mut ms, &g, Point::new(VIEWPORT.x + 1.0, VIEWPORT.y + 1.0), Mods::NONE, 0);
+        let o = mv(&mut ms, &g, Point::new(VIEWPORT.x + 100.0, VIEWPORT.bottom() - 2.0), Mods::NONE, 10);
+        assert!(o.response.platform.is_empty(), "sin scroll posible no se pide despertar");
+        // Al costado derecho de una vista sin scroll horizontal, tampoco.
+        let o = mv(&mut ms, &g, Point::new(VIEWPORT.right() - 2.0, VIEWPORT.y + 150.0), Mods::NONE, 20);
+        assert!(o.response.platform.is_empty());
+        // Con contenido de sobra, al llegar al final se deja de pedir despertares.
+        let g = Grid::new(40); // 10 filas = 600, máximo 300
+        g.scroll.set(Point::new(0.0, 290.0));
+        let mut ms = MouseSelect::new();
+        down(&mut ms, &g, Point::new(VIEWPORT.x + 1.0, VIEWPORT.y + 1.0), Mods::NONE, 0);
+        let o = mv(&mut ms, &g, Point::new(VIEWPORT.x + 100.0, VIEWPORT.bottom() + 40.0), Mods::NONE, 10);
+        assert!(o.response.platform.contains(&PlatformRequest::WakeIn { ms: 16 }));
+        let o = ms.tick(26, PANE, VIEWPORT, &g);
+        let by = o.scroll_by.expect("desplaza lo que queda");
+        assert_eq!(by.y, 10.0, "recortado al límite");
+        assert!(o.response.platform.is_empty(), "ya en el límite: no hay otro despertar");
+        g.scroll.set(Point::new(0.0, 300.0));
+        assert_eq!(ms.tick(42, PANE, VIEWPORT, &g), SelectOutcome::default());
     }
 
     #[test]
@@ -981,8 +1026,16 @@ mod tests {
         let esc =
             UiEvent::Key { key: KeyName("escape".into()), mods: Mods::NONE, text: None, pressed: true, repeat: false };
         let o = ms.event(&esc, PANE, VIEWPORT, &g);
-        assert_eq!(names(&o), ["sel.none"]);
+        // Vuelve a la selección de antes del rectángulo ([12]), no la borra.
+        assert_eq!(names(&o), ["sel.rect"]);
+        let a = &o.response.actions[0].1;
+        assert_eq!((arg_ids(a, "entries"), a.bool("add")), (vec![12], Some(false)));
         assert!(!ms.is_pressed());
+        // Sin selección previa, restaurar es sel.none.
+        let g = Grid::new(12);
+        down(&mut ms, &g, Point::new(VIEWPORT.x + 1.0, VIEWPORT.y + 1.0), Mods::NONE, 100);
+        mv(&mut ms, &g, center(&g, 5), Mods::NONE, 110);
+        assert_eq!(names(&ms.event(&esc, PANE, VIEWPORT, &g)), ["sel.none"]);
         // Sin gesto, escape pasa de largo.
         assert_eq!(ms.event(&esc, PANE, VIEWPORT, &g), SelectOutcome::default());
     }
