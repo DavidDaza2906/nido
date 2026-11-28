@@ -1,4 +1,4 @@
-# 0008: `zbus` 6 no tiene `blocking-api` ni `async-io`
+# 0005: `zbus` 6 no tiene `blocking-api` ni `async-io`
 
 - Ola y tarea: W2-8 (afecta también a W2-6)
 - Qué contrato: `[workspace.dependencies] zbus` del `Cargo.toml` raíz (PLAN.md §2, fila D-Bus)
@@ -46,3 +46,7 @@ reposo). No usa ninguna dependencia nueva y no pasa por `zbus`. Si el coordinado
 
 - W2-6 (`nido-devices`, udisks2): no puede usar `zbus` hasta que se aplique la opción 1.
 - W2-8: ninguno (ya rodeado).
+
+## Estado
+
+Aplicado en la integración de la ola 2: `zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }`. nido-portal sigue con su cliente D-Bus propio (`dbus.rs`); pasarlo a zbus queda como decisión pendiente.

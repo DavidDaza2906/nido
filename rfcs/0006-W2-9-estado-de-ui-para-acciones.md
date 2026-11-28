@@ -1,4 +1,4 @@
-# 0001: estado de UI que las acciones integradas no pueden expresar
+# 0006: estado de UI que las acciones integradas no pueden expresar
 
 - Ola y tarea: W2-9
 - Qué contrato: `nido_core::state` (`Window`, `Modal`) y `nido_core::command::Command`

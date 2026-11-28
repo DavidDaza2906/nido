@@ -1,4 +1,4 @@
-# 0001: portapapeles de texto y popups anidados en `PlatformRequest`
+# 0003: portapapeles de texto y popups anidados en `PlatformRequest`
 
 - Ola y tarea: W2-5
 - Qué contrato: `nido_ui::PlatformRequest` (y `nido_core::input::UiEvent` para pegar)

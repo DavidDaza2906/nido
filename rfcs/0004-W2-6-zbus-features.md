@@ -1,4 +1,4 @@
-# 0001: la dependencia `zbus` del workspace no compila
+# 0004: la dependencia `zbus` del workspace no compila
 
 - Ola y tarea: W2-6 (también afecta a W2-8, `nido-portal`)
 - Qué contrato: `Cargo.toml` raíz, `[workspace.dependencies]`
@@ -34,3 +34,7 @@ zbus = { version = "6", default-features = false, features = ["default-rt", "pro
 ## A quién afecta
 `nido-devices` (W2-6) y `nido-portal` (W2-8). Hasta que se aplique, `cargo build` del workspace
 con `zbus.workspace = true` no resuelve.
+
+## Estado
+
+Aplicado en la integración de la ola 2: `zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }`. nido-portal sigue con su cliente D-Bus propio (`dbus.rs`); pasarlo a zbus queda como decisión pendiente.

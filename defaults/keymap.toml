@@ -141,24 +141,11 @@ action = "sel.first"
 keys = "end"
 action = "sel.last"
 
-# Mouse sobre el listado. La UI agrega `pane` y `entry` (ver "Argumentos de destino" en
-# nido-core/src/action.rs); el rectángulo elástico lo maneja la UI con `sel.rect`.
-[[bind]]
-keys = "mouse:left@entry"
-action = "sel.set"
-[[bind]]
-keys = "ctrl+mouse:left@entry"
-action = "sel.toggle"
-[[bind]]
-keys = "shift+mouse:left@entry"
-action = "sel.range"
-[[bind]]
-keys = "ctrl+shift+mouse:left@entry"
-action = "sel.range"
-args = { add = true }
-[[bind]]
-keys = "mouse:left@empty"
-action = "sel.none"
+# Mouse sobre el listado: el clic simple, ctrl+clic, shift+clic, el clic en vacío, el
+# rectángulo elástico y empezar a arrastrar los maneja la UI (nido-ui/src/select.rs), porque
+# dependen del arrastre. Aquí van solo los que no: doble clic (arriba, nav.open), clic medio y
+# clic derecho. La UI agrega `pane` y `entry` (ver "Argumentos de destino" en
+# nido-core/src/action.rs).
 
 # ---- menú contextual
 [[bind]]
