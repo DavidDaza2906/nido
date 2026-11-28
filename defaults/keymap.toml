@@ -113,11 +113,21 @@ action = "sel.left"
 keys = "right"
 action = "sel.right"
 [[bind]]
-keys = ["shift+down", "shift+right"]
+keys = "shift+down"
 action = "sel.extend_next"
 [[bind]]
-keys = ["shift+up", "shift+left"]
+keys = "shift+up"
 action = "sel.extend_prev"
+# Con `step = 1` fijo: la UI agrega `step` (las columnas de la cuadrícula) solo si falta, así
+# shift+flecha lateral avanza de a una y no salta una fila.
+[[bind]]
+keys = "shift+right"
+action = "sel.extend_next"
+args = { step = 1 }
+[[bind]]
+keys = "shift+left"
+action = "sel.extend_prev"
+args = { step = 1 }
 [[bind]]
 keys = "page_down"
 action = "sel.page_down"

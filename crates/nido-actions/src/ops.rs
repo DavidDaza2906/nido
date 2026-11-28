@@ -565,12 +565,20 @@ fn uri_to_path(u: &str) -> Option<PathBuf> {
     rest.starts_with('/').then(|| bytes_to_path(percent_decode(rest)))
 }
 
-fn same_fs(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::symlink_metadata(a), std::fs::metadata(b)) {
-        (Ok(x), Ok(y)) => x.dev() == y.dev(),
-        _ => false,
-    }
+/// El punto de montaje conocido (de `State::devices`) más largo que contiene `p`.
+fn mount_of<'a>(st: &'a nido_core::State, p: &Path) -> Option<&'a Path> {
+    st.devices
+        .iter()
+        .filter_map(|d| d.mount.as_deref())
+        .filter(|m| p.starts_with(m))
+        .max_by_key(|m| m.as_os_str().len())
+}
+
+/// Si `a` y `b` están en el mismo disco, según los puntos de montaje que conoce el estado.
+/// **Sin E/S**: un `stat` en el hilo de la UI sobre un montaje de red colgado (sshfs, gvfs-fuse,
+/// NFS) lo congelaría. Lo que no está bajo ningún dispositivo conocido cuenta como el sistema.
+fn same_fs(st: &nido_core::State, a: &Path, b: &Path) -> bool {
+    mount_of(st, a) == mount_of(st, b)
 }
 
 /// Lo que llega por arrastrar y soltar: `paths` y `uris` (los `file://` se vuelven rutas y los
@@ -609,7 +617,8 @@ fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let mut mode = args.str("action").map(str::to_string);
     if mode.is_none() {
         let g = &ctx.state.config.general;
-        let pref = if same_fs(&files[0], &dest) { g.drag_same_fs } else { g.drag_other_fs };
+        let same = files.iter().all(|f| same_fs(ctx.state, f, &dest));
+        let pref = if same { g.drag_same_fs } else { g.drag_other_fs };
         mode = Some(
             match pref {
                 DragDefault::Move => "move",
@@ -1113,22 +1122,42 @@ mod tests {
 
     #[test]
     fn drop_sin_action_decide_la_config() {
-        // Un directorio temporal propio: mismo sistema de archivos → `drag_same_fs` (mover).
-        let dir = std::env::temp_dir().join(format!("nido-actions-drop-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("dst")).unwrap();
-        std::fs::write(dir.join("f"), b"x").unwrap();
-        let mut f = Fx::new(dir.join("dst").to_str().unwrap(), &[]);
-        let args = ActionArgs::new().set_paths("paths", &[dir.join("f")]);
-        f.ok("ops.drop", args.clone());
+        use nido_core::ids::DeviceId;
+        use nido_core::state::{Device, DeviceKind};
+        // Sin E/S: el disco sale de los puntos de montaje de `State::devices`.
+        let mut f = fx();
+        f.s.devices.push(Device {
+            id: DeviceId(1),
+            label: "usb".into(),
+            kind: DeviceKind::Usb,
+            mount: Some("/run/media/usb".into()),
+            encrypted: false,
+            locked: false,
+            can_unmount: true,
+            can_eject: true,
+            size: None,
+            free: None,
+            icon: None,
+            url: None,
+        });
+        let mismo = ActionArgs::new().set_paths("paths", &["/x/f".into()]);
+        let otro = ActionArgs::new().set_paths("paths", &["/run/media/usb/f".into()]);
+        // Mismo disco → `drag_same_fs` (mover); otro disco → `drag_other_fs` (copiar).
+        f.ok("ops.drop", mismo.clone());
         assert!(matches!(job_spec(&f.take()[0]), JobSpec::Move { .. }));
+        f.ok("ops.drop", otro.clone());
+        assert!(matches!(job_spec(&f.take()[0]), JobSpec::Copy { .. }));
+        // Mezclados: basta uno de otro disco para tratarlo como otro disco.
+        let mezcla = ActionArgs::new().set_paths("paths", &["/x/f".into(), "/run/media/usb/g".into()]);
+        f.ok("ops.drop", mezcla);
+        assert!(matches!(job_spec(&f.take()[0]), JobSpec::Copy { .. }));
         f.s.config.general.drag_same_fs = DragDefault::Copy;
-        f.ok("ops.drop", args.clone());
+        f.ok("ops.drop", mismo.clone());
         assert!(matches!(job_spec(&f.take()[0]), JobSpec::Copy { .. }));
         f.s.config.general.drag_same_fs = DragDefault::Ask;
-        f.ok("ops.drop", args);
+        f.ok("ops.drop", mismo);
         assert!(matches!(job_spec(&f.take()[0]), JobSpec::Copy { .. }));
         assert_eq!(f.s.notices.len(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -16,9 +16,9 @@
 //! - Las que abren diálogos empujan un `Modal` en `Window::modals`. El diálogo, al confirmar,
 //!   vuelve a disparar **la misma acción** con los argumentos completos (`name`, `confirmed`…),
 //!   así que cada acción tiene dos fases: sin ellos pregunta, con ellos hace.
-//! - Ninguna acción hace E/S ni espera: todo lo lento se manda como `Command`. La única
-//!   excepción es `ops.drop`, que mira el `st_dev` de dos rutas para decidir copiar o mover
-//!   (`drag_same_fs` / `drag_other_fs`).
+//! - Ninguna acción hace E/S ni espera: todo lo lento se manda como `Command`. `ops.drop`
+//!   decide copiar o mover (`drag_same_fs` / `drag_other_fs`) con los puntos de montaje de
+//!   `State::devices`, sin `stat` (un montaje de red colgado congelaría la UI).
 //!
 //! ## Convenciones propias (sin tocar `nido-core`)
 //!

@@ -5,7 +5,7 @@ use crate::act_if;
 use crate::common::*;
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::location::Location;
-use nido_core::state::{Modal, PickMode, PickResult};
+use nido_core::state::{ListStatus, Modal, PickMode, PickResult};
 use std::path::PathBuf;
 
 pub(crate) fn register(r: &mut Registry) {
@@ -48,7 +48,8 @@ enum Plan {
 ///   con `confirmed = true`. Si `name` es una carpeta, entra en ella.
 /// - **Carpeta**: las carpetas seleccionadas o, sin ninguna, la carpeta actual.
 ///
-/// Que el archivo exista se mira en el listado ya cargado (no hay E/S).
+/// Que el archivo exista se mira en el listado ya cargado (no hay E/S). Si no se puede saber
+/// (listado a medias, o una ruta absoluta fuera de la carpeta del panel), se confirma igual.
 pub(crate) fn accept(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let (mode, multiple, filter, suggested) = {
         let w = ctx.win().ok_or_else(|| no_pane("pick.accept"))?;
@@ -98,6 +99,17 @@ pub(crate) fn accept(ctx: &mut Ctx, args: &ActionArgs) -> R {
                 },
             },
             PickMode::Save => {
+                // Lo escrito manda: si aquí no hay carpeta local donde ponerlo, no se cae al
+                // archivo del cursor (se guardaría encima de otro).
+                if typed.is_some() && typed_path.is_none() {
+                    return Err(bad("pick.accept", "name", "aquí no se puede guardar"));
+                }
+                // Solo se sabe si existe cuando está en la carpeta del panel y el listado ya
+                // terminó; si no se sabe, se pregunta igual (mejor una pregunta de más que
+                // pisar un archivo sin avisar).
+                let known = |path: &PathBuf| {
+                    p.listing.status == ListStatus::Ready && cur.as_deref().is_some_and(|d| path.parent() == Some(d))
+                };
                 let target = match typed_path {
                     Some(path) => Some(path),
                     None => match (files.first(), dirs.first()) {
@@ -112,7 +124,7 @@ pub(crate) fn accept(ctx: &mut Ctx, args: &ActionArgs) -> R {
                 match target {
                     None => return Err(bad("pick.accept", "name", "falta el nombre del archivo")),
                     Some(path) if is_dir(&path) => Plan::Enter(path),
-                    Some(path) if exists(&path) && !confirmed => Plan::Overwrite(path),
+                    Some(path) if !confirmed && (exists(&path) || !known(&path)) => Plan::Overwrite(path),
                     Some(path) => Plan::Accept(vec![path]),
                 }
             }
@@ -317,9 +329,42 @@ mod tests {
             f.run("pick.accept", ActionArgs::new().with("name", "x/y")),
             Err(ActionError::BadArgs { .. })
         ));
-        // Una ruta absoluta escrita sí vale.
+        // Una ruta absoluta escrita sí vale, pero fuera de la carpeta listada no se sabe si
+        // existe: se confirma antes.
         f.ok("pick.accept", ActionArgs::new().with("name", "/otro/z.txt"));
+        assert_eq!(done(&f), None);
+        assert_eq!(
+            f.s.window(f.win).unwrap().modals,
+            vec![Modal::ConfirmOverwrite { paths: vec!["/otro/z.txt".into()] }]
+        );
+        f.ok("pick.accept", ActionArgs::new().with("name", "/otro/z.txt").with("confirmed", true));
         assert_eq!(done(&f), Some(PickResult::Accepted { paths: vec!["/otro/z.txt".into()], filter: 0 }));
+    }
+
+    #[test]
+    fn guardar_con_el_listado_a_medias_confirma() {
+        // Un archivo que todavía no llegó en el listado podría existir.
+        let mut f = fx(PickMode::Save, false);
+        f.pane_mut().listing.status = ListStatus::Loading;
+        f.ok("pick.accept", ActionArgs::new().with("name", "nuevo.txt"));
+        assert_eq!(done(&f), None);
+        assert_eq!(
+            f.s.window(f.win).unwrap().modals,
+            vec![Modal::ConfirmOverwrite { paths: vec!["/p/nuevo.txt".into()] }]
+        );
+    }
+
+    #[test]
+    fn guardar_con_nombre_donde_no_hay_carpeta_no_pisa_el_del_cursor() {
+        let mut f = fx(PickMode::Save, false);
+        f.select(&["a.png"]);
+        f.pane_mut().location = Location::Search { root: "/p".into(), query: "a".into() };
+        assert!(matches!(
+            f.run("pick.accept", ActionArgs::new().with("name", "nuevo.txt")),
+            Err(ActionError::BadArgs { .. })
+        ));
+        assert_eq!(done(&f), None);
+        assert!(f.s.window(f.win).unwrap().modals.is_empty());
     }
 
     #[test]
