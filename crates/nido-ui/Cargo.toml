@@ -11,6 +11,7 @@ publish.workspace = true
 nido-core.workspace = true
 nido-px.workspace = true
 nido-theme.workspace = true
+libc.workspace = true
 
 [dev-dependencies]
 # Solo para leer `defaults/keymap.toml` en los tests.
