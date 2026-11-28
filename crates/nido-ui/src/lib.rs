@@ -325,3 +325,5 @@ pub mod grid;
 
 pub mod select;
 pub mod sidebar;
+pub mod split;
+pub mod tabs;
