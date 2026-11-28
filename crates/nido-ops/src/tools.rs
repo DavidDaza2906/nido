@@ -1,0 +1,368 @@
+//! Trabajos que usan programas externos: extraer, comprimir y descargar.
+//!
+//! Nunca pasan por un shell: cada programa se lanza con su lista de argumentos, en su propio
+//! grupo de procesos (para que cancelar lo mate con todo lo que haya lanzado), con la entrada
+//! cerrada y la salida de error capturada para el mensaje. Todo se escribe primero en un
+//! temporal junto al destino y se pone en su lugar al final, así que cancelar no deja basura.
+
+use crate::names;
+use crate::run::{Fail, Mode, Place, R, Run, TmpDir, TmpFile, UndoOp, io_fail, other};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, DirBuilder, Permissions};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+/// Formatos que sabemos crear, por la extensión del destino.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fmt {
+    Zip,
+    SevenZ,
+    /// Tar con su compresor (`None` = sin comprimir).
+    Tar(Option<Filter>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filter {
+    Gzip,
+    Xz,
+    Bzip2,
+    Zstd,
+}
+
+impl Filter {
+    /// La opción de `bsdtar` y GNU `tar` (son las mismas).
+    fn tar_flag(self) -> &'static str {
+        match self {
+            Filter::Gzip => "-z",
+            Filter::Xz => "-J",
+            Filter::Bzip2 => "-j",
+            Filter::Zstd => "--zstd",
+        }
+    }
+}
+
+fn format_of(name: &OsStr) -> Option<Fmt> {
+    let n = name.as_bytes().to_ascii_lowercase();
+    let ends = |s: &str| n.len() > s.len() && n.ends_with(s.as_bytes());
+    Some(if ends(".zip") {
+        Fmt::Zip
+    } else if ends(".7z") {
+        Fmt::SevenZ
+    } else if ends(".tar.gz") || ends(".tgz") {
+        Fmt::Tar(Some(Filter::Gzip))
+    } else if ends(".tar.xz") || ends(".txz") {
+        Fmt::Tar(Some(Filter::Xz))
+    } else if ends(".tar.bz2") || ends(".tbz2") || ends(".tbz") {
+        Fmt::Tar(Some(Filter::Bzip2))
+    } else if ends(".tar.zst") || ends(".tzst") {
+        Fmt::Tar(Some(Filter::Zstd))
+    } else if ends(".tar") {
+        Fmt::Tar(None)
+    } else {
+        return None;
+    })
+}
+
+fn is_tar_name(name: &OsStr) -> bool {
+    matches!(format_of(name), Some(Fmt::Tar(_)))
+}
+
+fn os(s: &str) -> OsString {
+    OsString::from(s)
+}
+
+impl Run<'_> {
+    /// Busca un programa en `search_path` (o `$PATH`).
+    pub(crate) fn which(&self, prog: &str) -> Option<PathBuf> {
+        let path = self.cfg.search_path.clone().or_else(|| std::env::var_os("PATH"))?;
+        std::env::split_paths(&path)
+            .filter(|d| d.is_absolute())
+            .map(|d| d.join(prog))
+            .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0))
+    }
+
+    /// Lanza un programa y espera a que termine (el hilo duerme, sin sondeo). Cancelar mata a
+    /// su grupo de procesos.
+    fn run_tool(&mut self, prog: &Path, args: &[OsString], cwd: Option<&Path>) -> R {
+        let mut cmd = std::process::Command::new(prog);
+        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).process_group(0);
+        if let Some(c) = cwd {
+            cmd.current_dir(c);
+        }
+        let shown = prog.file_name().unwrap_or(prog.as_os_str()).to_string_lossy().into_owned();
+        let child = cmd.spawn().map_err(|e| other(prog, format!("no se pudo ejecutar {shown}: {e}")))?;
+        // Hay una ventana mínima entre que `wait` recoge al hijo y se borra el pid; matar en ese
+        // instante apuntaría a un grupo que ya no existe (kill falla sin efecto) salvo que el
+        // sistema haya reciclado justo ese número como líder de otro grupo.
+        self.ctl.set_child(i32::try_from(child.id()).ok());
+        let out = child.wait_with_output();
+        self.ctl.set_child(None);
+        let out = out.map_err(|e| other(prog, format!("{shown}: {e}")))?;
+        if self.ctl.is_cancelled() {
+            return Err(Fail::Cancel);
+        }
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            let tail = lines[lines.len().saturating_sub(3)..].join(" · ");
+            let code = out.status.code().map(|c| format!("código {c}")).unwrap_or_else(|| "interrumpido".into());
+            return Err(other(prog, format!("{shown} falló ({code}): {tail}")));
+        }
+        Ok(())
+    }
+
+    /// Carpeta temporal oculta dentro de `dest` (mismo disco, así el `rename` final es atómico).
+    fn temp_dir(&mut self, dest: &Path, hint: &OsStr) -> R<TmpDir> {
+        let tmp = self.temp(&dest.join(hint));
+        DirBuilder::new().mode(0o700).create(&tmp).map_err(|e| io_fail(&e, dest))?;
+        Ok(TmpDir(tmp))
+    }
+
+    pub(crate) fn extract(&mut self, archive: &Path, dest: &Path) -> R {
+        let am = fs::metadata(archive).map_err(|e| io_fail(&e, archive))?;
+        if !am.is_file() {
+            return Err(other(archive, format!("{}: no es un archivo", archive.display())));
+        }
+        let dm = fs::metadata(dest).map_err(|e| io_fail(&e, dest))?;
+        if !dm.is_dir() {
+            return Err(Fail::Err(dest.into(), nido_core::FsError::NotADirectory(dest.into())));
+        }
+        self.set_totals(1, None);
+        let archive = std::path::absolute(archive).map_err(|e| io_fail(&e, archive))?;
+        let name = archive.file_name().unwrap_or_default().to_owned();
+        let lower = name.as_bytes().to_ascii_lowercase();
+        let stem = names::archive_stem(&archive);
+        let tmp = self.temp_dir(dest, &stem)?;
+        let a = names::arg_path(&archive);
+        let t = tmp.0.clone().into_os_string();
+
+        let (prog, args) = if let Some(p) = self.which("bsdtar") {
+            (p, vec![os("-x"), os("-f"), a, os("-C"), t])
+        } else if let (true, Some(p)) = (is_tar_name(&name), self.which("tar")) {
+            (p, vec![os("-x"), os("-f"), a, os("-C"), t])
+        } else if let (true, Some(p)) = (lower.ends_with(b".zip"), self.which("unzip")) {
+            (p, vec![os("-q"), a, os("-d"), t])
+        } else if let Some(p) = self.which("7z").or_else(|| self.which("7zz")).or_else(|| self.which("7za")) {
+            let mut o = os("-o");
+            o.push(&t);
+            (p, vec![os("x"), os("-y"), o, a])
+        } else {
+            return Err(other(
+                &archive,
+                "No hay con qué extraer: instala libarchive (bsdtar), o tar, unzip o 7zip.".to_string(),
+            ));
+        };
+        self.run_tool(&prog, &args, None)?;
+
+        let mut items: Vec<_> = fs::read_dir(&tmp.0).map_err(|e| io_fail(&e, &tmp.0))?.flatten().collect();
+        if items.is_empty() {
+            return Err(other(&archive, format!("{}: está vacío", archive.display())));
+        }
+        // Un solo elemento de primer nivel va tal cual; varios, dentro de una carpeta con el
+        // nombre del archivo (para no regarlos por el destino).
+        let (src, target) = if items.len() == 1 {
+            let only = items.remove(0);
+            (only.path(), dest.join(only.file_name()))
+        } else {
+            let _ = fs::set_permissions(&tmp.0, Permissions::from_mode(0o755));
+            (tmp.0.clone(), dest.join(&stem))
+        };
+        let sm = fs::symlink_metadata(&src).map_err(|e| io_fail(&e, &src))?;
+        let Some((dst, place)) = self.resolve(&src, Some(&sm), target, Mode::Create)? else {
+            return Ok(());
+        };
+        let mark = self.journal.len();
+        self.move_entry(&src, &sm, &dst, place)?;
+        self.adopt(mark);
+        self.created.push(dst);
+        self.add_item();
+        Ok(())
+    }
+
+    pub(crate) fn compress(&mut self, sources: Vec<PathBuf>, dest: &Path) -> R {
+        let name = dest.file_name().unwrap_or_default().to_owned();
+        names::valid_name(&name).map_err(|e| Fail::Err(dest.into(), e))?;
+        let Some(fmt) = format_of(&name) else {
+            return Err(other(
+                dest,
+                format!(
+                    "«{}»: formato desconocido; usa .zip, .7z, .tar, .tar.gz, .tar.xz, .tar.bz2 o .tar.zst",
+                    name.to_string_lossy()
+                ),
+            ));
+        };
+        if sources.is_empty() {
+            return Err(other(dest, "no hay nada que comprimir"));
+        }
+        let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let pm = fs::metadata(parent).map_err(|e| io_fail(&e, parent))?;
+        if !pm.is_dir() {
+            return Err(Fail::Err(parent.into(), nido_core::FsError::NotADirectory(parent.into())));
+        }
+        self.set_totals(1, None);
+        // (carpeta, nombre) de cada origen.
+        let mut parts: Vec<(PathBuf, OsString)> = Vec::with_capacity(sources.len());
+        for s in &sources {
+            fs::symlink_metadata(s).map_err(|e| io_fail(&e, s))?;
+            let abs = std::path::absolute(s).map_err(|e| io_fail(&e, s))?;
+            let (Some(p), Some(n)) = (abs.parent(), abs.file_name()) else {
+                return Err(Fail::Err(s.clone(), nido_core::FsError::InvalidName(s.display().to_string())));
+            };
+            parts.push((p.into(), n.to_owned()));
+        }
+        // El temporal termina con el mismo nombre (zip agrega `.zip` si no lo ve).
+        let mut tname = format!(".nido-part-{:x}-", self.view.id.0).into_bytes();
+        tname.extend_from_slice(name.as_bytes());
+        let tmp = std::path::absolute(parent.join(OsString::from_vec(tname))).map_err(|e| io_fail(&e, parent))?;
+        let _ = fs::remove_file(&tmp);
+        let mut guard = TmpFile(Some(tmp.clone()));
+
+        let named = |n: &OsStr| names::arg_path(Path::new(n));
+        let same_parent = parts.iter().all(|(p, _)| *p == parts[0].0);
+        let tar_args = |flags: Vec<OsString>| {
+            let mut a = vec![os("-c"), os("-f"), tmp.clone().into_os_string()];
+            a.extend(flags);
+            for (p, n) in &parts {
+                a.extend([os("-C"), p.clone().into_os_string(), named(n)]);
+            }
+            a
+        };
+        let mut plan: Option<(PathBuf, Vec<OsString>, Option<PathBuf>)> = None;
+        if let Some(p) = self.which("bsdtar") {
+            let flags = match fmt {
+                Fmt::Zip => vec![os("--format"), os("zip")],
+                Fmt::SevenZ => vec![os("--format"), os("7zip")],
+                Fmt::Tar(f) => f.map(|f| vec![os(f.tar_flag())]).unwrap_or_default(),
+            };
+            plan = Some((p, tar_args(flags), None));
+        }
+        if plan.is_none()
+            && let Fmt::Tar(f) = fmt
+            && let Some(p) = self.which("tar")
+        {
+            plan = Some((p, tar_args(f.map(|f| vec![os(f.tar_flag())]).unwrap_or_default()), None));
+        }
+        if plan.is_none()
+            && fmt == Fmt::Zip
+            && same_parent
+            && let Some(p) = self.which("zip")
+        {
+            let mut a = vec![os("-q"), os("-r"), os("-y"), tmp.clone().into_os_string()];
+            a.extend(parts.iter().map(|(_, n)| named(n)));
+            plan = Some((p, a, Some(parts[0].0.clone())));
+        }
+        if plan.is_none()
+            && matches!(fmt, Fmt::Zip | Fmt::SevenZ)
+            && let Some(p) = self.which("7z").or_else(|| self.which("7zz")).or_else(|| self.which("7za"))
+        {
+            let t = if fmt == Fmt::Zip { "-tzip" } else { "-t7z" };
+            let mut a = vec![os("a"), os("-y"), os(t), tmp.clone().into_os_string()];
+            a.extend(parts.iter().map(|(p, n)| names::arg_path(&p.join(n))));
+            plan = Some((p, a, None));
+        }
+        let Some((prog, args, cwd)) = plan else {
+            return Err(other(dest, "No hay con qué comprimir en ese formato: instala libarchive (bsdtar)."));
+        };
+        self.run_tool(&prog, &args, cwd.as_deref())?;
+
+        let sm = fs::symlink_metadata(&tmp).map_err(|e| io_fail(&e, &tmp))?;
+        let Some((dst, place)) = self.resolve(&tmp, Some(&sm), dest.into(), Mode::Create)? else {
+            return Ok(());
+        };
+        self.finalize(&tmp, &dst, place)?;
+        guard.disarm();
+        if place == Place::New {
+            self.journal.push(UndoOp::Created(dst.clone()));
+        }
+        self.created.push(dst);
+        self.add_item();
+        Ok(())
+    }
+
+    pub(crate) fn download(&mut self, url: &str, dest: &Path) -> R {
+        let lower = url.to_ascii_lowercase();
+        if !["http://", "https://", "ftp://", "ftps://"].iter().any(|s| lower.starts_with(s)) {
+            return Err(other(dest, format!("solo se descargan direcciones http, https o ftp: {url}")));
+        }
+        let dm = fs::metadata(dest).map_err(|e| io_fail(&e, dest))?;
+        if !dm.is_dir() {
+            return Err(Fail::Err(dest.into(), nido_core::FsError::NotADirectory(dest.into())));
+        }
+        let Some(curl) = self.which("curl") else {
+            return Err(other(dest, "Para descargar hace falta curl: instálalo (pacman -S curl)."));
+        };
+        self.set_totals(1, None);
+        let tmp = self.temp_dir(dest, OsStr::new("descarga"))?;
+        let seg = names::url_file_segment(url);
+        let protos = "=http,https,ftp,ftps";
+        let mut args = vec![
+            os("--fail"),
+            os("--silent"),
+            os("--show-error"),
+            os("--location"),
+            os("--max-redirs"),
+            os("10"),
+            os("--proto"),
+            os(protos),
+            os("--proto-redir"),
+            os(protos),
+            os("--output-dir"),
+            tmp.0.clone().into_os_string(),
+        ];
+        if seg.is_some() {
+            // El nombre sale de `Content-Disposition` si el servidor lo manda, si no de la URL.
+            args.extend([os("--remote-name"), os("--remote-header-name")]);
+        } else {
+            args.extend([os("--output"), os("descarga")]);
+        }
+        args.push(os(url));
+        self.run_tool(&curl, &args, None)?;
+
+        let file = fs::read_dir(&tmp.0)
+            .map_err(|e| io_fail(&e, &tmp.0))?
+            .flatten()
+            .next()
+            .ok_or_else(|| other(dest, format!("curl no guardó nada de {url}")))?;
+        let mut name = file.file_name();
+        // Sin `Content-Disposition`, curl usa el segmento tal cual (con `%20`): se decodifica.
+        if let Some(seg) = seg
+            && name.as_bytes() == seg.as_bytes()
+        {
+            let dec = OsString::from_vec(names::percent_decode(seg));
+            if names::valid_name(&dec).is_ok() {
+                name = dec;
+            }
+        }
+        let src = file.path();
+        let sm = fs::symlink_metadata(&src).map_err(|e| io_fail(&e, &src))?;
+        self.add_bytes(sm.len());
+        let Some((dst, place)) = self.resolve(&src, Some(&sm), dest.join(&name), Mode::Create)? else {
+            return Ok(());
+        };
+        self.finalize(&src, &dst, place)?;
+        if place == Place::New {
+            self.journal.push(UndoOp::Created(dst.clone()));
+        }
+        self.created.push(dst);
+        self.add_item();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatos_por_extension() {
+        assert_eq!(format_of(OsStr::new("a.ZIP")), Some(Fmt::Zip));
+        assert_eq!(format_of(OsStr::new("a.tgz")), Some(Fmt::Tar(Some(Filter::Gzip))));
+        assert_eq!(format_of(OsStr::new("a.tar.zst")), Some(Fmt::Tar(Some(Filter::Zstd))));
+        assert_eq!(format_of(OsStr::new("a.tar")), Some(Fmt::Tar(None)));
+        assert_eq!(format_of(OsStr::new("a.rar")), None);
+        assert_eq!(format_of(OsStr::new(".zip")), None);
+    }
+}
