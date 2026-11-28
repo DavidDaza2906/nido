@@ -9,7 +9,7 @@ En `~/.config/matugen/config.toml`:
 
 ```toml
 [templates.nido]
-input_path = '~/dotfiles/rust/nido/templates/nido-theme.toml'
+input_path = '~/nido/templates/nido-theme.toml'
 output_path = '~/.config/nido/theme.toml'
 ```
 
@@ -66,7 +66,7 @@ plano hacia blanco o negro, y devuelve una línea por corrección. La ventana de
 cat > /tmp/nido-mt.toml <<EOF
 [config]
 [templates.nido]
-input_path = '$PWD/rust/nido/templates/nido-theme.toml'
+input_path = '$PWD/templates/nido-theme.toml'
 output_path = '/tmp/nido-theme.toml'
 EOF
 matugen -c /tmp/nido-mt.toml color hex "#6750a4" -m dark

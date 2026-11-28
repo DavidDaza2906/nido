@@ -1,7 +1,7 @@
-# Generado por matugen desde rust/nido/templates/nido-theme.toml. No editar a mano.
+# Generado por matugen desde templates/nido-theme.toml (repo nido). No editar a mano.
 # En ~/.config/matugen/config.toml:
 #   [templates.nido]
-#   input_path = '~/dotfiles/rust/nido/templates/nido-theme.toml'
+#   input_path = '~/nido/templates/nido-theme.toml'
 #   output_path = '~/.config/nido/theme.toml'
 # nido vigila el archivo y se recolorea solo (no hace falta post_hook).
 
