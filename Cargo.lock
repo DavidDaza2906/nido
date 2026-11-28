@@ -865,6 +865,7 @@ dependencies = [
  "nido-core",
  "nido-px",
  "nido-theme",
+ "toml",
 ]
 
 [[package]]

@@ -1,10 +1,15 @@
 # Disposición de la ventana. ~/.config/nido/layout.toml
+#
+# La ventana se arma así (nido-ui, W2-1): cabecera con la barra de herramientas y la barra de
+# ruta; debajo, la barra lateral, las pestañas y los paneles (uno o dos, con vista dividida),
+# el panel de vista previa a la derecha, y la barra de estado abajo. Los separadores se
+# arrastran con el mouse.
 
 sidebar = true
-sidebar_width = 200.0
+sidebar_width = 200.0        # 120…480
 info_panel = false
 preview_panel = false
-preview_width = 320.0
+preview_width = 320.0        # 160…900
 pathbar = "crumbs"           # crumbs | text
 statusbar = true
 tabs = "auto"                # auto | always | never
