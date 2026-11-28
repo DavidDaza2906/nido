@@ -269,6 +269,9 @@ dependencies = [
 name = "nido-trash"
 version = "0.1.0"
 dependencies = [
+ "inotify",
+ "libc",
+ "log",
  "nido-core",
 ]
 
