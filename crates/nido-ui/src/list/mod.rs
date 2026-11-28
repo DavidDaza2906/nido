@@ -186,7 +186,8 @@ pub struct ListView {
     last_cursor: Option<EntryId>,
     // Cachés.
     rows: HashMap<EntryId, RowCache>,
-    cache_scale: f32,
+    /// Escala y métricas del tema con que se dio forma a la caché (si cambian, se suelta).
+    cache_key: [u32; 4],
     icons: HashMap<String, Option<SharedImage>>,
     titles: HashMap<(usize, u32), Option<TextLayout>>,
     // Interacción.
@@ -215,7 +216,7 @@ impl ListView {
             sent: vec![],
             last_cursor: None,
             rows: HashMap::new(),
-            cache_scale: 0.0,
+            cache_key: [0; 4],
             icons: HashMap::new(),
             titles: HashMap::new(),
             hover: None,
@@ -482,12 +483,11 @@ impl ListView {
     }
 
     /// Desplaza lo justo para que se vea la fila de `id`. Devuelve si se movió.
-    fn ensure_visible(&mut self, id: EntryId) -> bool {
+    fn ensure_visible(&mut self, i: usize) -> bool {
         let body = self.body_h();
         if body <= 0.0 {
             return false;
         }
-        let Some(i) = self.ids.iter().position(|&x| x == id) else { return false };
         let top = i as f32 * self.row_h;
         let before = self.scroll;
         if top < self.scroll {
@@ -651,7 +651,7 @@ impl ListView {
         let clip = &cx.state.clipboard;
         let cutting = clip.mode == nido_core::state::ClipMode::Cut && !clip.paths.is_empty();
         for i in first..last {
-            let e = &pane.listing.entries[self.order[i]];
+            let Some(e) = self.order.get(i).and_then(|&j| pane.listing.entries.get(j)) else { continue };
             self.ensure_row(e, placed, scale, cx);
             let r = self.row_rect_at(i, bounds);
             let selected = pane.selection.ids.contains(&e.id);
@@ -858,16 +858,22 @@ impl Widget for ListView {
         canvas.fill_rect(bounds, cx.theme.colors.bg);
         let state = cx.state;
         let Some(pane) = state.pane(self.pane) else { return };
-        if self.order_key.is_none() {
-            // Nunca se sincronizó: hacerlo ahora para no pintar vacío.
+        if self.order_key.as_ref().is_none_or(|k| k.len != pane.listing.entries.len())
+            || self.generation != Some(pane.listing.generation)
+        {
+            // Nunca se sincronizó, o el listado cambió sin `sync`: los índices de `order`
+            // apuntarían a entradas que ya no están.
             self.sync(state, cx);
         }
         let scale = canvas.scale();
-        if scale != self.cache_scale {
+        let f = &cx.theme.font;
+        let key = [scale, f.size, f.size_small, cx.theme.metrics.list_icon].map(f32::to_bits);
+        if key != self.cache_key {
+            // Otra escala o el tema se recargó con otra letra: lo que tenía forma ya no sirve.
             self.rows.clear();
             self.icons.clear();
             self.titles.clear();
-            self.cache_scale = scale;
+            self.cache_key = key;
         }
         let placed = self.place(bounds.w);
         let body = self.body(bounds);
@@ -956,9 +962,16 @@ impl Widget for ListView {
             self.state_scroll = pane.scroll;
         }
         if pane.cursor != self.last_cursor {
-            self.last_cursor = pane.cursor;
-            if let Some(c) = pane.cursor {
-                relayout |= self.ensure_visible(c);
+            match pane.cursor {
+                Some(c) => {
+                    // Si el cursor todavía no está en el orden visible (listado progresivo), se
+                    // reintenta en el próximo `sync` en vez de olvidarlo.
+                    if let Some(i) = self.ids.iter().position(|&x| x == c) {
+                        self.last_cursor = Some(c);
+                        relayout |= self.ensure_visible(i);
+                    }
+                }
+                None => self.last_cursor = None,
             }
         }
         let before = self.scroll;

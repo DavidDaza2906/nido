@@ -822,3 +822,44 @@ fn cien_mil_filas_a_60_fps() {
         assert!(suaves.p95 < meta, "scroll suave: p95 {:?}", suaves.p95);
     }
 }
+
+#[test]
+fn pintar_con_el_listado_achicado_sin_sync_no_entra_en_panico() {
+    let mut fx = Fx::new(many(1000));
+    let mut v = fx.view(B);
+    fx.wheel(&mut v, 300, B);
+    let mut cv = Canvas::new(Backend::Vello, 800, 400, 1.0);
+    fx.paint(&mut v, &mut cv, B);
+    // El watcher borra casi todo y alguien pinta antes de llamar a `sync`.
+    fx.pane_mut().listing.entries.truncate(10);
+    fx.pane_mut().listing.reindex();
+    fx.paint(&mut v, &mut cv, B);
+    assert_eq!(v.order().len(), 10);
+}
+
+#[test]
+fn el_cursor_que_llega_antes_que_su_entrada_se_sigue_igual() {
+    let all = many(1000);
+    let mut fx = Fx::new(all[..100].to_vec());
+    let mut v = fx.view(B);
+    // El cursor apunta a una entrada que todavía no llegó (listado progresivo).
+    let target = all[900].id;
+    fx.pane_mut().cursor = Some(target);
+    fx.sync(&mut v);
+    load_in_chunks(&mut fx, &mut v, &all[100..], 512);
+    let i = v.order().iter().position(|&x| x == target).expect("ya está");
+    let top = i as f32 * 28.0;
+    assert!(top >= v.scroll() && top + 28.0 <= v.scroll() + 372.0, "fila {i} fuera de la vista");
+}
+
+#[test]
+fn cambiar_la_letra_del_tema_vacia_la_cache() {
+    let mut fx = Fx::new(many(50));
+    let mut v = fx.view(B);
+    let mut cv = Canvas::new(Backend::Vello, 800, 400, 1.0);
+    fx.paint(&mut v, &mut cv, B);
+    let s0 = v.shaped;
+    fx.theme.font.size += 2.0;
+    fx.paint(&mut v, &mut cv, B);
+    assert!(v.shaped >= 2 * s0 - 4, "se vuelve a dar forma con la letra nueva");
+}
