@@ -200,15 +200,20 @@ impl Service for FsService {
             w.stop();
         }
         let until = Instant::now() + SHUTDOWN_WAIT;
+        let mut stuck = Vec::new();
         for t in std::mem::take(&mut self.threads) {
-            // Los hilos miran la bandera seguido; uno trabado en E/S (NFS caído) se abandona.
+            // Los hilos miran la bandera seguido; uno trabado en E/S (NFS caído) se abandona,
+            // pero se queda en la lista para que `busy_threads` lo cuente.
             while !t.is_finished() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(2));
             }
             if t.is_finished() {
                 let _ = t.join();
+            } else {
+                stuck.push(t);
             }
         }
+        self.threads = stuck;
         self.panes.clear();
     }
 }

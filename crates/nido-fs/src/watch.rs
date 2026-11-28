@@ -390,6 +390,7 @@ fn run(
     stop: Arc<AtomicBool>,
     out: EventSink,
 ) {
+    let mut watches = inotify.watches();
     let mut buf = vec![0u8; 64 * 1024];
     let mut co = Coalescer::default();
     let ino_fd = inotify.as_raw_fd();
@@ -433,7 +434,24 @@ fn run(
                         }
                         continue;
                     }
-                    if m.intersects(EventMask::DELETE_SELF | EventMask::MOVE_SELF | EventMask::UNMOUNT) {
+                    if m.contains(EventMask::MOVE_SELF) {
+                        // La carpeta se movió: el inodo sigue vigilado pero la ruta registrada ya
+                        // no es él. Se suelta (y se olvida, como al borrarla) para que los cambios
+                        // de la carpeta movida no lleguen con la ruta vieja y un `Watch` posterior
+                        // de esa ruta vigile lo que haya ahí entonces.
+                        co.rescan(wd, now);
+                        let mut reg = lock(&registry);
+                        if let Some(ps) = reg.paths.remove(&wd) {
+                            for p in &ps {
+                                reg.by_path.remove(p);
+                            }
+                            lost.insert(wd, ps);
+                        }
+                        drop(reg);
+                        let _ = watches.remove(ev.wd.clone());
+                        continue;
+                    }
+                    if m.intersects(EventMask::DELETE_SELF | EventMask::UNMOUNT) {
                         co.rescan(wd, now);
                         continue;
                     }

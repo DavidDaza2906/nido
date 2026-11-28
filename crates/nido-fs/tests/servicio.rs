@@ -321,6 +321,37 @@ fn carpeta_vigilada_borrada_pide_rescan() {
 }
 
 #[test]
+fn carpeta_vigilada_movida_pide_rescan_y_se_suelta() {
+    let d = TempDir::new("movida");
+    let sub = d.path().join("sub");
+    let otra = d.path().join("otra");
+    std::fs::create_dir(&sub).unwrap();
+    let mut s = FsService::new();
+    let (sink, rx) = canal();
+    s.handle(Command::Watch { loc: Location::local(&sub) }, &sink);
+    std::fs::rename(&sub, &otra).unwrap();
+    let ev = esperar(&rx, T, |e| matches!(e, Event::Changed { .. }));
+    assert!(
+        matches!(&ev, Event::Changed { loc, diff: Diff { rescan: true, .. } } if *loc == Location::local(&sub)),
+        "{ev:?}"
+    );
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(s.watched_count(), 0, "la ruta vieja ya no apunta a la carpeta vigilada");
+    // Lo que pase en la carpeta movida no llega con la ruta vieja.
+    d.file("otra/nuevo", b"");
+    std::thread::sleep(nido_fs::MAX_WAIT * 2);
+    assert!(rx.try_iter().all(|(_, e)| !matches!(e, Event::Changed { .. })));
+    // Una carpeta nueva en la ruta vieja se vuelve a vigilar.
+    std::fs::create_dir(&sub).unwrap();
+    s.handle(Command::Watch { loc: Location::local(&sub) }, &sink);
+    assert_eq!(s.watched_count(), 1);
+    d.file("sub/x", b"");
+    let ev = esperar(&rx, T, |e| matches!(e, Event::Changed { .. }));
+    assert!(matches!(&ev, Event::Changed { loc, .. } if *loc == Location::local(&sub)), "{ev:?}");
+    s.shutdown();
+}
+
+#[test]
 fn busqueda_recursiva_con_generacion_y_cancelacion() {
     let d = TempDir::new("busqueda");
     d.file("Informe.txt", b"");
