@@ -629,3 +629,25 @@ fn rendimiento_scroll_100k() {
     }
     assert!(g.thumb_requests() < 10_000, "no se pidieron miniaturas de todo el listado");
 }
+
+#[test]
+fn la_rueda_puede_alejar_el_cursor_de_la_vista() {
+    let (mut s, pid) = state_with(3_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let mut cv = Canvas::new(Backend::Vello, 1000, 600, 1.0);
+    // Cursor en la primera entrada (ya a la vista).
+    let id = g.entry(s.pane(pid).unwrap(), 0).unwrap().id;
+    s.pane_mut(pid).unwrap().cursor = Some(id);
+    sync(&mut g, &mut env, &s);
+    assert!(g.follow_action(&s).is_none(), "ya está a la vista");
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    // La rueda baja mucho: el cursor queda fuera y eso está bien.
+    let r = g.event(&wheel(2_000.0, Mods::NONE), BOUNDS, &mut env.cx(&s));
+    let dy = r.actions[0].1.float("dy").unwrap() as f32;
+    set_scroll(&mut s, pid, dy);
+    sync(&mut g, &mut env, &s);
+    assert!(g.follow_action(&s).is_none(), "no debe devolver el scroll al cursor");
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    assert_eq!(g.last_scroll, dy, "se dibuja con el scroll del estado");
+}

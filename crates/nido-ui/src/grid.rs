@@ -43,6 +43,9 @@ use std::sync::Arc;
 pub const PREFETCH_ROWS: usize = 2;
 /// Mientras el listado está cargando, el orden no se rehace más seguido que esto (ms).
 const REBUILD_MIN_MS: u32 = 120;
+/// Y tampoco más seguido que este múltiplo de lo que tardó el último orden: con 100 000
+/// entradas ordenar cuesta ~150 ms, y rehacerlo cada 120 ms congelaría el hilo de UI.
+const REBUILD_COST_FACTOR: u32 = 6;
 /// Layouts de texto en caché antes de soltar los que no se usaron en el último cuadro.
 const TEXT_CACHE_MAX: usize = 1500;
 /// Píxeles que baja un paso de rueda discreto (120 = un paso) si el evento no trae `dy`.
@@ -314,10 +317,15 @@ pub struct GridView {
     /// Hay cambios sin reflejar en `order` (se difirieron por estar cargando).
     stale: bool,
     last_build_ms: Option<u32>,
+    /// Lo que tardó el último orden (ms), para espaciar los siguientes mientras carga.
+    last_build_cost_ms: u32,
     zoom: u8,
     cursor_seen: Option<EntryId>,
     /// El cursor cambió y hay que traerlo a la vista.
     follow: bool,
+    /// `Pane::scroll` cuando se empezó a seguir al cursor: si cambia (rueda o la acción de
+    /// seguimiento ya aplicada), se deja de seguir.
+    follow_scroll: f32,
     geo: Option<GridGeometry>,
     /// Posición del cursor en `order`.
     cursor_idx: Option<usize>,
@@ -344,9 +352,11 @@ impl GridView {
             print: None,
             stale: false,
             last_build_ms: None,
+            last_build_cost_ms: 0,
             zoom: 0,
             cursor_seen: None,
             follow: false,
+            follow_scroll: 0.0,
             geo: None,
             cursor_idx: None,
             last_scroll: 0.0,
@@ -522,7 +532,9 @@ impl GridView {
     }
 
     fn rebuild(&mut self, p: &Pane, print: Fingerprint, now_ms: u32) {
+        let t0 = std::time::Instant::now();
         self.order = p.visible_order().into_iter().map(|i| i as u32).collect();
+        self.last_build_cost_ms = t0.elapsed().as_millis().min(u32::MAX as u128) as u32;
         self.print = Some(print);
         self.stale = false;
         self.last_build_ms = Some(now_ms);
@@ -841,7 +853,10 @@ impl Widget for GridView {
         if self.print.as_ref() != Some(&print) {
             let throttled = print.loading
                 && self.print.is_some()
-                && self.last_build_ms.is_some_and(|t| cx.now_ms.wrapping_sub(t) < REBUILD_MIN_MS);
+                && self.last_build_ms.is_some_and(|t| {
+                    let min = REBUILD_MIN_MS.max(self.last_build_cost_ms.saturating_mul(REBUILD_COST_FACTOR));
+                    cx.now_ms.wrapping_sub(t) < min
+                });
             if throttled {
                 self.stale = true;
             } else {
@@ -854,7 +869,10 @@ impl Widget for GridView {
             self.cursor_seen = p.cursor;
             self.find_cursor(p);
             self.follow = p.cursor.is_some();
-        } else if self.follow && self.fix_scroll(p).is_none() {
+            self.follow_scroll = p.scroll;
+        } else if self.follow && (p.scroll != self.follow_scroll || self.fix_scroll(p).is_none()) {
+            // Ya se aplicó el seguimiento, o el usuario movió el scroll (p. ej. con la rueda):
+            // desde ahora manda `Pane::scroll`, aunque el cursor quede fuera de la vista.
             self.follow = false;
         }
         relayout
