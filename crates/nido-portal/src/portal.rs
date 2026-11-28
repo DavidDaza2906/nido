@@ -2,12 +2,73 @@
 //! respuesta `(u, a{sv})`.
 
 use crate::Choice;
-use crate::dbus::Value;
 use crate::uri::path_to_uri;
 use nido_core::state::{Pick, PickMode, PickResult};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use zbus::wire::{OwnedVariant, Variant};
+
+/// Las opciones `a{sv}` tal como llegan del bus.
+pub type Options = HashMap<String, OwnedVariant>;
+
+/// Quita las capas de variante (`v` dentro de `v`).
+fn plain<'b, 'a>(mut v: &'b Variant<'a>) -> &'b Variant<'a> {
+    while let Variant::Variant(i) = v {
+        v = i;
+    }
+    v
+}
+
+fn as_str<'b>(v: &'b Variant<'_>) -> Option<&'b str> {
+    match plain(v) {
+        Variant::Str(s) => Some(s.as_str()),
+        Variant::ObjectPath(p) => Some(p.as_str()),
+        _ => None,
+    }
+}
+
+fn as_bool(v: &Variant<'_>) -> Option<bool> {
+    match plain(v) {
+        Variant::Bool(b) => Some(*b),
+        _ => None,
+    }
+}
+
+fn as_u32(v: &Variant<'_>) -> Option<u32> {
+    match plain(v) {
+        Variant::U32(n) => Some(*n),
+        _ => None,
+    }
+}
+
+/// Los elementos de un arreglo o los campos de una estructura.
+fn items<'b, 'a>(v: &'b Variant<'a>) -> Option<&'b [Variant<'a>]> {
+    match plain(v) {
+        Variant::Array(a) => Some(a.inner()),
+        Variant::Structure(s) => Some(s.fields()),
+        _ => None,
+    }
+}
+
+/// Un arreglo de bytes (`ay`).
+fn as_bytes(v: &Variant<'_>) -> Option<Vec<u8>> {
+    items(v)?
+        .iter()
+        .map(|b| match plain(b) {
+            Variant::U8(b) => Some(*b),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Agrega `v` a `m` (si no se puede hacer propia, se omite: solo falla con descriptores).
+fn put(m: &mut Options, key: &str, v: Variant<'_>) {
+    if let Ok(o) = OwnedVariant::try_from(v) {
+        m.insert(key.to_string(), o);
+    }
+}
 
 /// Respuesta 0: el usuario aceptó.
 pub const RESPONSE_OK: u32 = 0;
@@ -32,27 +93,21 @@ pub struct PortalFilter {
 }
 
 impl PortalFilter {
-    fn from_value(v: &Value) -> Option<PortalFilter> {
-        let f = v.items()?;
-        let name = f.first()?.as_str()?.to_string();
+    fn from_value(v: &Variant<'_>) -> Option<PortalFilter> {
+        let f = items(v)?;
+        let name = as_str(f.first()?)?.to_string();
         let mut patterns = vec![];
-        for p in f.get(1)?.items()? {
-            let p = p.items()?;
-            let kind = p.first()?.as_u32()?;
-            let pat = p.get(1)?.as_str()?.to_string();
+        for p in items(f.get(1)?)? {
+            let p = items(p)?;
+            let kind = as_u32(p.first()?)?;
+            let pat = as_str(p.get(1)?)?.to_string();
             patterns.push((kind, pat));
         }
         Some(PortalFilter { name, patterns })
     }
 
-    pub fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            Value::Str(self.name.clone()),
-            Value::Array(
-                "(us)".into(),
-                self.patterns.iter().map(|(k, p)| Value::Struct(vec![Value::U32(*k), Value::Str(p.clone())])).collect(),
-            ),
-        ])
+    pub fn to_value(&self) -> Variant<'static> {
+        Variant::from((self.name.clone(), self.patterns.clone()))
     }
 
     fn for_pick(&self) -> (String, Vec<String>) {
@@ -73,8 +128,8 @@ pub struct Decoded {
 }
 
 /// Bytes `ay` terminados en NUL → ruta. Vacío = nada.
-fn bytes_path(v: &Value) -> Option<PathBuf> {
-    let mut b = v.as_bytes()?;
+fn bytes_path(v: &Variant<'_>) -> Option<PathBuf> {
+    let mut b = as_bytes(v)?;
     while b.last() == Some(&0) {
         b.pop();
     }
@@ -112,22 +167,21 @@ fn safe_name(raw: &[u8]) -> OsString {
 }
 
 /// Decodifica `options` de `OpenFile`/`SaveFile`/`SaveFiles`.
-pub fn decode(method: Method, parent_window: &str, title: &str, options: &Value) -> Decoded {
-    let opts = options.dict_entries();
-    let get = |k: &str| opts.iter().find(|(key, _)| *key == k).map(|(_, v)| *v);
+pub fn decode(method: Method, parent_window: &str, title: &str, options: &Options) -> Decoded {
+    let get = |k: &str| options.get(k).map(|v| &**v);
 
-    let directory = method == Method::OpenFile && get("directory").and_then(Value::as_bool).unwrap_or(false);
+    let directory = method == Method::OpenFile && get("directory").and_then(as_bool).unwrap_or(false);
     let mode = match method {
         Method::OpenFile if directory => PickMode::Dir,
         Method::OpenFile => PickMode::Open,
         Method::SaveFile => PickMode::Save,
         Method::SaveFiles => PickMode::Dir,
     };
-    let multiple = method == Method::OpenFile && get("multiple").and_then(Value::as_bool).unwrap_or(false);
+    let multiple = method == Method::OpenFile && get("multiple").and_then(as_bool).unwrap_or(false);
 
     let mut filters: Vec<PortalFilter> = match method {
         Method::SaveFiles => vec![],
-        _ => get("filters").and_then(Value::items).unwrap_or(&[]).iter().filter_map(PortalFilter::from_value).collect(),
+        _ => get("filters").and_then(items).unwrap_or(&[]).iter().filter_map(PortalFilter::from_value).collect(),
     };
     let mut current_filter = 0;
     if method != Method::SaveFiles
@@ -144,25 +198,23 @@ pub fn decode(method: Method, parent_window: &str, title: &str, options: &Value)
     }
 
     let choices = get("choices")
-        .and_then(Value::items)
+        .and_then(items)
         .unwrap_or(&[])
         .iter()
         .filter_map(|c| {
-            let f = c.items()?;
-            let options = f
-                .get(2)?
-                .items()?
+            let f = items(c)?;
+            let options = items(f.get(2)?)?
                 .iter()
                 .filter_map(|o| {
-                    let o = o.items()?;
-                    Some((o.first()?.as_str()?.to_string(), o.get(1)?.as_str()?.to_string()))
+                    let o = items(o)?;
+                    Some((as_str(o.first()?)?.to_string(), as_str(o.get(1)?)?.to_string()))
                 })
                 .collect();
             Some(Choice {
-                id: f.first()?.as_str()?.to_string(),
-                label: f.get(1)?.as_str()?.to_string(),
+                id: as_str(f.first()?)?.to_string(),
+                label: as_str(f.get(1)?)?.to_string(),
                 options,
-                default: f.get(3)?.as_str()?.to_string(),
+                default: as_str(f.get(3)?)?.to_string(),
             })
         })
         .collect();
@@ -170,7 +222,7 @@ pub fn decode(method: Method, parent_window: &str, title: &str, options: &Value)
     let mut folder = get("current_folder").and_then(bytes_path);
     let mut name = String::new();
     if method == Method::SaveFile {
-        if let Some(n) = get("current_name").and_then(Value::as_str) {
+        if let Some(n) = get("current_name").and_then(as_str) {
             name = n.to_string();
         }
         if let Some(f) = get("current_file").and_then(bytes_path) {
@@ -185,11 +237,11 @@ pub fn decode(method: Method, parent_window: &str, title: &str, options: &Value)
 
     let files: Vec<OsString> = if method == Method::SaveFiles {
         get("files")
-            .and_then(Value::items)
+            .and_then(items)
             .unwrap_or(&[])
             .iter()
             .filter_map(|f| {
-                let mut b = f.as_bytes()?;
+                let mut b = as_bytes(f)?;
                 while b.last() == Some(&0) {
                     b.pop();
                 }
@@ -200,7 +252,7 @@ pub fn decode(method: Method, parent_window: &str, title: &str, options: &Value)
         vec![]
     };
 
-    let accept = get("accept_label").and_then(Value::as_str).map(strip_mnemonic).unwrap_or_else(|| {
+    let accept = get("accept_label").and_then(as_str).map(strip_mnemonic).unwrap_or_else(|| {
         match (method, mode) {
             (Method::OpenFile, PickMode::Dir) => "Seleccionar",
             (Method::OpenFile, _) => "Abrir",
@@ -251,9 +303,9 @@ pub struct Answer<'a> {
 }
 
 /// `PickResult` → `(response, results)`.
-pub fn encode(a: &Answer, r: &PickResult) -> (u32, Value) {
+pub fn encode(a: &Answer, r: &PickResult) -> (u32, Options) {
     let PickResult::Accepted { paths, filter } = r else {
-        return (RESPONSE_CANCELLED, Value::dict(vec![]));
+        return (RESPONSE_CANCELLED, Options::new());
     };
     let targets: Vec<PathBuf> = if a.method == Method::SaveFiles {
         // La UI devuelve la carpeta elegida (una ruta) o, si renombró algo, una ruta por archivo.
@@ -263,53 +315,53 @@ pub fn encode(a: &Answer, r: &PickResult) -> (u32, Value) {
         } else if paths.len() == a.files.len() {
             paths.clone()
         } else {
-            return (RESPONSE_OTHER, Value::dict(vec![]));
+            return (RESPONSE_OTHER, Options::new());
         }
     } else {
         paths.clone()
     };
     if targets.is_empty() && !(a.method == Method::SaveFiles && a.files.is_empty()) {
-        return (RESPONSE_OTHER, Value::dict(vec![]));
+        return (RESPONSE_OTHER, Options::new());
     }
     let mut uris = vec![];
     for p in &targets {
         match path_to_uri(p) {
             Some(u) => uris.push(u),
             // Solo rutas absolutas: una relativa no dice dónde quedó el archivo.
-            None => return (RESPONSE_OTHER, Value::dict(vec![])),
+            None => return (RESPONSE_OTHER, Options::new()),
         }
     }
-    let mut results = vec![("uris".to_string(), Value::strs(uris))];
+    let mut results = Options::new();
+    put(&mut results, "uris", Variant::from(uris));
     if !a.choices.is_empty() {
-        results.push((
-            "choices".into(),
-            Value::Array(
-                "(ss)".into(),
-                a.choices
-                    .iter()
-                    .map(|(k, v)| Value::Struct(vec![Value::Str(k.clone()), Value::Str(v.clone())]))
-                    .collect(),
-            ),
-        ));
+        put(&mut results, "choices", Variant::from(a.choices.to_vec()));
     }
     if a.method != Method::SaveFiles
         && let Some(f) = a.filters.get(*filter)
     {
-        results.push(("current_filter".into(), f.to_value()));
+        put(&mut results, "current_filter", f.to_value());
     }
     if a.method == Method::OpenFile {
         // Igual que xdg-desktop-portal-gtk sin la casilla "solo lectura": la app puede escribir.
-        results.push(("writable".into(), Value::Bool(true)));
+        put(&mut results, "writable", Variant::Bool(true));
     }
-    (RESPONSE_OK, Value::dict(results))
+    (RESPONSE_OK, results)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn filtro(n: &str, p: &[(u32, &str)]) -> Value {
+    fn filtro(n: &str, p: &[(u32, &str)]) -> Variant<'static> {
         PortalFilter { name: n.into(), patterns: p.iter().map(|(k, s)| (*k, s.to_string())).collect() }.to_value()
+    }
+
+    fn opts(v: Vec<(&str, Variant<'static>)>) -> Options {
+        let mut m = Options::new();
+        for (k, v) in v {
+            put(&mut m, k, v);
+        }
+        m
     }
 
     #[test]
@@ -329,11 +381,11 @@ mod tests {
 
     #[test]
     fn current_filter_fuera_de_la_lista() {
-        let opts = Value::dict(vec![
-            ("filters".into(), Value::Array("(sa(us))".into(), vec![filtro("A", &[(0, "*.a")])])),
-            ("current_filter".into(), filtro("B", &[(1, "text/plain")])),
+        let o = opts(vec![
+            ("filters", Variant::from(vec![filtro("A", &[(0, "*.a")])])),
+            ("current_filter", filtro("B", &[(1, "text/plain")])),
         ]);
-        let d = decode(Method::OpenFile, "", "", &opts);
+        let d = decode(Method::OpenFile, "", "", &o);
         assert_eq!(d.pick.filters.len(), 2);
         assert_eq!(d.pick.current_filter, 1);
         assert_eq!(d.pick.filters[1], ("B".to_string(), vec!["text/plain".to_string()]));
@@ -353,6 +405,7 @@ mod tests {
         // Índice de filtro fuera de rango: se responde sin `current_filter`.
         let (code, res) = encode(&a, &PickResult::Accepted { paths: vec!["/a".into()], filter: 9 });
         assert_eq!(code, RESPONSE_OK);
-        assert!(res.dict_entries().iter().all(|(k, _)| *k != "current_filter"));
+        assert!(!res.contains_key("current_filter"));
+        assert!(res.contains_key("uris"));
     }
 }
