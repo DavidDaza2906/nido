@@ -298,6 +298,19 @@ impl Menu {
         m
     }
 
+    /// Cambia las filas del nivel 0 sin mover ni redimensionar el popup (para cuando llegan
+    /// las apps de "Abrir con" con el menú ya abierto). Solo si la cantidad de filas es la
+    /// misma: los índices del hover y del submenú abierto siguen valiendo. Devuelve si se
+    /// cambió.
+    pub fn replace_rows(&mut self, rows: Vec<MenuRow>) -> bool {
+        let l = &mut self.levels[0];
+        if rows.len() != l.rows.len() || self.closed {
+            return false;
+        }
+        l.rows = rows;
+        true
+    }
+
     /// El pedido para abrir el menú (nivel 0).
     pub fn open_request(&self) -> PlatformRequest {
         let l = &self.levels[0];
@@ -459,8 +472,10 @@ impl Menu {
         self.levels[level].open_child = Some(row);
         self.levels.push(child);
         let key = self.base_key + level as u32 + 1;
-        // TODO(W3-7): con RFC 0003 aplicado, pasar parent = Some(nivel anterior) y el ancla
-        // relativa a ese popup, para que el compositor lo posicione como submenú de verdad.
+        // El ancla va en coordenadas de la ventana y `parent: None`: el binario (`menus.rs`,
+        // `Module::request`) lo reescribe como hijo del popup del nivel anterior, con el ancla
+        // relativa a él (RFC 0003, `PopupPlacement::Right`). Aquí no se conoce el popup de la
+        // `Ui` que muestra el nivel 0.
         r.platform.push(PlatformRequest::OpenPopup {
             key,
             parent: None,
