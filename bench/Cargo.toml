@@ -1,0 +1,46 @@
+# Mediciones de PLAN.md §2.1 (y las de W1-6). Fuera del workspace de nido a propósito: compara
+# pilas que nido no usa (cosmic-text) y no debe inflar el Cargo.lock del proyecto.
+#
+#   ./run.sh            todo, con la tabla al final
+#   cargo run --release --features b -- vello
+[package]
+name = "nido-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[[bin]]
+name = "nido-bench"
+path = "src/main.rs"
+
+[features]
+default = []
+# Pila descartada: cosmic-text + tiny-skia (la columna izquierda de la tabla).
+a = ["dep:cosmic-text", "dep:tiny-skia"]
+# Pila elegida, directa: parley + vello_cpu.
+b = ["dep:parley", "dep:vello_cpu"]
+# A través de la API de nido-px (50 filas, caché de layouts).
+px = ["dep:nido-px", "dep:nido-core", "dep:nido-theme"]
+# nido-px con iconos SVG (resvg); sin esto, solo PNG. Para medir el costo en binario.
+px-svg = ["px", "nido-px/svg"]
+
+[dependencies]
+cosmic-text = { version = "0.19", optional = true }
+tiny-skia = { version = "0.12", optional = true }
+parley = { version = "=0.13.0", optional = true }
+vello_cpu = { version = "=0.4.0", optional = true }
+nido-px = { path = "../crates/nido-px", default-features = false, optional = true }
+nido-core = { path = "../crates/nido-core", optional = true }
+nido-theme = { path = "../crates/nido-theme", optional = true }
+libc = "0.2"
+
+# El mismo perfil que el workspace de nido (Cargo.toml raíz).
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"

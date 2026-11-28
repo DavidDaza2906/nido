@@ -15,10 +15,17 @@
 //! **Contrato congelado (ola 0).** W1-6 implementa el cuerpo de cada función; las firmas no
 //! cambian sin RFC.
 
+mod icons;
+mod raster;
+mod text;
+
 use nido_core::geom::{Point, Rect, Size};
-use nido_core::image::SharedImage;
+use nido_core::image::{Rgba, SharedImage};
 pub use nido_theme::Color;
-use std::sync::Arc;
+use raster::{IRect, Item, Op, Raster, Shape, Texture};
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+use vello_cpu::kurbo;
 
 /// Qué backend dibuja. `Vello` es el normal; `TinySkia` queda de reserva (PLAN.md §2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -87,46 +94,60 @@ pub struct TextLayout {
 
 impl TextLayout {
     /// La posición del cursor de texto (para campos editables): índice de byte → x lógico.
-    pub fn x_for_index(&self, _byte: usize) -> f32 {
-        todo!("W1-6")
+    ///
+    /// Los índices son del texto **original** pasado a [`TextEngine::layout`], aunque se haya
+    /// cortado con elipsis: lo que quedó escondido se pega al comienzo de la elipsis.
+    pub fn x_for_index(&self, byte: usize) -> f32 {
+        self.inner.downcast_ref::<text::LayoutData>().map_or(0.0, |d| d.x_for_index(byte))
     }
 
     /// Lo inverso: x lógico → índice de byte más cercano.
-    pub fn index_for_x(&self, _x: f32) -> usize {
-        todo!("W1-6")
+    pub fn index_for_x(&self, x: f32) -> usize {
+        self.inner.downcast_ref::<text::LayoutData>().map_or(0, |d| d.index_for_x(x))
     }
 }
 
 /// Sistema de fuentes + caché de layouts. Uno por proceso; vive en el hilo de la UI.
 pub struct TextEngine {
-    _private: (),
+    engine: text::Engine,
 }
 
 impl TextEngine {
     /// No lee las fuentes todavía: fontique usa la caché de fontconfig y carga perezoso.
-    pub fn new(_theme_font: &nido_theme::Font) -> Self {
-        todo!("W1-6")
+    pub fn new(theme_font: &nido_theme::Font) -> Self {
+        TextEngine { engine: text::Engine::new(&theme_font.family) }
+    }
+
+    /// Cambia la familia por defecto (la del tema) y vacía la caché.
+    pub fn set_theme_font(&mut self, theme_font: &nido_theme::Font) {
+        self.engine.set_family(&theme_font.family);
+        self.engine.cache.clear();
+    }
+
+    /// Cuántos layouts hay en caché.
+    pub fn cache_len(&self) -> usize {
+        self.engine.cache.len()
     }
 
     /// Da forma a `text` con `style` dentro de `max_width` (lógico). Se cachea por
     /// `(text, style, max_width, scale)`; la segunda llamada igual no hace trabajo.
-    pub fn layout(&mut self, _text: &str, _style: &TextStyle, _max_width: Option<f32>, _scale: f32) -> TextLayout {
-        todo!("W1-6")
+    pub fn layout(&mut self, text: &str, style: &TextStyle, max_width: Option<f32>, scale: f32) -> TextLayout {
+        self.engine.layout(text, style, max_width, scale)
     }
 
     /// Ancho sin cortar, sin guardar en caché (para medir columnas).
-    pub fn measure(&mut self, _text: &str, _style: &TextStyle) -> Size {
-        todo!("W1-6")
+    pub fn measure(&mut self, text: &str, style: &TextStyle) -> Size {
+        self.engine.measure(text, style)
     }
 
     /// Vacía la caché de layouts (al cambiar de tema o de escala).
     pub fn clear_cache(&mut self) {
-        todo!("W1-6")
+        self.engine.cache.clear();
     }
 
     /// Límite de entradas en caché (LRU).
-    pub fn set_cache_limit(&mut self, _entries: usize) {
-        todo!("W1-6")
+    pub fn set_cache_limit(&mut self, entries: usize) {
+        self.engine.cache.set_limit(entries);
     }
 }
 
@@ -145,120 +166,470 @@ pub enum Filter {
 
 /// Iconos del tema freedesktop (`Papirus`, `breeze`…), con caché por `(nombre, tamaño físico)`.
 pub struct Icons {
-    _private: (),
+    inner: icons::IconsInner,
 }
 
 impl Icons {
     /// `theme`: nombre del tema de iconos; vacío = el de `gsettings`/`kdeglobals`, si no `hicolor`.
-    pub fn new(_theme: &str) -> Self {
-        todo!("W1-6")
+    ///
+    /// No lee nada todavía: el `index.theme` se lee en el primer [`Icons::get`].
+    pub fn new(theme: &str) -> Self {
+        Icons { inner: icons::IconsInner::new(theme, icons::default_search_paths()) }
+    }
+
+    /// Como [`Icons::new`] pero buscando solo en `paths` (carpetas como `/usr/share/icons`).
+    /// Para tests y para quien quiera aislar los iconos.
+    pub fn with_search_paths(theme: &str, paths: Vec<std::path::PathBuf>) -> Self {
+        Icons { inner: icons::IconsInner::new(theme, paths) }
+    }
+
+    /// El nombre del tema en uso (después de detectar el del usuario si se pidió vacío).
+    pub fn theme_name(&self) -> &str {
+        self.inner.theme_name()
     }
 
     /// Busca un icono por nombre (`folder-documents`, `image-png`) con sus alternativas
     /// (`image-x-generic`, `text-x-generic`). Devuelve una imagen al tamaño físico pedido.
-    pub fn get(&mut self, _name: &str, _size_px: u32) -> Option<SharedImage> {
-        todo!("W1-6")
+    pub fn get(&mut self, name: &str, size_px: u32) -> Option<SharedImage> {
+        self.inner.get(name, size_px)
     }
 
     /// El icono de un MIME (`image/png` → `image-png` → `image-x-generic`).
-    pub fn for_mime(&mut self, _mime: &str, _size_px: u32) -> Option<SharedImage> {
-        todo!("W1-6")
+    pub fn for_mime(&mut self, mime: &str, size_px: u32) -> Option<SharedImage> {
+        self.inner.for_mime(mime, size_px)
     }
+}
+
+/// Más regiones dañadas que esto en un cuadro se juntan en una sola (su unión).
+const MAX_REGIONS: usize = 8;
+
+/// Una imagen subida: la textura y desde qué `Arc` vino (débil: no la mantiene viva, pero
+/// impide que otra imagen reciba la misma dirección mientras la entrada exista).
+struct Uploaded {
+    src: Weak<Rgba>,
+    tex: Arc<Texture>,
+    last: u64,
 }
 
 /// El lienzo. Uno por superficie (ventana o popup).
 pub struct Canvas {
-    _private: (),
+    raster: Raster,
+    width: u32,
+    height: u32,
+    scale: f32,
+    /// ARGB8888 premultiplicado, little-endian.
+    buf: Vec<u8>,
+    /// Daño del cuadro actual, en físicos, sin solapes grandes.
+    damage: Vec<IRect>,
+    /// Unión de `damage` (para descartar rápido).
+    damage_all: IRect,
+    items: Vec<Item>,
+    /// Pila de recortes: la caja física acumulada (para descartar lo que queda fuera).
+    clips: Vec<IRect>,
+    images: HashMap<u64, Uploaded>,
+    by_ptr: HashMap<usize, u64>,
+    next_image: u64,
+    frame: u64,
 }
 
 impl Canvas {
     /// `width`/`height` en píxeles **físicos**; `scale` es la escala fraccional del monitor.
-    pub fn new(_backend: Backend, _width: u32, _height: u32, _scale: f32) -> Self {
-        todo!("W1-6")
+    pub fn new(backend: Backend, width: u32, height: u32, scale: f32) -> Self {
+        let mut c = Canvas {
+            raster: Raster::new(backend),
+            width: 0,
+            height: 0,
+            scale: 1.0,
+            buf: Vec::new(),
+            damage: Vec::new(),
+            damage_all: IRect::EMPTY,
+            items: Vec::new(),
+            clips: Vec::new(),
+            images: HashMap::new(),
+            by_ptr: HashMap::new(),
+            next_image: 1,
+            frame: 0,
+        };
+        c.resize(width, height, scale);
+        c
     }
 
-    pub fn resize(&mut self, _width: u32, _height: u32, _scale: f32) {
-        todo!("W1-6")
+    /// El backend en uso.
+    pub fn backend(&self) -> Backend {
+        self.raster.backend
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32, scale: f32) {
+        // vello_cpu trabaja con u16: más de 65535 px por lado no tiene sentido en una ventana.
+        let width = width.min(u16::MAX as u32);
+        let height = height.min(u16::MAX as u32);
+        self.scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        if width != self.width || height != self.height {
+            self.width = width;
+            self.height = height;
+            self.buf = vec![0; width as usize * height as usize * 4];
+        }
+        self.items.clear();
+        self.clips.clear();
+        self.damage.clear();
+        self.damage_all = IRect::EMPTY;
     }
 
     pub fn scale(&self) -> f32 {
-        todo!("W1-6")
+        self.scale
     }
 
     /// Tamaño lógico.
     pub fn size(&self) -> Size {
-        todo!("W1-6")
+        Size::new(self.width as f32 / self.scale, self.height as f32 / self.scale)
+    }
+
+    fn full(&self) -> IRect {
+        IRect { x0: 0, y0: 0, x1: self.width as i32, y1: self.height as i32 }
+    }
+
+    /// Lógico → físico, cubriendo los píxeles tocados.
+    fn cover(&self, r: Rect) -> IRect {
+        let s = self.scale as f64;
+        IRect::cover(r.x as f64 * s, r.y as f64 * s, r.right() as f64 * s, r.bottom() as f64 * s)
+    }
+
+    /// Lógico → físico, con los bordes redondeados al píxel (bordes nítidos).
+    fn snap(&self, r: Rect) -> kurbo::Rect {
+        let s = self.scale as f64;
+        let x0 = (r.x as f64 * s).round();
+        let y0 = (r.y as f64 * s).round();
+        let x1 = (r.right() as f64 * s).round();
+        let y1 = (r.bottom() as f64 * s).round();
+        kurbo::Rect::new(x0, y0, x1.max(x0), y1.max(y0))
     }
 
     /// Empieza un cuadro que solo redibuja `damage` (lógico). Vacío = todo.
-    pub fn begin(&mut self, _damage: &[Rect]) {
-        todo!("W1-6")
+    pub fn begin(&mut self, damage: &[Rect]) {
+        self.frame += 1;
+        self.raster.text.frame = self.frame;
+        self.items.clear();
+        self.clips.clear();
+        let full = self.full();
+        let mut v: Vec<IRect> = if damage.is_empty() {
+            vec![full]
+        } else {
+            damage.iter().map(|r| self.cover(*r).intersect(&full)).collect()
+        };
+        v.retain(|r| !r.is_empty());
+        // Junta las que se tocan, hasta que no quede ninguna superpuesta.
+        let mut merged = true;
+        while merged {
+            merged = false;
+            'outer: for i in 0..v.len() {
+                for j in i + 1..v.len() {
+                    if v[i].intersects(&v[j]) {
+                        let u = v[i].union(&v[j]);
+                        v[i] = u;
+                        v.swap_remove(j);
+                        merged = true;
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        if v.len() > MAX_REGIONS {
+            let u = v.iter().fold(IRect::EMPTY, |a, r| a.union(r));
+            v = vec![u];
+        }
+        self.damage_all = v.iter().fold(IRect::EMPTY, |a, r| a.union(r));
+        self.damage = v;
     }
 
-    pub fn fill_rect(&mut self, _r: Rect, _c: Color) {
-        todo!("W1-6")
+    /// Anota una operación si toca el daño y el recorte actual.
+    fn push(&mut self, op: Op, bounds: IRect) {
+        let mut b = bounds.intersect(&self.damage_all);
+        if let Some(c) = self.clips.last() {
+            b = b.intersect(c);
+        }
+        if b.is_empty() || !self.damage.iter().any(|d| d.intersects(&b)) {
+            return;
+        }
+        self.items.push(Item { op, bounds: b });
     }
 
-    pub fn fill_rounded(&mut self, _r: Rect, _radius: f32, _c: Color) {
-        todo!("W1-6")
+    pub fn fill_rect(&mut self, r: Rect, c: Color) {
+        if c.a == 0 || r.is_empty() {
+            return;
+        }
+        let k = self.snap(r);
+        self.push(Op::Fill(Shape::Rect(k), c), IRect::cover(k.x0, k.y0, k.x1, k.y1));
+    }
+
+    pub fn fill_rounded(&mut self, r: Rect, radius: f32, c: Color) {
+        if c.a == 0 || r.is_empty() {
+            return;
+        }
+        let k = self.snap(r);
+        let rad = (radius as f64 * self.scale as f64).clamp(0.0, k.width().min(k.height()) / 2.0);
+        let shape = if rad < 0.01 { Shape::Rect(k) } else { Shape::Rounded(k, rad) };
+        self.push(Op::Fill(shape, c), IRect::cover(k.x0, k.y0, k.x1, k.y1));
     }
 
     /// Borde de `width` lógico, por dentro de `r`.
-    pub fn stroke_rounded(&mut self, _r: Rect, _radius: f32, _width: f32, _c: Color) {
-        todo!("W1-6")
+    pub fn stroke_rounded(&mut self, r: Rect, radius: f32, width: f32, c: Color) {
+        if c.a == 0 || r.is_empty() || width <= 0.0 {
+            return;
+        }
+        let k = self.snap(r);
+        let w = (width as f64 * self.scale as f64).max(0.5);
+        let h = w / 2.0;
+        let inner = k.inset(-h);
+        if inner.width() <= 0.0 || inner.height() <= 0.0 {
+            return;
+        }
+        let rad = ((radius as f64 * self.scale as f64) - h).clamp(0.0, inner.width().min(inner.height()) / 2.0);
+        let shape = if rad < 0.01 { Shape::Rect(inner) } else { Shape::Rounded(inner, rad) };
+        self.push(Op::Stroke(shape, w, c), IRect::cover(k.x0, k.y0, k.x1, k.y1));
     }
 
-    pub fn line(&mut self, _a: Point, _b: Point, _width: f32, _c: Color) {
-        todo!("W1-6")
+    pub fn line(&mut self, a: Point, b: Point, width: f32, c: Color) {
+        if c.a == 0 || width <= 0.0 {
+            return;
+        }
+        let s = self.scale as f64;
+        let w = (width as f64 * s).max(0.5);
+        let (mut pa, mut pb) =
+            (kurbo::Point::new(a.x as f64 * s, a.y as f64 * s), kurbo::Point::new(b.x as f64 * s, b.y as f64 * s));
+        // Líneas horizontales y verticales: centradas en el píxel para que queden nítidas.
+        let snap = |v: f64| if (w.round() as i64) % 2 == 1 { v.floor() + 0.5 } else { v.round() };
+        if (pa.y - pb.y).abs() < 1e-6 {
+            pa.y = snap(pa.y);
+            pb.y = pa.y;
+        } else if (pa.x - pb.x).abs() < 1e-6 {
+            pa.x = snap(pa.x);
+            pb.x = pa.x;
+        }
+        let bounds = IRect::cover(pa.x.min(pb.x) - w, pa.y.min(pb.y) - w, pa.x.max(pb.x) + w, pa.y.max(pb.y) + w);
+        self.push(Op::Line(pa, pb, w, c), bounds);
     }
 
     /// Sombra difusa bajo un rectángulo (menús, diálogos).
-    pub fn shadow(&mut self, _r: Rect, _radius: f32, _blur: f32, _c: Color) {
-        todo!("W1-6")
+    pub fn shadow(&mut self, r: Rect, radius: f32, blur: f32, c: Color) {
+        if c.a == 0 || r.is_empty() {
+            return;
+        }
+        let s = self.scale as f64;
+        let k = kurbo::Rect::new(r.x as f64 * s, r.y as f64 * s, r.right() as f64 * s, r.bottom() as f64 * s);
+        let blur = (blur.max(0.0) as f64) * s;
+        let rad = (radius.max(0.0) as f64 * s).min(k.width().min(k.height()) / 2.0);
+        // vello corta el gaussiano a 2,5 desviaciones; la desviación es blur / 2.
+        let m = blur * 1.25 + 1.0;
+        let bounds = IRect::cover(k.x0 - m, k.y0 - m, k.x1 + m, k.y1 + m);
+        self.push(Op::Shadow(k, rad, blur, c), bounds);
     }
 
     /// Dibuja texto con la esquina superior izquierda en `origin`.
-    pub fn text(&mut self, _t: &TextLayout, _origin: Point, _c: Color) {
-        todo!("W1-6")
+    pub fn text(&mut self, t: &TextLayout, origin: Point, c: Color) {
+        if c.a == 0 {
+            return;
+        }
+        let Ok(d) = t.inner.clone().downcast::<text::LayoutData>() else { return };
+        if d.runs.is_empty() {
+            return;
+        }
+        let s = self.scale as f64;
+        let ratio = s / d.scale as f64;
+        // Origen redondeado al píxel: la línea base cae siempre en el mismo lugar del píxel y
+        // el texto no "tiembla" al hacer scroll.
+        let o = kurbo::Point::new((origin.x as f64 * s).round(), (origin.y as f64 * s).round());
+        let bounds = raster::text_bounds(&d, o, ratio);
+        self.push(Op::Text(d, o, ratio, c), bounds);
     }
 
     /// Sube una imagen a la caché del lienzo. Misma `Arc` = mismo handle.
-    pub fn upload(&mut self, _img: &SharedImage) -> ImageHandle {
-        todo!("W1-6")
+    pub fn upload(&mut self, img: &SharedImage) -> ImageHandle {
+        let ptr = Arc::as_ptr(img) as usize;
+        if let Some(&id) = self.by_ptr.get(&ptr)
+            && let Some(u) = self.images.get_mut(&id)
+            && u.src.upgrade().is_some_and(|a| Arc::ptr_eq(&a, img))
+        {
+            u.last = self.frame;
+            return ImageHandle(id);
+        }
+        let id = self.next_image;
+        self.next_image += 1;
+        let tex = Arc::new(make_texture(img, self.raster.backend));
+        self.images.insert(id, Uploaded { src: Arc::downgrade(img), tex, last: self.frame });
+        self.by_ptr.insert(ptr, id);
+        ImageHandle(id)
+    }
+
+    /// Bytes que ocupan los textos ya rasterizados (cada texto visible se rasteriza una vez
+    /// por color y después se copia como una imagen).
+    pub fn text_cache_bytes(&self) -> usize {
+        self.raster.text.bytes()
+    }
+
+    /// Cuántos textos rasterizados hay en caché.
+    pub fn text_cache_len(&self) -> usize {
+        self.raster.text.len()
+    }
+
+    /// Presupuesto en bytes de la caché de textos rasterizados (por defecto 8 MiB). Al pasarse,
+    /// se suelta lo más viejo que no se dibujó en el último cuadro.
+    pub fn set_text_cache_budget(&mut self, bytes: usize) {
+        self.raster.text.set_budget(bytes);
+    }
+
+    /// Suelta los textos rasterizados (al cambiar de tema o de fuente).
+    pub fn clear_text_cache(&mut self) {
+        self.raster.text.clear();
+    }
+
+    /// Cuántas imágenes hay subidas.
+    pub fn images_len(&self) -> usize {
+        self.images.len()
     }
 
     /// Libera imágenes que no se usaron en los últimos `frames` cuadros.
-    pub fn evict_unused(&mut self, _frames: u32) {
-        todo!("W1-6")
+    pub fn evict_unused(&mut self, frames: u32) {
+        let now = self.frame;
+        let gone: Vec<u64> =
+            self.images.iter().filter(|(_, u)| now.saturating_sub(u.last) > frames as u64).map(|(id, _)| *id).collect();
+        for id in gone {
+            if let Some(u) = self.images.remove(&id) {
+                let ptr = u.src.as_ptr() as usize;
+                if self.by_ptr.get(&ptr) == Some(&id) {
+                    self.by_ptr.remove(&ptr);
+                }
+            }
+        }
     }
 
     /// Dibuja una imagen ajustada dentro de `dst` conservando la proporción.
-    pub fn image(&mut self, _h: &ImageHandle, _dst: Rect, _filter: Filter, _opacity: f32) {
-        todo!("W1-6")
+    pub fn image(&mut self, h: &ImageHandle, dst: Rect, filter: Filter, opacity: f32) {
+        if dst.is_empty() || opacity <= 0.0 {
+            return;
+        }
+        let frame = self.frame;
+        let Some(u) = self.images.get_mut(&h.0) else { return };
+        u.last = frame;
+        let tex = u.tex.clone();
+        if tex.w == 0 || tex.h == 0 {
+            return;
+        }
+        let s = self.scale as f64;
+        let (dw, dh) = (dst.w as f64 * s, dst.h as f64 * s);
+        let k = (dw / tex.w as f64).min(dh / tex.h as f64);
+        let (w, h) = (tex.w as f64 * k, tex.h as f64 * k);
+        let x0 = dst.x as f64 * s + (dw - w) / 2.0;
+        let y0 = dst.y as f64 * s + (dh - h) / 2.0;
+        // Esquina al píxel: si el tamaño coincide, la imagen se copia sin re-muestrear.
+        let (x0, y0) = (x0.round(), y0.round());
+        let r = kurbo::Rect::new(x0, y0, x0 + w, y0 + h);
+        self.push(Op::Image(tex, r, filter, opacity), IRect::cover(r.x0, r.y0, r.x1, r.y1));
     }
 
     /// Recorta lo que se dibuje hasta el `clip_pop` correspondiente. Se pueden anidar.
-    pub fn clip_push(&mut self, _r: Rect, _radius: f32) {
-        todo!("W1-6")
+    pub fn clip_push(&mut self, r: Rect, radius: f32) {
+        let k = self.snap(r);
+        let rad = (radius.max(0.0) as f64 * self.scale as f64).min(k.width().min(k.height()) / 2.0);
+        let shape = if rad < 0.01 { Shape::Rect(k) } else { Shape::Rounded(k, rad) };
+        let mut b = IRect::cover(k.x0, k.y0, k.x1, k.y1);
+        if let Some(prev) = self.clips.last() {
+            b = b.intersect(prev);
+        }
+        self.clips.push(b);
+        self.items.push(Item { op: Op::ClipPush(shape), bounds: b });
     }
 
     pub fn clip_pop(&mut self) {
-        todo!("W1-6")
+        if self.clips.pop().is_some() {
+            self.items.push(Item { op: Op::ClipPop, bounds: IRect::EMPTY });
+        }
     }
 
     /// Termina el cuadro. Devuelve el daño en píxeles **físicos** `(x, y, w, h)` para
     /// `wl_surface.damage_buffer`.
     pub fn finish(&mut self) -> Vec<(i32, i32, i32, i32)> {
-        todo!("W1-6")
+        while !self.clips.is_empty() {
+            self.clip_pop();
+        }
+        // Quita los recortes que no encierran nada.
+        let items = std::mem::take(&mut self.items);
+        let items = prune_clips(items);
+        let stride = self.width as usize;
+        for r in &self.damage {
+            self.raster.draw(&items, *r, &mut self.buf, stride);
+        }
+        self.items = items;
+        self.items.clear();
+        self.raster.text.trim();
+        let out = self.damage.iter().map(|r| (r.x0, r.y0, r.w(), r.h())).collect();
+        self.damage.clear();
+        self.damage_all = IRect::EMPTY;
+        out
     }
 
     /// Los píxeles ARGB8888 premultiplicados (little-endian), fila por fila.
     pub fn pixels(&self) -> &[u8] {
-        todo!("W1-6")
+        &self.buf
     }
 
     /// Guarda el lienzo como PNG (para `nido shot` y tests de snapshot).
-    pub fn save_png(&self, _path: &std::path::Path) -> std::io::Result<()> {
-        todo!("W1-6")
+    pub fn save_png(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let mut rgba = Vec::with_capacity(self.buf.len());
+        for p in self.buf.chunks_exact(4) {
+            let (b, g, r, a) = (p[0] as u32, p[1] as u32, p[2] as u32, p[3] as u32);
+            let un = |c: u32| (c * 255 + a / 2).checked_div(a).map_or(0, |v| v.min(255) as u8);
+            rgba.extend_from_slice(&[un(r), un(g), un(b), a as u8]);
+        }
+        let img = image::RgbaImage::from_raw(self.width, self.height, rgba)
+            .ok_or_else(|| std::io::Error::other("tamaño de lienzo inválido"))?;
+        img.save_with_format(path, image::ImageFormat::Png).map_err(std::io::Error::other)
+    }
+}
+
+/// Saca los pares `ClipPush`/`ClipPop` sin nada dibujado adentro (abundan: cada fila recorta
+/// su texto aunque esté fuera del daño).
+fn prune_clips(items: Vec<Item>) -> Vec<Item> {
+    if !items.iter().any(|i| matches!(i.op, Op::ClipPush(_))) {
+        return items;
+    }
+    let mut out: Vec<Item> = Vec::with_capacity(items.len());
+    for it in items {
+        if matches!(it.op, Op::ClipPop) && out.last().is_some_and(|l| matches!(l.op, Op::ClipPush(_))) {
+            out.pop();
+            continue;
+        }
+        out.push(it);
+    }
+    out
+}
+
+/// RGBA recto → textura premultiplicada para el backend.
+fn make_texture(img: &Rgba, backend: Backend) -> Texture {
+    let (w, h) = (img.width, img.height);
+    let ok =
+        w > 0 && h > 0 && w <= u16::MAX as u32 && h <= u16::MAX as u32 && img.data.len() == w as usize * h as usize * 4;
+    if !ok {
+        return Texture { vello: None, skia: None, w: 0, h: 0 };
+    }
+    match backend {
+        Backend::Vello => {
+            let meta = vello_cpu::PixelMetadata {
+                may_have_transparency: true,
+                alpha_type: vello_cpu::peniko::ImageAlphaType::Alpha,
+            };
+            let pm = vello_cpu::Pixmap::from_parts(img.data.clone(), w as u16, h as u16, meta);
+            Texture { vello: Some(Arc::new(pm)), skia: None, w, h }
+        }
+        Backend::TinySkia => {
+            let mut data = img.data.clone();
+            for p in data.chunks_exact_mut(4) {
+                let a = p[3] as u32;
+                for c in &mut p[..3] {
+                    *c = ((*c as u32 * a + 127) / 255) as u8;
+                }
+            }
+            let pm = tiny_skia::IntSize::from_wh(w, h).and_then(|s| tiny_skia::Pixmap::from_vec(data, s));
+            Texture { vello: None, skia: pm, w, h }
+        }
     }
 }
