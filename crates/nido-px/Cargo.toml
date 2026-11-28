@@ -7,6 +7,19 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["svg"]
+# Iconos SVG con resvg (Papirus, breeze y Adwaita son casi solo SVG). Sin esta feature solo
+# se cargan PNG. Su costo en el binario está medido en el informe de W1-6.
+svg = ["dep:resvg"]
+
 [dependencies]
 nido-core.workspace = true
 nido-theme.workspace = true
+vello_cpu.workspace = true
+tiny-skia.workspace = true
+parley.workspace = true
+fontique.workspace = true
+image.workspace = true
+resvg = { workspace = true, optional = true }
+log.workspace = true
