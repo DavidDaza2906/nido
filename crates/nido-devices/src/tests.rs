@@ -663,6 +663,15 @@ fn lista_monta_y_desmonta() {
     assert!(usb.mount.is_none() && !usb.can_unmount && usb.can_eject);
     assert!(by_label(&d, "root").mount.is_some() && !by_label(&d, "root").can_unmount);
 
+    // Aunque llegue el comando, / no se desmonta ni su disco se expulsa.
+    let root = by_label(&d, "root").id;
+    r.send(Command::Unmount(root));
+    let n = r.wait("rechazo de desmontar /", |e| matches!(e, Event::Notice { level: NoticeLevel::Error, .. }));
+    assert!(matches!(n, Event::Notice { text, .. } if text.contains("sistema")));
+    r.send(Command::Eject(root));
+    r.wait("rechazo de expulsar /", |e| matches!(e, Event::Notice { level: NoticeLevel::Error, .. }));
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+
     r.send(Command::Mount(usb.id));
     let ev = r.wait("Mounted", |e| matches!(e, Event::Mounted { .. }));
     assert_eq!(ev, Event::Mounted { device: Some(usb.id), url: None, at: PathBuf::from("/run/media/fake/sdb1") });

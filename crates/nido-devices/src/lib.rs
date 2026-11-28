@@ -261,22 +261,26 @@ impl Shared {
         }
         let want = shown.trim_end_matches('/').to_owned();
         let st = self.st();
-        let found = st
-            .gvfs
-            .iter()
-            .find(|i| i.device.url.as_deref().map(|u| u.trim_end_matches('/')) == Some(&want))
-            .or_else(|| {
-                // La URL pedida puede traer usuario, puerto o ruta que gvfs normaliza: se
-                // compara el protocolo y el servidor.
-                let key = |u: &str| {
-                    let (s, r) = u.split_once("://")?;
-                    let auth = r.split('/').next()?;
-                    Some((s.to_owned(), auth.rsplit('@').next()?.to_owned()))
-                };
-                let w = key(&want)?;
-                st.gvfs.iter().find(|i| i.device.url.as_deref().and_then(key).as_ref() == Some(&w))
-            })
-            .map(|i| (i.device.id, i.device.mount.clone()));
+        let found =
+            st.gvfs
+                .iter()
+                .find(|i| i.device.url.as_deref().map(|u| u.trim_end_matches('/')) == Some(&want))
+                .or_else(|| {
+                    // La URL pedida puede traer usuario, puerto, ruta o un alias del protocolo
+                    // (`ssh` → `sftp`) que gvfs normaliza: primero el mismo servidor y recurso,
+                    // después solo el servidor.
+                    let w = gvfs::mount_key(&want)?;
+                    let same =
+                        |share: bool| {
+                            st.gvfs.iter().find(|i| {
+                                i.device.url.as_deref().and_then(gvfs::mount_key).is_some_and(|k| {
+                                    k.0 == w.0 && k.1 == w.1 && (!share || (k.2.is_some() && k.2 == w.2))
+                                })
+                            })
+                        };
+                    same(true).or_else(|| same(false))
+                })
+                .map(|i| (i.device.id, i.device.mount.clone()));
         drop(st);
         match found {
             Some((id, Some(at))) => {

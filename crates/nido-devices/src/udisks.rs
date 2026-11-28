@@ -7,8 +7,8 @@
 use crate::Shared;
 use crate::bus::{call, describe, next, signal_rule, signals};
 use crate::model::{
-    self, ENCRYPTED, FILESYSTEM, Managed, blocks_of_drive, cleartext_of, drive_of, fs_block, get_bool, is_encrypted,
-    mount_of,
+    self, ENCRYPTED, FILESYSTEM, Managed, blocks_of_drive, cleartext_of, drive_can_eject, drive_of, fs_block, get_bool,
+    is_critical_mount, is_encrypted, mount_of,
 };
 use nido_core::DeviceId;
 use nido_core::event::{Event, EventSink, NoticeLevel};
@@ -195,6 +195,13 @@ impl Shared {
             (Ok(m), Ok(c)) => (m, c),
             (Err(e), _) | (_, Err(e)) => return fail(e),
         };
+        // Lo mismo que `can_unmount`, pero con datos frescos: nunca se desmonta un montaje del
+        // sistema (/, /boot, /home…) aunque llegue el comando.
+        if let Some(fs) = fs_block(&managed, path)
+            && mount_of(&managed, &fs).is_some_and(|m| is_critical_mount(&m))
+        {
+            return fail("es un montaje del sistema".into());
+        }
         if let Some(fs) = fs_block(&managed, path)
             && mount_of(&managed, &fs).is_some()
             && let Err(e) = self.unmount_fs(&conn, &fs)
@@ -222,7 +229,16 @@ impl Shared {
         let Some(drive) = drive_of(&managed, path) else {
             return fail("no es una unidad que se pueda expulsar".into());
         };
+        // Lo mismo que `can_eject`, con datos frescos: un disco interno no se expulsa (y no se
+        // desmontan sus particiones del sistema).
+        let props = managed.iter().find(|(p, _)| p.as_str() == drive).and_then(|(_, i)| i.get(model::DRIVE));
+        if !props.is_some_and(drive_can_eject) {
+            return fail("la unidad no es extraíble".into());
+        }
         let blocks = blocks_of_drive(&managed, &drive);
+        if blocks.iter().any(|b| mount_of(&managed, b).is_some_and(|m| is_critical_mount(&m))) {
+            return fail("la unidad tiene montajes del sistema".into());
+        }
         // 1. Desmontar todo lo montado de esa unidad (los bloques en claro primero).
         for b in &blocks {
             if mount_of(&managed, b).is_some()
@@ -241,7 +257,6 @@ impl Shared {
             }
         }
         // 3. Expulsar o apagar la unidad.
-        let props = managed.iter().find(|(p, _)| p.as_str() == drive).and_then(|(_, i)| i.get(model::DRIVE));
         let ejectable = props.is_some_and(|p| get_bool(p, "Ejectable"));
         let can_power_off = props.is_some_and(|p| get_bool(p, "CanPowerOff"));
         let member = if ejectable {
@@ -280,8 +295,13 @@ fn relevant(msg: &zbus::Message) -> bool {
         (OBJECT_MANAGER, "InterfacesAdded" | "InterfacesRemoved") => {
             // Los trabajos de udisks2 también se anuncian aquí; la ruta va en el cuerpo.
             let body = msg.body();
-            match body.deserialize::<(OwnedObjectPath, zbus::wire::Variant<'_>)>() {
-                Ok((p, _)) => !p.as_str().starts_with("/org/freedesktop/UDisks2/jobs/"),
+            let path = if member.as_str() == "InterfacesAdded" {
+                body.deserialize::<(OwnedObjectPath, HashMap<String, HashMap<String, Variant<'_>>>)>().map(|(p, _)| p)
+            } else {
+                body.deserialize::<(OwnedObjectPath, Vec<String>)>().map(|(p, _)| p)
+            };
+            match path {
+                Ok(p) => !p.as_str().starts_with("/org/freedesktop/UDisks2/jobs/"),
                 Err(_) => true,
             }
         }

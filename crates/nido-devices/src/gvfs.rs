@@ -134,6 +134,23 @@ pub(crate) fn redact(url: &str) -> String {
     format!("{scheme}://{user}{host}{tail}")
 }
 
+/// `(protocolo normalizado, servidor sin usuario, primer tramo de la ruta)` de una dirección,
+/// para reconocer el montaje que gvfs creó aunque lo escriba distinto (`ssh://` → `sftp://`,
+/// `webdav://` → `dav://`, mayúsculas en el servidor, subcarpetas).
+pub(crate) fn mount_key(url: &str) -> Option<(String, String, Option<String>)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = match scheme.to_ascii_lowercase().as_str() {
+        "ssh" => "sftp".to_owned(),
+        "webdav" => "dav".to_owned(),
+        "webdavs" => "davs".to_owned(),
+        s => s.to_owned(),
+    };
+    let (auth, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = auth.rsplit('@').next()?.to_ascii_lowercase();
+    let first = path.split('/').find(|s| !s.is_empty()).map(str::to_owned);
+    Some((scheme, host, first))
+}
+
 /// Se parece a un fallo de autenticación (`gio` con `LC_ALL=C`).
 pub(crate) fn looks_like_auth_failure(stderr: &str) -> bool {
     let l = stderr.to_lowercase();
@@ -448,6 +465,16 @@ mod tests {
         assert!(missing_backend_notice(&MTP).contains("gvfs-mtp"));
         assert_eq!(backend_for_scheme("mtp"), Some(MTP));
         assert_eq!(backend_for_scheme("sftp"), None);
+    }
+
+    #[test]
+    fn claves_de_montaje() {
+        let k = mount_key("ssh://usuario@PI/home").unwrap();
+        assert_eq!((k.0.as_str(), k.1.as_str()), ("sftp", "pi"));
+        assert_eq!(mount_key("webdavs://x.org/a").map(|k| k.0), Some("davs".into()));
+        let a = mount_key("smb://nas/fotos/2024").unwrap();
+        assert_eq!(a.2.as_deref(), Some("fotos"));
+        assert_ne!(mount_key("smb://nas/fotos"), mount_key("smb://nas/musica"));
     }
 
     #[test]

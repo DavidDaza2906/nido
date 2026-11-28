@@ -165,7 +165,7 @@ pub(crate) fn mount_of(m: &Managed, fs_path: &str) -> Option<PathBuf> {
 // ---------------------------------------------------------------------------------------
 
 /// Montajes que mantienen vivo el sistema: no se ofrece desmontarlos.
-fn is_critical_mount(p: &Path) -> bool {
+pub(crate) fn is_critical_mount(p: &Path) -> bool {
     p == Path::new("/") || ["/boot", "/efi", "/usr", "/var", "/etc", "/home", "/nix"].iter().any(|c| p.starts_with(c))
 }
 
@@ -184,6 +184,12 @@ pub(crate) fn free_space(p: &Path) -> Option<u64> {
     #[allow(clippy::unnecessary_cast)]
     let free = (st.f_bavail as u64).saturating_mul(st.f_frsize as u64);
     Some(free)
+}
+
+/// Una unidad extraíble que se puede expulsar o apagar.
+pub(crate) fn drive_can_eject(d: &Props) -> bool {
+    let removable = get_bool(d, "Removable") || get_bool(d, "Ejectable") || get_bool(d, "MediaRemovable");
+    removable && (get_bool(d, "Ejectable") || get_bool(d, "CanPowerOff"))
 }
 
 fn human_size(n: u64) -> String {
@@ -294,9 +300,7 @@ pub(crate) fn build(m: &Managed, id_for: &mut dyn FnMut(&str) -> DeviceId, with_
                 }
             });
 
-        let removable = drive
-            .is_some_and(|d| get_bool(d, "Removable") || get_bool(d, "Ejectable") || get_bool(d, "MediaRemovable"));
-        let can_eject = drive.is_some_and(|d| removable && (get_bool(d, "Ejectable") || get_bool(d, "CanPowerOff")));
+        let can_eject = drive.is_some_and(drive_can_eject);
         let critical = mount.as_deref().is_some_and(is_critical_mount);
         let icon = non_empty(get_str(block, "HintIconName")).or_else(|| Some(icon_for(kind).into()));
 
