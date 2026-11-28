@@ -229,3 +229,19 @@ fn textos_rasterizados_se_reusan_y_se_sueltan() {
     c.clear_text_cache();
     assert_eq!(c.text_cache_bytes(), 0);
 }
+
+#[test]
+fn el_borde_va_por_dentro() {
+    for b in BACKENDS {
+        let mut c = Canvas::new(b, 40, 40, 1.0);
+        c.begin(&[]);
+        c.stroke_rounded(Rect::new(10.0, 10.0, 20.0, 20.0), 0.0, 2.0, Color::rgba(255, 255, 255, 255));
+        c.finish();
+        assert_eq!(px(c.pixels(), 40, 10, 20)[3], 255, "{b:?}: primera columna del borde");
+        assert_eq!(px(c.pixels(), 40, 11, 20)[3], 255, "{b:?}: segunda columna del borde");
+        assert_eq!(px(c.pixels(), 40, 9, 20)[3], 0, "{b:?}: nada por fuera");
+        assert_eq!(px(c.pixels(), 40, 12, 20)[3], 0, "{b:?}: hueco por dentro");
+        assert_eq!(px(c.pixels(), 40, 29, 20)[3], 255, "{b:?}: lado derecho por dentro");
+        assert_eq!(px(c.pixels(), 40, 30, 20)[3], 0, "{b:?}: nada a la derecha");
+    }
+}
