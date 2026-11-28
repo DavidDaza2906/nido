@@ -1,7 +1,7 @@
 //! Contar clics (simple, doble, triple) a partir de `PointerKind::Down` y `time_ms`.
 //!
 //! `UiEvent` no trae el número de clic: la UI lo calcula. Este contador es la regla de
-//! referencia, para que el binario o la UI usen la misma (yami usa la misma idea).
+//! referencia, para que el binario o la UI usen la misma.
 
 use nido_core::geom::Point;
 use nido_core::input::Button;
