@@ -208,7 +208,7 @@ pub fn falla_registrada(raiz: &Path, ruta: &Path, o: Origen) -> bool {
 
 static CONTADOR: AtomicU64 = AtomicU64::new(0);
 
-fn crear_dir(d: &Path) -> std::io::Result<()> {
+pub fn crear_dir(d: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)
 }
 

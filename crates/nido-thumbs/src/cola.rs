@@ -18,6 +18,8 @@ pub struct Cola {
     /// Lo visible ahora y su posición en la lista (0 = el primero). `None` = la UI todavía no
     /// ha dicho qué ve: no se descarta nada.
     visibles: Option<HashMap<PathBuf, usize>>,
+    /// Índice de `trabajos` para que `encolar` (que corre en `handle`) sea O(1).
+    en_cola: HashSet<(PathBuf, u32)>,
     en_curso: HashSet<(PathBuf, u32)>,
     pub cerrada: bool,
 }
@@ -29,9 +31,8 @@ impl Cola {
     /// visible y esta ruta no estaba, se agrega al final de lo visible (hasta el próximo
     /// `ThumbsVisible`, que reemplaza todo).
     pub fn encolar(&mut self, t: Trabajo) -> bool {
-        if self.en_curso.contains(&(t.ruta.clone(), t.size))
-            || self.trabajos.iter().any(|x| x.ruta == t.ruta && x.size == t.size)
-        {
+        let clave = (t.ruta.clone(), t.size);
+        if self.en_curso.contains(&clave) || !self.en_cola.insert(clave) {
             return false;
         }
         if let Some(v) = &mut self.visibles {
@@ -49,7 +50,14 @@ impl Cola {
             mapa.entry(r).or_insert(i);
         }
         let antes = self.trabajos.len();
-        self.trabajos.retain(|t| mapa.contains_key(&t.ruta));
+        let en_cola = &mut self.en_cola;
+        self.trabajos.retain(|t| {
+            let queda = mapa.contains_key(&t.ruta);
+            if !queda {
+                en_cola.remove(&(t.ruta.clone(), t.size));
+            }
+            queda
+        });
         self.visibles = Some(mapa);
         antes - self.trabajos.len()
     }
@@ -67,7 +75,9 @@ impl Cola {
         }
         let (i, _) = mejor?;
         let t = self.trabajos.remove(i);
-        self.en_curso.insert((t.ruta.clone(), t.size));
+        let clave = (t.ruta.clone(), t.size);
+        self.en_cola.remove(&clave);
+        self.en_curso.insert(clave);
         Some(t)
     }
 

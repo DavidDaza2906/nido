@@ -37,6 +37,9 @@ use std::time::UNIX_EPOCH;
 /// Hilos del pool (PLAN §1).
 const HILOS: usize = 2;
 
+/// Tamaño máximo de una imagen a decodificar, por defecto (el de `Thumbnails::max_file_mb`).
+const MAX_MB_IMAGEN: u32 = 40;
+
 struct Compartido {
     cola: Mutex<Cola>,
     despertar: Condvar,
@@ -52,6 +55,8 @@ struct Config {
     /// `None`: no hay `$HOME`; se genera sin guardar.
     raiz: Option<PathBuf>,
     ffmpeg: Option<PathBuf>,
+    /// Imágenes más grandes que esto (bytes) no se decodifican: `ThumbFailed` sin anotar.
+    max_bytes: u64,
 }
 
 pub struct ThumbsService {
@@ -83,10 +88,19 @@ impl ThumbsService {
     pub fn con_config(raiz: Option<PathBuf>, ffmpeg: Option<PathBuf>, hilos: usize) -> Self {
         ThumbsService {
             compartido: Arc::new(Compartido { cola: Mutex::new(Cola::default()), despertar: Condvar::new() }),
-            config: Arc::new(Config { raiz, ffmpeg }),
+            config: Arc::new(Config { raiz, ffmpeg, max_bytes: u64::from(MAX_MB_IMAGEN) << 20 }),
             hilos,
             arrancado: false,
         }
+    }
+
+    /// Cambia el tamaño máximo de las imágenes que se decodifican (`Thumbnails::max_file_mb`).
+    /// Solo tiene efecto antes de que arranque el pool.
+    pub fn con_max_mb(mut self, mb: u32) -> Self {
+        if let Some(cfg) = Arc::get_mut(&mut self.config) {
+            cfg.max_bytes = u64::from(mb) << 20;
+        }
+        self
     }
 
     /// Arranca `n` hilos del pool (si no están ya). Lo hace `handle` solo, la primera vez que
@@ -168,6 +182,11 @@ fn bucle(c: &Compartido, cfg: &Config, out: &EventSink) {
             let mut cola = c.cola();
             let q = cola.quiere(&t.ruta);
             cola.terminado(&t);
+            // Se canceló pero volvió a la vista mientras moría el proceso: un nuevo `Thumb` de
+            // la UI se habría descartado por estar en curso, así que se vuelve a encolar.
+            if matches!(resultado, Err(Fallo::Cancelado)) && q && !cola.cerrada && cola.encolar(t.clone()) {
+                c.despertar.notify_one();
+            }
             q
         };
         if !sigue_visible {
@@ -182,6 +201,11 @@ fn bucle(c: &Compartido, cfg: &Config, out: &EventSink) {
             }
         }
     }
+}
+
+/// `$XDG_RUNTIME_DIR` (0700, del usuario), si existe.
+fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir())
 }
 
 fn a_rgba(img: image::RgbaImage) -> Result<Rgba, Fallo> {
@@ -209,7 +233,10 @@ fn procesar(t: &Trabajo, c: &Compartido, cfg: &Config) -> Result<Rgba, Fallo> {
         }
     }
 
-    let cancelado = || !c.cola().quiere(ruta);
+    let cancelado = || {
+        let cola = c.cola();
+        cola.cerrada || !cola.quiere(ruta)
+    };
     if cancelado() {
         return Err(Fallo::Cancelado);
     }
@@ -218,12 +245,20 @@ fn procesar(t: &Trabajo, c: &Compartido, cfg: &Config) -> Result<Rgba, Fallo> {
             let Some(prog) = &cfg.ffmpeg else {
                 return Err(Fallo::Temporal("ffmpegthumbnailer no está instalado".into()));
             };
-            let tmp = std::env::temp_dir().join(format!(
-                "nido-thumb-{}-{:?}.png",
-                std::process::id(),
-                std::thread::current().id()
-            ));
+            // El temporal va en un directorio 0700 propio (la raíz de la caché), no en `/tmp`:
+            // un nombre predecible en un directorio compartido permitiría a otro usuario
+            // plantar un enlace simbólico que `ffmpegthumbnailer` sobrescribiría.
+            let Some(dir) = cfg.raiz.clone().or_else(runtime_dir) else {
+                return Err(Fallo::Temporal("sin directorio privado para el temporal".into()));
+            };
+            if let Err(e) = cache::crear_dir(&dir) {
+                return Err(Fallo::Temporal(e.to_string()));
+            }
+            let tmp = dir.join(format!(".nido-video-{}-{:?}.png", std::process::id(), std::thread::current().id()));
             generar::video(ruta, mime, tier.px(), prog, &tmp, &cancelado)
+        }
+        None if meta.len() > cfg.max_bytes => {
+            return Err(Fallo::Temporal(format!("{} bytes: más que el máximo", meta.len())));
         }
         None => generar::imagen(ruta, tier.px()),
     };
@@ -448,6 +483,57 @@ mod tests {
         let Event::ThumbReady { image, .. } = &ev[0] else { panic!("{ev:?}") };
         assert_eq!((image.width, image.height), (64, 32));
         assert!(raiz.join("normal").join(cache::nombre_de_uri(&cache::uri(&video))).exists());
+    }
+
+    #[test]
+    fn imagen_demasiado_grande_falla_sin_anotar() {
+        let tmp = Tmp::nuevo();
+        let foto = tmp.join("grande.png");
+        std::fs::write(&foto, png_de(64, 64, [9, 9, 9, 255])).unwrap();
+        let raiz = tmp.join("cache");
+        let mut s = ThumbsService::con_config(Some(raiz.clone()), None, 1).con_max_mb(0);
+        let (sink, got) = EventSink::collecting();
+        s.handle(pedir(&foto, 128), &sink);
+        let ev = esperar(&got, 1);
+        assert!(matches!(ev[0], Event::ThumbFailed { .. }), "{:?}", ev[0]);
+        assert!(!raiz.join("fail").exists(), "límite de tamaño: no se anota");
+        assert!(!raiz.join("normal").exists());
+    }
+
+    /// Un video que sale de la vista mientras corre: se mata el proceso, no se emite nada y no
+    /// se anota como fallo (antes, la cancelación podía tomarse por un timeout permanente).
+    #[cfg(unix)]
+    #[test]
+    fn video_cancelado_se_mata_sin_anotar() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = Tmp::nuevo();
+        let marca = tmp.join("arranco");
+        let prog = tmp.join("lento.sh");
+        std::fs::write(&prog, format!("#!/bin/sh\n: > '{}'\nexec sleep 20\n", marca.display())).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let video = tmp.join("v.mp4");
+        std::fs::write(&video, b"x").unwrap();
+        let raiz = tmp.join("cache");
+        let mut s = ThumbsService::con_config(Some(raiz.clone()), Some(prog), 1);
+        let (sink, got) = EventSink::collecting();
+        s.handle(pedir(&video, 128), &sink);
+        let fin = Instant::now() + Duration::from_secs(10);
+        while !marca.exists() {
+            assert!(Instant::now() < fin, "el programa no arrancó");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ini = Instant::now();
+        s.handle(Command::ThumbsVisible { paths: vec![] }, &sink);
+        // El hilo queda libre cuando el proceso muere: una imagen nueva sale enseguida.
+        let foto = tmp.join("f.png");
+        std::fs::write(&foto, png_de(8, 8, [1, 1, 1, 255])).unwrap();
+        s.handle(pedir(&foto, 128), &sink);
+        let ev = esperar(&got, 1);
+        assert!(ini.elapsed() < Duration::from_secs(5), "no se mató el proceso");
+        assert!(matches!(&ev[0], Event::ThumbReady { path, .. } if *path == foto), "{ev:?}");
+        assert!(!raiz.join("fail").exists(), "una cancelación no es un fallo");
+        let restos: Vec<_> = std::fs::read_dir(&raiz).unwrap().flatten().filter(|e| e.path().is_file()).collect();
+        assert!(restos.is_empty(), "temporal sin borrar: {restos:?}");
     }
 
     #[test]

@@ -91,6 +91,8 @@ pub fn video(
     temporal: &Path,
     cancelado: &dyn Fn() -> bool,
 ) -> Result<Generada, Fallo> {
+    // Un resto de una ejecución anterior no debe pasar por la salida de esta.
+    let _ = std::fs::remove_file(temporal);
     let mut hijo = Command::new(programa)
         .arg("-i")
         .arg(ruta)
@@ -111,11 +113,14 @@ pub fn video(
             Ok(None) => {}
             Err(e) => break Err(e),
         }
-        if cancelado() || inicio.elapsed() > TIEMPO_MAX_VIDEO {
+        // Se evalúa una sola vez: si se volviera a preguntar tras matar el proceso y la ruta
+        // hubiera vuelto a la vista, una cancelación se anotaría como fallo permanente.
+        let cancelar = cancelado();
+        if cancelar || inicio.elapsed() > TIEMPO_MAX_VIDEO {
             let _ = hijo.kill();
             let _ = hijo.wait();
             let _ = std::fs::remove_file(temporal);
-            return Err(if cancelado() {
+            return Err(if cancelar {
                 Fallo::Cancelado
             } else {
                 Fallo::Permanente("ffmpegthumbnailer tardó demasiado".into())
