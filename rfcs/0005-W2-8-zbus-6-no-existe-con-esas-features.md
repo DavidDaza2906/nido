@@ -50,3 +50,5 @@ reposo). No usa ninguna dependencia nueva y no pasa por `zbus`. Si el coordinado
 ## Estado
 
 Aplicado en la integración de la ola 2: `zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }`. nido-portal sigue con su cliente D-Bus propio (`dbus.rs`); pasarlo a zbus queda como decisión pendiente.
+
+Actualización (W3-9): nido-portal ya usa zbus 6 (`Builder` + `ObjectServer` con `#[interface]`, un hilo `nido-portal` que corre `zbus::block_on`); `dbus.rs` se borró. La API pública (`Server`, `Request`, `Reply`) no cambió y los tests de integración de la ola 2 pasan sin tocarlos. Decisión cerrada.

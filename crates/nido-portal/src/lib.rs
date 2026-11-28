@@ -11,9 +11,10 @@
 //! llena. Dos apps pidiendo a la vez = dos ventanas. `SaveFiles` usa `PickMode::Dir` con
 //! `Pick::files`.
 //!
-//! D-Bus va por un cliente mínimo propio sobre un socket Unix (módulo interno `dbus`), sin tokio
-//! ni hilos de más: un solo hilo lector bloqueado en el socket (cero CPU en reposo). Ver
-//! `rfcs/0005-W2-8-zbus-6-no-existe-con-esas-features.md` para el porqué.
+//! D-Bus va por `zbus` 6 (sin tokio): un solo hilo `nido-portal` ejecuta la conexión con
+//! `zbus::block_on` y atiende los métodos del `ObjectServer`; en reposo está bloqueado en el
+//! socket (cero CPU). Cada `Request` del portal es un objeto D-Bus propio mientras el diálogo
+//! está abierto.
 //!
 //! Seguridad: solo devuelve las rutas que el usuario eligió; el `parent_window` se usa con
 //! `xdg-foreign` para ponerse encima de la app que pidió, nunca para leer nada de ella. Los
@@ -32,20 +33,26 @@
 //! pegan los nombres de `Pick::files`; si la UI renombró para no pisar archivos, puede mandar una
 //! ruta completa por archivo, en el mismo orden.
 
-mod dbus;
 mod portal;
 mod uri;
 
-use dbus::{Conn, Message, NO_REPLY, Value};
 use nido_core::state::{Pick, PickResult};
-use portal::{Answer, Method, PortalFilter};
+use portal::{Answer, Method, Options, PortalFilter};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 use std::thread::JoinHandle;
+use zbus::connection::Builder;
+use zbus::fdo::{self, RequestNameFlags, RequestNameReply};
+use zbus::wire::ObjectPath;
+use zbus::{Connection, MatchRule, MessageStream, ObjectServer, interface};
 
 pub use portal::{RESPONSE_CANCELLED, RESPONSE_OK, RESPONSE_OTHER};
 pub use uri::{path_to_uri, uri_to_path};
@@ -58,12 +65,10 @@ pub const FILE_MANAGER_BUS_NAME: &str = "org.freedesktop.FileManager1";
 pub const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 pub const FILE_MANAGER_PATH: &str = "/org/freedesktop/FileManager1";
 
+#[cfg(test)]
 const FILE_CHOOSER_IFACE: &str = "org.freedesktop.impl.portal.FileChooser";
+#[cfg(test)]
 const REQUEST_IFACE: &str = "org.freedesktop.impl.portal.Request";
-const FILE_MANAGER_IFACE: &str = "org.freedesktop.FileManager1";
-const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
-const PEER: &str = "org.freedesktop.DBus.Peer";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 /// Lo que llega del portal o de FileManager1 y el binario tiene que atender en el hilo de la UI.
 #[derive(Debug)]
@@ -174,6 +179,9 @@ struct PendingState {
     done: bool,
     closed: bool,
     on_close: Vec<Box<dyn FnOnce() + Send>>,
+    /// Lo que se le va a contestar al portal; lo recoge el método D-Bus que está esperando.
+    outcome: Option<(u32, Options)>,
+    waker: Option<Waker>,
 }
 
 /// Un pedido del portal esperando a la UI. Vive en `Shared::pending` (por su `handle`) hasta
@@ -181,8 +189,6 @@ struct PendingState {
 struct Pending {
     shared: Arc<Shared>,
     caller: Option<String>,
-    call_serial: u32,
-    no_reply: bool,
     handle: String,
     method: Method,
     app_id: String,
@@ -197,20 +203,16 @@ impl Pending {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn respond(&self, code: u32, results: Value) {
-        if self.no_reply {
-            return;
-        }
-        let m = Message {
-            kind: dbus::METHOD_RETURN,
-            flags: NO_REPLY,
-            reply_serial: Some(self.call_serial),
-            destination: self.caller.clone(),
-            body: vec![Value::U32(code), results],
-            ..Default::default()
+    /// Deja la respuesta para el método D-Bus que espera (corre en el hilo del portal) y lo
+    /// despierta. Nunca bloquea: se llama desde el hilo de la UI.
+    fn respond(&self, code: u32, results: Options) {
+        let waker = {
+            let mut st = self.lock();
+            st.outcome = Some((code, results));
+            st.waker.take()
         };
-        if let Err(e) = self.shared.conn.send(&m) {
-            log::warn!("nido-portal: no se pudo responder {}: {e}", self.handle);
+        if let Some(w) = waker {
+            w.wake();
         }
     }
 
@@ -235,8 +237,9 @@ impl Pending {
         self.respond(code, results);
     }
 
-    /// `Request.Close` (con `respond`) o el bus se cayó (sin).
-    fn close(&self, respond: bool) {
+    /// `Request.Close` o el bus se cayó o quien pidió se fue. Siempre termina el método D-Bus
+    /// que espera (para que quite el objeto `Request`); si nadie escucha, la respuesta se pierde.
+    fn close(&self) {
         let cbs = {
             let mut st = self.lock();
             if st.done {
@@ -247,17 +250,32 @@ impl Pending {
             std::mem::take(&mut st.on_close)
         };
         self.forget();
-        if respond {
-            self.respond(RESPONSE_OTHER, Value::dict(vec![]));
-        }
+        self.respond(RESPONSE_OTHER, Options::new());
         for f in cbs {
             f();
         }
     }
 }
 
+/// Espera la respuesta de un [`Pending`].
+struct Outcome(Arc<Pending>);
+
+impl Future for Outcome {
+    type Output = (u32, Options);
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut st = self.0.lock();
+        match st.outcome.take() {
+            Some(o) => Poll::Ready(o),
+            None => {
+                st.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
 struct Shared {
-    conn: Conn,
     pending: Mutex<HashMap<String, Arc<Pending>>>,
     stopping: AtomicBool,
 }
@@ -266,6 +284,204 @@ impl Shared {
     fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Pending>>> {
         self.pending.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// Cierra todos los pedidos abiertos (sin bus no hay a quién responder).
+    fn close_all(&self) {
+        let left: Vec<_> = self.pending().drain().map(|(_, p)| p).collect();
+        for p in left {
+            p.close();
+        }
+    }
+}
+
+type OnRequest = Arc<dyn Fn(Request) + Send + Sync>;
+
+/// Un pánico en `on_request` no debe dejar al portal sordo. El `Reply` que iba dentro se suelta
+/// al desenrollar y responde "cancelado".
+fn deliver(on_request: &OnRequest, r: Request) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_request(r))).is_err() {
+        log::error!("nido-portal: pánico atendiendo un pedido; se sigue");
+    }
+}
+
+/// `org.freedesktop.impl.portal.FileChooser`.
+struct FileChooser {
+    shared: Arc<Shared>,
+    on_request: OnRequest,
+}
+
+#[interface(name = "org.freedesktop.impl.portal.FileChooser")]
+impl FileChooser {
+    #[allow(clippy::too_many_arguments)]
+    async fn open_file(
+        &self,
+        handle: ObjectPath<'_>,
+        app_id: String,
+        parent_window: String,
+        title: String,
+        options: Options,
+        #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> fdo::Result<(u32, Options)> {
+        let a = Args { handle, app_id, parent_window, title, options };
+        pick(self, Method::OpenFile, a, &hdr, server).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn save_file(
+        &self,
+        handle: ObjectPath<'_>,
+        app_id: String,
+        parent_window: String,
+        title: String,
+        options: Options,
+        #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> fdo::Result<(u32, Options)> {
+        let a = Args { handle, app_id, parent_window, title, options };
+        pick(self, Method::SaveFile, a, &hdr, server).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn save_files(
+        &self,
+        handle: ObjectPath<'_>,
+        app_id: String,
+        parent_window: String,
+        title: String,
+        options: Options,
+        #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> fdo::Result<(u32, Options)> {
+        let a = Args { handle, app_id, parent_window, title, options };
+        pick(self, Method::SaveFiles, a, &hdr, server).await
+    }
+}
+
+struct Args<'a> {
+    handle: ObjectPath<'a>,
+    app_id: String,
+    parent_window: String,
+    title: String,
+    options: Options,
+}
+
+/// Atiende un `OpenFile`/`SaveFile`/`SaveFiles`: registra el objeto `Request`, avisa a la UI y
+/// espera su respuesta (el método D-Bus queda abierto hasta entonces, sin bloquear ningún hilo).
+async fn pick(
+    fc: &FileChooser,
+    method: Method,
+    a: Args<'_>,
+    hdr: &zbus::message::Header<'_>,
+    server: &ObjectServer,
+) -> fdo::Result<(u32, Options)> {
+    let handle = a.handle.to_string();
+    let d = portal::decode(method, &a.parent_window, &a.title, &a.options);
+    let p = Arc::new(Pending {
+        shared: fc.shared.clone(),
+        caller: hdr.sender().map(|s| s.to_string()),
+        handle: handle.clone(),
+        method,
+        app_id: a.app_id,
+        filters: d.filters,
+        choices: d.choices,
+        files: d.files,
+        state: Mutex::new(PendingState::default()),
+    });
+    let invalid = |p: &Pending, why: &str| {
+        // `done` para que soltar `p` no intente responder.
+        p.lock().done = true;
+        Err(fdo::Error::InvalidArgs(why.into()))
+    };
+    {
+        let mut map = fc.shared.pending();
+        if map.contains_key(&handle) || handle == PORTAL_PATH || handle == FILE_MANAGER_PATH {
+            drop(map);
+            return invalid(&p, "ya hay un pedido en esa ruta");
+        }
+        map.insert(handle.clone(), p.clone());
+    }
+    match server.at(a.handle.clone(), RequestObject { pending: p.clone() }).await {
+        Ok(None) => {}
+        Ok(Some(_)) | Err(_) => {
+            p.forget();
+            return invalid(&p, "no se pudo crear el objeto del pedido");
+        }
+    }
+    deliver(
+        &fc.on_request,
+        Request::Pick {
+            pick: d.pick,
+            folder: d.folder,
+            parent_window: d.parent_window,
+            reply: Reply { inner: Some(p.clone()) },
+        },
+    );
+    let out = Outcome(p).await;
+    if let Err(e) = server.remove::<RequestObject, _>(a.handle).await {
+        log::warn!("nido-portal: no se pudo quitar {handle}: {e}");
+    }
+    Ok(out)
+}
+
+/// `org.freedesktop.impl.portal.Request`: el objeto de cada pedido abierto.
+struct RequestObject {
+    pending: Arc<Pending>,
+}
+
+#[interface(name = "org.freedesktop.impl.portal.Request")]
+impl RequestObject {
+    async fn close(&self, #[zbus(header)] hdr: zbus::message::Header<'_>) -> fdo::Result<()> {
+        // Solo quien hizo el pedido (xdg-desktop-portal) puede cerrarlo.
+        let sender = hdr.sender().map(|s| s.to_string());
+        if self.pending.caller != sender {
+            return Err(fdo::Error::AccessDenied("solo quien pidió puede cerrar".into()));
+        }
+        self.pending.close();
+        Ok(())
+    }
+}
+
+/// `org.freedesktop.FileManager1`.
+struct FileManager {
+    on_request: OnRequest,
+}
+
+impl FileManager {
+    fn show(&self, member: &str, uris: Vec<String>, make: fn(Vec<PathBuf>) -> Request) {
+        let paths: Vec<PathBuf> = uris
+            .iter()
+            .filter_map(|u| {
+                let p = uri_to_path(u);
+                if p.is_none() {
+                    log::warn!("nido-portal: {member}: URI no local, se ignora: {u}");
+                }
+                p
+            })
+            .collect();
+        if !paths.is_empty() {
+            deliver(&self.on_request, make(paths));
+        }
+    }
+}
+
+#[interface(name = "org.freedesktop.FileManager1")]
+impl FileManager {
+    async fn show_folders(&self, uri_list: Vec<String>, _start_up_id: String) {
+        self.show("ShowFolders", uri_list, Request::ShowFolders);
+    }
+
+    async fn show_items(&self, uri_list: Vec<String>, _start_up_id: String) {
+        self.show("ShowItems", uri_list, Request::ShowItems);
+    }
+
+    async fn show_item_properties(&self, uri_list: Vec<String>, _start_up_id: String) {
+        self.show("ShowItemProperties", uri_list, Request::ShowProperties);
+    }
+
+    async fn sort_order_for_url(&self, _url: String) -> (String, String) {
+        ("name".into(), "ascending".into())
+    }
 }
 
 /// El servidor D-Bus. Corre en su hilo y entrega `Request`s por `on_request` (que debe
@@ -273,6 +489,8 @@ impl Shared {
 pub struct Server {
     shared: Arc<Shared>,
     names: Vec<String>,
+    unique: String,
+    conn: Connection,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -280,82 +498,34 @@ impl Server {
     /// Se conecta al bus de sesión y toma [`PORTAL_BUS_NAME`] y [`FILE_MANAGER_BUS_NAME`].
     /// Falla solo si no consigue ninguno de los dos.
     pub fn start(on_request: impl Fn(Request) + Send + Sync + 'static) -> Result<Server, String> {
-        Self::start_on(&dbus::session_address()?, on_request)
+        Self::start_with(None, Arc::new(on_request))
     }
 
     /// Como [`start`](Self::start), en el bus de `address` (formato D-Bus: `unix:path=…`).
     /// Los tests lo usan con un `dbus-daemon` privado.
     pub fn start_on(address: &str, on_request: impl Fn(Request) + Send + Sync + 'static) -> Result<Server, String> {
-        let mut backlog = vec![];
-        let (conn, mut reader) = Conn::connect(address, &mut backlog)
-            .map_err(|e| format!("nido-portal: no se pudo conectar a D-Bus: {e}"))?;
-        let mut names = vec![];
-        for name in [PORTAL_BUS_NAME, FILE_MANAGER_BUS_NAME] {
-            let req = Message::call(
-                "org.freedesktop.DBus",
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "RequestName",
-                vec![Value::Str(name.into()), Value::U32(4)], // DO_NOT_QUEUE
-            );
-            match conn.call_sync(&mut reader, req, &mut backlog) {
-                Ok(r) => match r.body.first().and_then(Value::as_u32) {
-                    Some(1) | Some(4) => names.push(name.to_string()),
-                    _ => log::warn!("nido-portal: {name} ya tiene dueño; no se atiende"),
-                },
-                Err(e) => log::warn!("nido-portal: no se pudo pedir {name}: {e}"),
-            }
-        }
-        if names.is_empty() {
-            conn.shutdown();
-            return Err("nido-portal: los nombres del portal y de FileManager1 ya tienen dueño".into());
-        }
-        // Avisos de conexiones que se van (`new_owner` vacío), para cerrar los diálogos de quien
-        // pidió y ya no está (p. ej. xdg-desktop-portal reiniciado). Solo llegan al desconectarse
-        // alguien, así que el hilo sigue quieto en reposo.
-        let watch = Message::call(
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "AddMatch",
-            vec![Value::Str(
-                "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',\
-                 member='NameOwnerChanged',arg2=''"
-                    .into(),
-            )],
-        );
-        if let Err(e) = conn.call_sync(&mut reader, watch, &mut backlog) {
-            log::warn!("nido-portal: no se pudo vigilar las desconexiones: {e}");
-        }
+        Self::start_with(Some(address.to_string()), Arc::new(on_request))
+    }
 
-        let shared = Arc::new(Shared { conn, pending: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false) });
-        let on_request: Box<dyn Fn(Request) + Send + Sync> = Box::new(on_request);
+    fn start_with(address: Option<String>, on_request: OnRequest) -> Result<Server, String> {
+        let shared = Arc::new(Shared { pending: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false) });
+        let (tx, rx) = channel::<Result<(Connection, Vec<String>), String>>();
         let sh = shared.clone();
         let thread = std::thread::Builder::new()
             .name("nido-portal".into())
-            .spawn(move || {
-                for m in backlog {
-                    dispatch_guarded(&sh, &*on_request, m);
-                }
-                loop {
-                    match Message::read_from(&mut reader) {
-                        Ok(m) => dispatch_guarded(&sh, &*on_request, m),
-                        Err(e) => {
-                            if !sh.stopping.load(Ordering::Relaxed) {
-                                log::warn!("nido-portal: se cortó la conexión con D-Bus: {e}");
-                            }
-                            break;
-                        }
-                    }
-                }
-                // Sin bus no hay a quién responder: los diálogos abiertos se cierran.
-                let left: Vec<_> = sh.pending().drain().map(|(_, p)| p).collect();
-                for p in left {
-                    p.close(false);
-                }
-            })
+            .spawn(move || zbus::block_on(run(address, on_request, sh, tx)))
             .map_err(|e| format!("nido-portal: no se pudo crear el hilo: {e}"))?;
-        Ok(Server { shared, names, thread: Some(thread) })
+        match rx.recv() {
+            Ok(Ok((conn, names))) => {
+                let unique = conn.unique_name().map(|n| n.to_string()).unwrap_or_default();
+                Ok(Server { shared, names, unique, conn, thread: Some(thread) })
+            }
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(e)
+            }
+            Err(_) => Err("nido-portal: el hilo del portal terminó sin conectarse".into()),
+        }
     }
 
     /// Los nombres de bus que se consiguieron.
@@ -365,234 +535,120 @@ impl Server {
 
     /// El nombre único de la conexión (`:1.42`).
     pub fn unique_name(&self) -> String {
-        self.shared.conn.unique_name()
+        self.unique.clone()
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::Relaxed);
-        self.shared.conn.shutdown();
-        if let Some(t) = self.thread.take()
-            && t.thread().id() != std::thread::current().id()
-        {
-            let _ = t.join();
+        let Some(t) = self.thread.take() else { return };
+        // Si el último dueño se suelta desde un callback (hilo del portal) no se puede cerrar
+        // ni esperar desde aquí: el hilo termina cuando se caiga el bus.
+        if t.thread().id() == std::thread::current().id() {
+            return;
         }
+        let _ = zbus::block_on(self.conn.clone().close());
+        let _ = t.join();
     }
 }
 
-/// Un pánico en `on_request` no debe dejar al portal sordo.
-fn dispatch_guarded(sh: &Arc<Shared>, on_request: &(dyn Fn(Request) + Send + Sync), m: Message) {
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(sh, on_request, m)));
-    if r.is_err() {
-        log::error!("nido-portal: pánico atendiendo un mensaje; se sigue");
-    }
-}
+type Ready = Result<(Connection, Vec<String>), String>;
 
-fn dispatch(sh: &Arc<Shared>, on_request: &(dyn Fn(Request) + Send + Sync), m: Message) {
-    if m.kind == dbus::SIGNAL {
-        return vanished(sh, &m);
-    }
-    if m.kind != dbus::METHOD_CALL {
-        return;
-    }
-    let wants_reply = m.flags & NO_REPLY == 0;
-    let send = |r: Message| {
-        if wants_reply && let Err(e) = sh.conn.send(&r) {
-            log::warn!("nido-portal: no se pudo responder: {e}");
+/// Todo el trabajo del hilo del portal: conectar, publicar los objetos, tomar los nombres y
+/// vigilar las desconexiones hasta que se cierre la conexión.
+async fn run(
+    address: Option<String>,
+    on_request: OnRequest,
+    shared: Arc<Shared>,
+    ready: std::sync::mpsc::Sender<Ready>,
+) {
+    let setup = async {
+        let b = match &address {
+            Some(a) => Builder::address(a.as_str()),
+            None => Builder::session(),
+        };
+        let conn = b
+            .serve_at(PORTAL_PATH, FileChooser { shared: shared.clone(), on_request: on_request.clone() })
+            .serve_at(FILE_MANAGER_PATH, FileManager { on_request: on_request.clone() })
+            .build()
+            .await
+            .map_err(|e| format!("nido-portal: no se pudo conectar a D-Bus: {e}"))?;
+        let mut names = vec![];
+        for name in [PORTAL_BUS_NAME, FILE_MANAGER_BUS_NAME] {
+            match conn.request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE).await {
+                Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => names.push(name.to_string()),
+                Ok(_) => log::warn!("nido-portal: {name} ya tiene dueño; no se atiende"),
+                Err(e) => log::warn!("nido-portal: no se pudo pedir {name}: {e}"),
+            }
+        }
+        if names.is_empty() {
+            let _ = conn.close().await;
+            return Err("nido-portal: los nombres del portal y de FileManager1 ya tienen dueño".to_string());
+        }
+        // Avisos de conexiones que se van (`new_owner` vacío), para cerrar los diálogos de quien
+        // pidió y ya no está (p. ej. xdg-desktop-portal reiniciado). Solo llegan al desconectarse
+        // alguien, así que el hilo sigue quieto en reposo.
+        let rule = MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender("org.freedesktop.DBus")
+            .interface("org.freedesktop.DBus")
+            .member("NameOwnerChanged")
+            .arg(2, "")
+            .build();
+        let stream = match rule {
+            Ok(r) => MessageStream::for_match_rule(r, &conn, None).await.ok(),
+            Err(_) => None,
+        };
+        if stream.is_none() {
+            log::warn!("nido-portal: no se pudo vigilar las desconexiones");
+        }
+        Ok((conn, names, stream))
+    };
+    let (conn, names, stream) = match setup.await {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
         }
     };
-    let error = |name: &str, text: &str| send(Message::error_to(&m, name, text));
-    let path = m.path.as_deref().unwrap_or("");
-    let member = m.member.as_deref().unwrap_or("");
-    let iface = m.interface.as_deref();
-    let is = |want: &str| iface.is_none_or(|i| i == want);
-
-    match member {
-        "Introspect" if is(INTROSPECTABLE) => send(Message::reply_to(&m, vec![Value::Str(introspect(sh, path))])),
-        "Ping" if is(PEER) => send(Message::reply_to(&m, vec![])),
-        "GetMachineId" if is(PEER) => {
-            let id = std::fs::read_to_string("/etc/machine-id").unwrap_or_default();
-            send(Message::reply_to(&m, vec![Value::Str(id.trim().to_string())]))
-        }
-        "GetAll" if iface == Some(PROPERTIES) && known_path(sh, path) => {
-            send(Message::reply_to(&m, vec![Value::dict(vec![])]))
-        }
-        "Get" | "Set" if iface == Some(PROPERTIES) => {
-            error("org.freedesktop.DBus.Error.UnknownProperty", "nido-portal no tiene propiedades")
-        }
-        "OpenFile" | "SaveFile" | "SaveFiles" if path == PORTAL_PATH && is(FILE_CHOOSER_IFACE) => {
-            let method = match member {
-                "OpenFile" => Method::OpenFile,
-                "SaveFile" => Method::SaveFile,
-                _ => Method::SaveFiles,
-            };
-            pick(sh, on_request, &m, method, &error);
-        }
-        "ShowFolders" | "ShowItems" | "ShowItemProperties" if path == FILE_MANAGER_PATH && is(FILE_MANAGER_IFACE) => {
-            if m.signature != "ass" {
-                return error("org.freedesktop.DBus.Error.InvalidArgs", "se esperaba (as, s)");
-            }
-            let paths: Vec<PathBuf> = m.body[0]
-                .items()
-                .unwrap_or(&[])
-                .iter()
-                .filter_map(|u| {
-                    let u = u.as_str()?;
-                    let p = uri_to_path(u);
-                    if p.is_none() {
-                        log::warn!("nido-portal: {member}: URI no local, se ignora: {u}");
-                    }
-                    p
-                })
-                .collect();
-            send(Message::reply_to(&m, vec![]));
-            if !paths.is_empty() {
-                on_request(match member {
-                    "ShowFolders" => Request::ShowFolders(paths),
-                    "ShowItems" => Request::ShowItems(paths),
-                    _ => Request::ShowProperties(paths),
-                });
-            }
-        }
-        "SortOrderForUrl" if path == FILE_MANAGER_PATH && is(FILE_MANAGER_IFACE) => {
-            send(Message::reply_to(&m, vec![Value::Str("name".into()), Value::Str("ascending".into())]))
-        }
-        "Close" if is(REQUEST_IFACE) => {
-            let p = sh.pending().get(path).cloned();
-            match p {
-                // Solo quien hizo el pedido (xdg-desktop-portal) puede cerrarlo.
-                Some(p) if p.caller == m.sender => {
-                    send(Message::reply_to(&m, vec![]));
-                    p.close(true);
+    let _ = ready.send(Ok((conn.clone(), names)));
+    drop(ready);
+    match stream {
+        Some(mut stream) => {
+            while let Some(m) = next(&mut stream).await {
+                if let Ok(m) = m {
+                    vanished(&shared, &m);
                 }
-                Some(_) => error("org.freedesktop.DBus.Error.AccessDenied", "solo quien pidió puede cerrar"),
-                None => error("org.freedesktop.DBus.Error.UnknownObject", "no hay pedido en esa ruta"),
             }
         }
-        _ => error("org.freedesktop.DBus.Error.UnknownMethod", &format!("método desconocido: {member} en {path}")),
+        None => conn.closed().await,
     }
+    if !shared.stopping.load(Ordering::Relaxed) {
+        log::warn!("nido-portal: se cortó la conexión con D-Bus");
+    }
+    // Sin bus no hay a quién responder: los diálogos abiertos se cierran.
+    shared.close_all();
+}
+
+async fn next(s: &mut MessageStream) -> Option<zbus::Result<zbus::Message>> {
+    use zbus::export::futures_core::Stream;
+    std::future::poll_fn(|cx| Pin::new(&mut *s).poll_next(cx)).await
 }
 
 /// `NameOwnerChanged(name, old, "")` del bus: si `name` tenía pedidos abiertos, se cierran (sin
-/// responder: ya no hay a quién).
-fn vanished(sh: &Arc<Shared>, m: &Message) {
-    if m.sender.as_deref() != Some("org.freedesktop.DBus")
-        || m.member.as_deref() != Some("NameOwnerChanged")
-        || m.signature != "sss"
-        || m.body[2].as_str() != Some("")
-    {
+/// respuesta posible: ya no hay a quién).
+fn vanished(sh: &Arc<Shared>, m: &zbus::Message) {
+    let Ok((name, _old, new)) = m.body().deserialize::<(String, String, String)>() else { return };
+    if !new.is_empty() {
         return;
     }
-    let Some(name) = m.body[0].as_str() else { return };
     let gone: Vec<Arc<Pending>> =
-        sh.pending().values().filter(|p| p.caller.as_deref() == Some(name)).cloned().collect();
+        sh.pending().values().filter(|p| p.caller.as_deref() == Some(name.as_str())).cloned().collect();
     for p in gone {
         log::info!("nido-portal: {name} se desconectó; se cierra {}", p.handle);
-        p.close(false);
+        p.close();
     }
-}
-
-fn pick(
-    sh: &Arc<Shared>,
-    on_request: &(dyn Fn(Request) + Send + Sync),
-    m: &Message,
-    method: Method,
-    error: &dyn Fn(&str, &str),
-) {
-    if m.signature != "osssa{sv}" {
-        return error("org.freedesktop.DBus.Error.InvalidArgs", "se esperaba (o, s, s, s, a{sv})");
-    }
-    let s = |i: usize| m.body[i].as_str().unwrap_or("");
-    let handle = s(0).to_string();
-    let d = portal::decode(method, s(2), s(3), &m.body[4]);
-    let p = Arc::new(Pending {
-        shared: sh.clone(),
-        caller: m.sender.clone(),
-        call_serial: m.serial,
-        no_reply: m.flags & NO_REPLY != 0,
-        handle: handle.clone(),
-        method,
-        app_id: s(1).to_string(),
-        filters: d.filters,
-        choices: d.choices,
-        files: d.files,
-        state: Mutex::new(PendingState::default()),
-    });
-    {
-        let mut map = sh.pending();
-        if map.contains_key(&handle) || handle == PORTAL_PATH || handle == FILE_MANAGER_PATH {
-            drop(map);
-            // `done` para que soltar `p` no intente responder.
-            p.lock().done = true;
-            return error("org.freedesktop.DBus.Error.InvalidArgs", "ya hay un pedido en esa ruta");
-        }
-        map.insert(handle, p.clone());
-    }
-    on_request(Request::Pick {
-        pick: d.pick,
-        folder: d.folder,
-        parent_window: d.parent_window,
-        reply: Reply { inner: Some(p) },
-    });
-}
-
-fn known_path(sh: &Shared, path: &str) -> bool {
-    path == PORTAL_PATH || path == FILE_MANAGER_PATH || sh.pending().contains_key(path)
-}
-
-const XML_HEAD: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">"#;
-
-const XML_STD: &str = r#"<interface name="org.freedesktop.DBus.Introspectable"><method name="Introspect"><arg type="s" direction="out"/></method></interface><interface name="org.freedesktop.DBus.Peer"><method name="Ping"/><method name="GetMachineId"><arg type="s" direction="out"/></method></interface>"#;
-
-fn xml_pick(name: &str) -> String {
-    format!(
-        r#"<method name="{name}"><arg type="o" name="handle" direction="in"/><arg type="s" name="app_id" direction="in"/><arg type="s" name="parent_window" direction="in"/><arg type="s" name="title" direction="in"/><arg type="a{{sv}}" name="options" direction="in"/><arg type="u" name="response" direction="out"/><arg type="a{{sv}}" name="results" direction="out"/></method>"#
-    )
-}
-
-fn xml_show(name: &str) -> String {
-    format!(
-        r#"<method name="{name}"><arg type="as" name="uriList" direction="in"/><arg type="s" name="startUpId" direction="in"/></method>"#
-    )
-}
-
-/// XML de introspección: interfaces del objeto en `path` y sus hijos inmediatos.
-fn introspect(sh: &Shared, path: &str) -> String {
-    let mut objects = vec![PORTAL_PATH.to_string(), FILE_MANAGER_PATH.to_string()];
-    objects.extend(sh.pending().keys().cloned());
-    let mut out = format!("{XML_HEAD}<node>{XML_STD}");
-    if path == PORTAL_PATH {
-        out += &format!(
-            r#"<interface name="{FILE_CHOOSER_IFACE}">{}{}{}</interface>"#,
-            xml_pick("OpenFile"),
-            xml_pick("SaveFile"),
-            xml_pick("SaveFiles")
-        );
-    } else if path == FILE_MANAGER_PATH {
-        out += &format!(
-            r#"<interface name="{FILE_MANAGER_IFACE}">{}{}{}<method name="SortOrderForUrl"><arg type="s" name="url" direction="in"/><arg type="s" name="role" direction="out"/><arg type="s" name="order" direction="out"/></method></interface>"#,
-            xml_show("ShowFolders"),
-            xml_show("ShowItems"),
-            xml_show("ShowItemProperties")
-        );
-    } else if sh.pending().contains_key(path) {
-        out += &format!(r#"<interface name="{REQUEST_IFACE}"><method name="Close"/></interface>"#);
-    }
-    let prefix = if path == "/" { "/".to_string() } else { format!("{path}/") };
-    let mut children: Vec<&str> = objects
-        .iter()
-        .filter_map(|o| o.strip_prefix(&prefix))
-        .filter_map(|rest| rest.split('/').next())
-        .filter(|c| !c.is_empty())
-        .collect();
-    children.sort_unstable();
-    children.dedup();
-    for c in children {
-        out += &format!(r#"<node name="{c}"/>"#);
-    }
-    out += "</node>";
-    out
 }
 
 #[cfg(test)]

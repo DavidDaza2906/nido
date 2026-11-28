@@ -1,4 +1,4 @@
-//! Tests con el cliente D-Bus propio: lo que `gdbus` no puede hacer, como mandar `OpenFile` y
+//! Tests con un cliente `zbus` propio: lo que `gdbus` no puede hacer, como mandar `OpenFile` y
 //! `Request.Close` desde la misma conexión (igual que xdg-desktop-portal).
 
 #[path = "../tests/common/bus.rs"]
@@ -7,56 +7,118 @@ mod bus;
 use super::*;
 use bus::PrivateBus;
 use nido_core::state::PickResult;
-use std::io::BufReader;
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc::channel;
 use std::time::Duration;
+use zbus::message::Type as MsgType;
+use zbus::wire::Variant;
+use zbus::{Message, block_on};
 
 const ESPERA: Duration = Duration::from_secs(10);
 
-fn cliente(bus: &PrivateBus) -> (Conn, BufReader<UnixStream>) {
-    let (c, r) = Conn::connect(&bus.address, &mut vec![]).expect("cliente");
-    r.get_ref().set_read_timeout(Some(ESPERA)).unwrap();
-    (c, r)
+/// Si un test se cuelga esperando al bus, aborta en vez de quedarse para siempre.
+struct Perro(Arc<AtomicBool>);
+
+impl Perro {
+    fn nuevo() -> Perro {
+        let fin = Arc::new(AtomicBool::new(false));
+        let f = fin.clone();
+        std::thread::spawn(move || {
+            for _ in 0..90 {
+                std::thread::sleep(Duration::from_secs(1));
+                if f.load(Ordering::Relaxed) {
+                    return;
+                }
+            }
+            eprintln!("test colgado: se aborta");
+            std::process::abort();
+        });
+        Perro(fin)
+    }
 }
 
-fn open_file(handle: &str) -> Message {
-    Message::call(
-        PORTAL_BUS_NAME,
-        PORTAL_PATH,
-        FILE_CHOOSER_IFACE,
-        "OpenFile",
-        vec![
-            Value::Path(handle.into()),
-            Value::Str("org.ejemplo.App".into()),
-            Value::Str(String::new()),
-            Value::Str("t".into()),
-            Value::dict(vec![("multiple".into(), Value::Bool(true))]),
-        ],
-    )
+impl Drop for Perro {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
-/// Lee hasta la respuesta a `serial`.
-fn respuesta(r: &mut BufReader<UnixStream>, serial: u32) -> Message {
-    loop {
-        let m = Message::read_from(r).expect("leer respuesta");
-        if m.reply_serial == Some(serial) {
-            return m;
+/// Un cliente: la conexión y el flujo de todo lo que le llega.
+struct Cliente {
+    conn: Connection,
+    flujo: MessageStream,
+}
+
+fn cliente(bus: &PrivateBus) -> Cliente {
+    let conn = block_on(async { Builder::address(bus.address.as_str()).build().await }).expect("cliente");
+    let flujo = MessageStream::from(&conn);
+    Cliente { conn, flujo }
+}
+
+impl Cliente {
+    /// Manda una llamada sin esperar; devuelve su serial.
+    fn enviar(
+        &self,
+        path: &str,
+        iface: &str,
+        member: &str,
+        body: &(impl zbus::export::serde::Serialize + zbus::wire::Type),
+    ) -> u32 {
+        let m = Message::method_call(path, member)
+            .destination(PORTAL_BUS_NAME)
+            .interface(iface)
+            .build(body)
+            .expect("armar mensaje");
+        let serial = m.primary_header().serial_num().get();
+        block_on(self.conn.send(&m)).expect("enviar");
+        serial
+    }
+
+    fn open_file(&self, handle: &str) -> u32 {
+        let mut o = portal::Options::new();
+        o.insert("multiple".into(), OwnedVariant::try_from(Variant::Bool(true)).unwrap());
+        let h = ObjectPath::try_from(handle).unwrap();
+        self.enviar(PORTAL_PATH, FILE_CHOOSER_IFACE, "OpenFile", &(h, "org.ejemplo.App", "", "t", o))
+    }
+
+    /// El siguiente mensaje que llegue.
+    fn siguiente(&mut self) -> Message {
+        block_on(next(&mut self.flujo)).expect("el bus se cerró").expect("leer mensaje")
+    }
+
+    /// Lee hasta la respuesta (retorno o error) a `serial`.
+    fn respuesta(&mut self, serial: u32) -> Message {
+        loop {
+            let m = self.siguiente();
+            if m.header().reply_serial().map(|n| n.get()) == Some(serial) {
+                return m;
+            }
         }
     }
 }
 
+use zbus::wire::OwnedVariant;
+
+fn es_error(m: &Message, nombre: &str) -> bool {
+    m.header().message_type() == MsgType::Error && m.header().error_name().map(|n| n.as_str()) == Some(nombre)
+}
+
+fn codigo(m: &Message) -> (u32, portal::Options) {
+    assert_eq!(m.header().message_type(), MsgType::MethodReturn, "{m:?}");
+    m.body().deserialize::<(u32, portal::Options)>().expect("cuerpo (u, a{sv})")
+}
+
 #[test]
 fn close_del_mismo_cliente_responde_2_y_avisa() {
+    let _p = Perro::nuevo();
     let bus = PrivateBus::new();
     let (tx, rx) = channel();
     let _s = Server::start_on(&bus.address, move |r| {
         let _ = tx.send(r);
     })
     .unwrap();
-    let (c, mut r) = cliente(&bus);
+    let mut c = cliente(&bus);
     let handle = "/org/freedesktop/portal/desktop/request/1_9/cerrar";
-    let s_open = c.send(&open_file(handle)).unwrap();
+    let s_open = c.open_file(handle);
     let Ok(Request::Pick { pick, parent_window, reply, .. }) = rx.recv_timeout(ESPERA) else { panic!() };
     assert!(pick.multiple);
     assert_eq!(parent_window, None);
@@ -66,24 +128,23 @@ fn close_del_mismo_cliente_responde_2_y_avisa() {
     });
 
     // Mientras está abierto, el objeto Request existe.
-    let s_intro = c.send(&Message::call(PORTAL_BUS_NAME, handle, INTROSPECTABLE, "Introspect", vec![])).unwrap();
-    let intro = respuesta(&mut r, s_intro);
-    assert!(intro.body[0].as_str().unwrap().contains(REQUEST_IFACE));
+    let s_intro = c.enviar(handle, "org.freedesktop.DBus.Introspectable", "Introspect", &());
+    let intro = c.respuesta(s_intro);
+    let xml: String = intro.body().deserialize().unwrap();
+    assert!(xml.contains(REQUEST_IFACE), "{xml}");
 
-    let s_close = c.send(&Message::call(PORTAL_BUS_NAME, handle, REQUEST_IFACE, "Close", vec![])).unwrap();
+    let s_close = c.enviar(handle, REQUEST_IFACE, "Close", &());
     let mut vistas = (None, None);
     while vistas.0.is_none() || vistas.1.is_none() {
-        let m = Message::read_from(&mut r).unwrap();
-        if m.reply_serial == Some(s_open) {
-            vistas.0 = Some(m);
-        } else if m.reply_serial == Some(s_close) {
-            vistas.1 = Some(m);
+        let m = c.siguiente();
+        match m.header().reply_serial().map(|n| n.get()) {
+            Some(n) if n == s_open => vistas.0 = Some(m),
+            Some(n) if n == s_close => vistas.1 = Some(m),
+            _ => {}
         }
     }
-    let open = vistas.0.unwrap();
-    assert_eq!(open.kind, dbus::METHOD_RETURN);
-    assert_eq!(open.body[0], Value::U32(RESPONSE_OTHER));
-    assert_eq!(vistas.1.unwrap().kind, dbus::METHOD_RETURN);
+    assert_eq!(codigo(&vistas.0.unwrap()).0, RESPONSE_OTHER);
+    assert_eq!(vistas.1.unwrap().header().message_type(), MsgType::MethodReturn);
     cerrado.recv_timeout(ESPERA).expect("on_close");
     assert!(reply.is_closed());
     // Ya cerrado: on_close llama enseguida y send no hace nada.
@@ -95,40 +156,41 @@ fn close_del_mismo_cliente_responde_2_y_avisa() {
     reply.send(PickResult::Accepted { paths: vec!["/x".into()], filter: 0 });
 
     // El objeto ya no existe: un segundo Close da error.
-    let s2 = c.send(&Message::call(PORTAL_BUS_NAME, handle, REQUEST_IFACE, "Close", vec![])).unwrap();
-    let e = respuesta(&mut r, s2);
-    assert_eq!(e.kind, dbus::ERROR);
-    assert_eq!(e.error_name.as_deref(), Some("org.freedesktop.DBus.Error.UnknownObject"));
+    let s2 = c.enviar(handle, REQUEST_IFACE, "Close", &());
+    let e = c.respuesta(s2);
+    assert!(es_error(&e, "org.freedesktop.DBus.Error.UnknownObject"), "{e:?}");
 }
 
 #[test]
 fn mismo_handle_dos_veces_es_error() {
+    let _p = Perro::nuevo();
     let bus = PrivateBus::new();
     let (tx, rx) = channel();
     let _s = Server::start_on(&bus.address, move |r| {
         let _ = tx.send(r);
     })
     .unwrap();
-    let (c, mut r) = cliente(&bus);
+    let mut c = cliente(&bus);
     let h = "/org/freedesktop/portal/desktop/request/1_9/dup";
-    let s1 = c.send(&open_file(h)).unwrap();
+    let s1 = c.open_file(h);
     let Ok(Request::Pick { reply, .. }) = rx.recv_timeout(ESPERA) else { panic!() };
-    let s2 = c.send(&open_file(h)).unwrap();
-    let e = respuesta(&mut r, s2);
-    assert_eq!(e.kind, dbus::ERROR);
+    let s2 = c.open_file(h);
+    let e = c.respuesta(s2);
+    assert_eq!(e.header().message_type(), MsgType::Error);
     // El primero sigue vivo y responde normal.
     reply.send(PickResult::Accepted { paths: vec!["/tmp/x".into()], filter: 0 });
-    let ok = respuesta(&mut r, s1);
-    assert_eq!(ok.body[0], Value::U32(RESPONSE_OK));
-    let uris: Vec<_> = ok.body[1].dict_entries().into_iter().filter(|(k, _)| *k == "uris").collect();
-    assert_eq!(uris[0].1.items().unwrap()[0].as_str(), Some("file:///tmp/x"));
+    let (code, res) = codigo(&c.respuesta(s1));
+    assert_eq!(code, RESPONSE_OK);
+    let uris: Vec<String> = Vec::try_from(res.get("uris").expect("uris").try_clone().unwrap()).expect("uris");
+    assert_eq!(uris, vec!["file:///tmp/x".to_string()]);
 }
 
 #[test]
 fn panico_en_on_request_no_deja_sordo_al_servidor() {
+    let _p = Perro::nuevo();
     let bus = PrivateBus::new();
     let (tx, rx) = channel();
-    let primero = std::sync::atomic::AtomicBool::new(true);
+    let primero = AtomicBool::new(true);
     let _s = Server::start_on(&bus.address, move |r| {
         if primero.swap(false, Ordering::Relaxed) {
             panic!("a propósito");
@@ -136,24 +198,25 @@ fn panico_en_on_request_no_deja_sordo_al_servidor() {
         let _ = tx.send(r);
     })
     .unwrap();
-    let (c, mut r) = cliente(&bus);
+    let mut c = cliente(&bus);
     // El Reply del primero se suelta en el pánico: responde 1.
-    let s1 = c.send(&open_file("/org/freedesktop/portal/desktop/request/1_9/p1")).unwrap();
-    assert_eq!(respuesta(&mut r, s1).body[0], Value::U32(RESPONSE_CANCELLED));
-    let _s2 = c.send(&open_file("/org/freedesktop/portal/desktop/request/1_9/p2")).unwrap();
+    let s1 = c.open_file("/org/freedesktop/portal/desktop/request/1_9/p1");
+    assert_eq!(codigo(&c.respuesta(s1)).0, RESPONSE_CANCELLED);
+    let _s2 = c.open_file("/org/freedesktop/portal/desktop/request/1_9/p2");
     assert!(matches!(rx.recv_timeout(ESPERA), Ok(Request::Pick { .. })));
 }
 
 #[test]
 fn si_quien_pidio_se_va_el_dialogo_se_cierra() {
+    let _p = Perro::nuevo();
     let bus = PrivateBus::new();
     let (tx, rx) = channel();
     let _s = Server::start_on(&bus.address, move |r| {
         let _ = tx.send(r);
     })
     .unwrap();
-    let (c, r) = cliente(&bus);
-    c.send(&open_file("/org/freedesktop/portal/desktop/request/1_9/huerfano")).unwrap();
+    let c = cliente(&bus);
+    c.open_file("/org/freedesktop/portal/desktop/request/1_9/huerfano");
     let Ok(Request::Pick { reply, .. }) = rx.recv_timeout(ESPERA) else { panic!() };
     let (ctx, cerrado) = channel();
     reply.on_close(move || {
@@ -161,8 +224,31 @@ fn si_quien_pidio_se_va_el_dialogo_se_cierra() {
     });
     assert!(!reply.is_closed());
     // xdg-desktop-portal se cae: nadie va a mandar Close.
-    c.shutdown();
-    drop(r);
+    let _ = block_on(c.conn.clone().close());
+    drop(c);
     cerrado.recv_timeout(ESPERA).expect("on_close al irse quien pidió");
     assert!(reply.is_closed());
+}
+
+#[test]
+fn si_el_bus_se_cae_los_dialogos_se_cierran() {
+    let _p = Perro::nuevo();
+    let bus = PrivateBus::new();
+    let (tx, rx) = channel();
+    let s = Server::start_on(&bus.address, move |r| {
+        let _ = tx.send(r);
+    })
+    .unwrap();
+    let c = cliente(&bus);
+    c.open_file("/org/freedesktop/portal/desktop/request/1_9/sinbus");
+    let Ok(Request::Pick { reply, .. }) = rx.recv_timeout(ESPERA) else { panic!() };
+    let (ctx, cerrado) = channel();
+    reply.on_close(move || {
+        let _ = ctx.send(());
+    });
+    // Soltar el servidor cierra la conexión: lo pendiente se cierra y el hilo termina.
+    drop(s);
+    cerrado.recv_timeout(ESPERA).expect("on_close al cerrar el servidor");
+    assert!(reply.is_closed());
+    drop(c);
 }
