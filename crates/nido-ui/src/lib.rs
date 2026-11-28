@@ -34,6 +34,7 @@ use std::path::PathBuf;
 pub mod core;
 
 pub use crate::core::{Hit, NodeId, PaneSlot, Props, Slot, Tree};
+pub mod controls;
 
 /// Restricciones de layout: el widget elige su tamaño entre `min` y `max`.
 #[derive(Clone, Copy, Debug, PartialEq)]
