@@ -37,7 +37,7 @@
 use crate::plat::Plat;
 use crate::res::Res;
 use nido_core::command::{Command, CommandSink};
-use nido_core::event::Event;
+use nido_core::event::{Event, EventSink};
 use nido_core::ids::{SurfaceId, WindowId};
 use nido_core::input::UiEvent;
 use nido_core::{Registry, State};
@@ -50,8 +50,12 @@ pub struct Hx<'a> {
     pub registry: &'a Registry,
     pub res: &'a mut Res,
     pub plat: &'a mut dyn Plat,
-    /// Para mandar comandos a los servicios (se enrutan al terminar la vuelta).
+    /// Para mandar comandos a los servicios (se enrutan al terminar la vuelta). Solo desde el
+    /// hilo de la UI: un comando encolado desde otro hilo no despierta al bucle.
     pub cmd: &'a CommandSink,
+    /// Para devolver resultados desde un hilo propio: un `Event` mandado aquí despierta al
+    /// bucle y llega a [`Module::event`] de todos los módulos (y después a `State::apply`).
+    pub events: &'a EventSink,
     /// La ventana de la llamada (la del foco si el evento no es de una ventana).
     pub window: WindowId,
     /// La superficie de la llamada (la ventana, o el popup donde ocurrió el evento).

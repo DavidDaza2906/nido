@@ -39,7 +39,7 @@ defecto; se implementa solo lo que se usa. `App` los llama siempre en este orden
 | después de `Ui::sync` (cambió el estado) | `sync(ui, hx) -> Response` | abrir/cerrar popups según el estado, publicar algo |
 | entrada, **antes** de la `Ui` | `input(surface, ev, ui, hx) -> Option<Response>` | `Some` = consumida (la `Ui` no la ve) |
 | entrada, **después** de la `Ui` | `after_input(surface, ev, &r, ui, hx) -> Response` | reconciliar tras lo que hizo un widget |
-| evento de un servicio, antes de `State::apply` | `event(&ev, hx)` | cachés propias (se aplica igual) |
+| evento de un servicio (todos, también miniaturas, previews y `ConfigReloaded`), antes de `State::apply` | `event(&ev, hx)` | cachés propias (se aplica igual) |
 | comando, antes del `Router` | `command(cmd, hx) -> Option<Command>` | `None` = lo atendió el módulo |
 | pedido a la plataforma | `request(req, ui, hx) -> Option<PlatformRequest>` | `None` = lo atendió (o lo reemplazó con llamadas a `hx.plat`) |
 | popup propio (la `Ui` no lo conoce) | `owns_popup`, `popup_event`, `popup_paint`, `popup_closed` | menús en cascada, sugerencias, diálogos propios |
@@ -59,7 +59,9 @@ Reglas:
 - Un popup abierto con `ui.open_popup(…)` lo pinta y lo maneja la `Ui`; uno pedido con
   `PlatformRequest::OpenPopup` con una clave propia lo pinta el módulo (`popup_paint` recibe el
   lienzo ya con el fondo `surface` del tema).
-- Nada bloquea: lo lento va como `Command` (`hx.cmd.send`) o en un hilo que despierta al bucle.
+- Nada bloquea: lo lento va como `Command` (`hx.cmd.send`, solo desde el hilo de la UI) o en un
+  hilo propio que devuelve su resultado como `Event` por `hx.events` (despierta al bucle y llega a
+  `Module::event`).
 - Para que un widget pueda seguir tocándose desde el módulo, enchufarlo como `Shared<W>`
   (`widgets.rs`): la `Ui` y el módulo comparten el `Rc<RefCell<W>>`; el módulo solo lo toma
   prestado fuera de las llamadas a la `Ui`.

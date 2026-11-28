@@ -163,6 +163,7 @@ macro_rules! hx {
             res: &mut $s.res,
             plat: &mut *$s.plat,
             cmd: &$s.cmd,
+            events: &$s.out,
             window: $w,
             surface: $surf,
             now_ms: $now,
@@ -197,6 +198,9 @@ pub struct App {
     pub pick_result: Option<PickResult>,
     /// Cuánto tardó el primer cuadro presentado (desde `Options::started`).
     pub first_frame: Option<Duration>,
+    /// Cuánto tardó el primer cuadro presentado con entradas en algún panel (el primero puede
+    /// salir antes de que llegue el listado).
+    pub first_listed: Option<Duration>,
     /// Algo pidió terminar (última ventana cerrada, `Msg::Quit`).
     pub exit: bool,
     /// Copia de cada comando enrutado, si se pidió con [`App::record_routed`] (tests).
@@ -321,6 +325,7 @@ impl App {
             host_seen: HashMap::new(),
             pick_result: None,
             first_frame: None,
+            first_listed: None,
             exit: false,
             trim_hint: false,
             routed: vec![],
@@ -714,6 +719,14 @@ impl App {
         {
             return;
         }
+        // Los módulos ven todos los eventos (también los que no pasan por `State::apply`:
+        // miniaturas, previews, recarga de configuración), antes de aplicarlos.
+        let now = self.now();
+        let w = self.focused_window().unwrap_or(WindowId(0));
+        for m in self.mods.list() {
+            let mut hx = hx!(self, w, SurfaceId::Window(w), now);
+            m.event(&ev, &mut hx);
+        }
         match &ev {
             Event::ThumbReady { path, size, image } => {
                 self.trim_hint = true;
@@ -768,12 +781,6 @@ impl App {
                 self.emit(HostEvent::JobDone { job: *job, kind: *kind, ok, created });
             }
             _ => {}
-        }
-        let now = self.now();
-        let w = self.focused_window().unwrap_or(WindowId(0));
-        for m in self.mods.list() {
-            let mut hx = hx!(self, w, SurfaceId::Window(w), now);
-            m.event(&ev, &mut hx);
         }
         let applied = self.state.apply(&ev);
         for p in &applied.relist {
@@ -1174,6 +1181,8 @@ impl App {
         let Some(c) = c else { return };
         match c {
             Command::ReloadConfig => self.reload_all(),
+            // Sin servicios (`nido shot --state`, tests): nada que avisar.
+            c if self.opts.services == Services::None => log::debug!("sin servicios: {c:?}"),
             Command::Plugin { plugin, name, .. } if plugin.0 == "nido" && name == "reload_config" => self.reload_all(),
             Command::Plugin { plugin, name, payload } => self.on_event(Event::Plugin { plugin, name, payload }),
             c => {
@@ -1255,6 +1264,16 @@ impl App {
                     win.frames.insert(s);
                 } else {
                     self.plat.present(s, &[], &damage, false);
+                }
+                if self.first_listed.is_none()
+                    && s == SurfaceId::Window(id)
+                    && self.state.window(id).is_some_and(|w| !w.pane().listing.entries.is_empty())
+                {
+                    let t = self.opts.started.elapsed();
+                    self.first_listed = Some(t);
+                    if self.opts.timings {
+                        eprintln!("nido: primer cuadro con entradas en {:.1} ms", t.as_secs_f64() * 1000.0);
+                    }
                 }
                 if self.first_frame.is_none() {
                     let t = self.opts.started.elapsed();

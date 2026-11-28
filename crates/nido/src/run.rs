@@ -129,6 +129,9 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
         && let Some(t) = app.first_frame
     {
         eprintln!("nido: primer cuadro a los {:.1} ms del arranque", t.as_secs_f64() * 1000.0);
+        if let Some(l) = app.first_listed {
+            eprintln!("nido: primer cuadro con entradas a los {:.1} ms del arranque", l.as_secs_f64() * 1000.0);
+        }
     }
     app.shutdown();
     Ok(app.pick_result.take())
