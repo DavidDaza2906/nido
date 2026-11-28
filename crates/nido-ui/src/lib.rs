@@ -16,6 +16,7 @@
 //! W2-2…W2-5 los widgets concretos contra estos traits.
 
 pub mod dnd;
+pub mod dialogs;
 pub mod list;
 
 use nido_core::action::{ActionArgs, ActionId, ActionQuery};

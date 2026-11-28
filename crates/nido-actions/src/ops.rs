@@ -6,7 +6,6 @@ use crate::common::*;
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::command::{Command, ConflictAnswer, JobSpec};
 use nido_core::config::DragDefault;
-use nido_core::event::NoticeLevel;
 use nido_core::ids::JobId;
 use nido_core::location::Location;
 use nido_core::state::{ClipMode, Modal, Pane};
@@ -523,19 +522,32 @@ fn extract(ctx: &mut Ctx, args: &ActionArgs) -> R {
 
 /// Comprime lo seleccionado. `dest` es la ruta del archivo; si falta se arma con `format`
 /// (`zip` por defecto; también `7z`, `tar`, `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`) y el
-/// nombre del elemento (o el de la carpeta si son varios). No hay diálogo de nombre: se
-/// pide en un RFC.
+/// nombre del elemento (o el de la carpeta si son varios).
+///
+/// Sin `dest` **ni** `format` abre el diálogo `Modal::Compress` (RFC 0006): la UI elige nombre
+/// y formato y vuelve a llamar con `dest`. Con `format` solo, arma el nombre sin preguntar
+/// (menús con un formato fijo).
 fn compress(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let (sources, dir, one_name) = {
+    let (pane, sources, dir, one_name) = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.compress"))?;
         let sources = item_paths(p, args);
         let dir = p.location.path().map(Path::to_path_buf);
         let one =
             (sources.len() == 1).then(|| sources[0].file_name().map(|n| n.to_string_lossy().into_owned())).flatten();
-        (sources, dir, one)
+        (p.id, sources, dir, one)
     };
     if sources.is_empty() {
         return Ok(());
+    }
+    let wid = ctx.window;
+    if args.path("dest").is_none() && args.str("format").is_none() {
+        if let Some(w) = ctx.state.window_mut(wid) {
+            push_modal(w, Modal::Compress { pane, paths: sources });
+        }
+        return Ok(());
+    }
+    if let Some(w) = ctx.state.window_mut(wid) {
+        w.modals.retain(|m| !matches!(m, Modal::Compress { .. }));
     }
     let dest = match args.path("dest") {
         Some(d) => d,
@@ -586,11 +598,11 @@ fn same_fs(st: &nido_core::State, a: &Path, b: &Path) -> bool {
 /// `ask`; sin ella decide `drag_same_fs` / `drag_other_fs` de la configuración. Los bytes
 /// sueltos (una imagen) no caben en los argumentos: el binario manda `JobSpec::WriteData`.
 ///
-/// `ask` abre `Modal::DropAsk` (RFC 0006).
+/// `ask` abre `Modal::DropAsk` (RFC 0006): la UI responde con `ops.drop { action, dest, paths }`.
 fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let dest = {
+    let (pane_id, dest) = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.drop"))?;
-        paste_dest(p, args).ok_or_else(|| bad("ops.drop", "dest", "aquí no se puede soltar"))?
+        (p.id, paste_dest(p, args).ok_or_else(|| bad("ops.drop", "dest", "aquí no se puede soltar"))?)
     };
     let dest = args.path("dest").unwrap_or(dest);
     let mut files = args.paths("paths");
@@ -635,6 +647,12 @@ fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
             .to_string(),
         );
     }
+    // Una respuesta concreta cierra la pregunta que la originó.
+    if mode.as_deref() != Some("ask")
+        && let Some(w) = ctx.win_mut()
+    {
+        w.modals.retain(|m| !matches!(m, Modal::DropAsk { .. }));
+    }
     match mode.as_deref() {
         Some("copy") => {
             send_job(ctx, JobSpec::Copy { sources: files, dest });
@@ -650,10 +668,9 @@ fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
             send_job(ctx, JobSpec::Link { sources: files, dest });
         }
         Some("ask") => {
-            // Pregunta con `Modal::DropAsk`; la UI responde con `ops.drop { action }`.
-            let pane = ctx.target_pane(args).map(|p| p.id);
-            if let (Some(pane), Some(w)) = (pane, ctx.win_mut()) {
-                w.modals.push(Modal::DropAsk { pane, dest, paths: files });
+            let wid = ctx.window;
+            if let Some(w) = ctx.state.window_mut(wid) {
+                push_modal(w, Modal::DropAsk { pane: pane_id, dest, paths: files });
             }
         }
         _ => return Err(bad("ops.drop", "action", "debe ser copy, move, link o ask")),
@@ -1079,7 +1096,19 @@ mod tests {
     fn compress_arma_el_nombre() {
         let mut f = fx();
         f.select(&["a.txt"]);
+        // Sin `dest` ni `format`: pregunta nombre y formato (RFC 0006).
         f.ok("ops.compress", none());
+        assert!(f.take().is_empty());
+        assert_eq!(modals(&f), vec![Modal::Compress { pane: f.pane().id, paths: vec!["/p/a.txt".into()] }]);
+        // La UI vuelve con `dest` y el diálogo se cierra.
+        f.ok("ops.compress", ActionArgs::new().with("dest", "/p/mio.tar.gz"));
+        assert_eq!(
+            job_spec(&f.take()[0]),
+            &JobSpec::Compress { sources: vec!["/p/a.txt".into()], dest: "/p/mio.tar.gz".into() }
+        );
+        assert!(modals(&f).is_empty());
+        // Con `format` y sin `dest` arma el nombre sin preguntar.
+        f.ok("ops.compress", ActionArgs::new().with("format", "zip"));
         assert_eq!(
             job_spec(&f.take()[0]),
             &JobSpec::Compress { sources: vec!["/p/a.txt".into()], dest: "/p/a.txt.zip".into() }
@@ -1165,10 +1194,10 @@ mod tests {
         assert!(matches!(job_spec(&f.take()[0]), JobSpec::Copy { .. }));
         f.s.config.general.drag_same_fs = DragDefault::Ask;
         f.ok("ops.drop", mismo);
-        assert!(f.take().is_empty(), "preguntar no lanza nada todavía");
-        let w = f.s.windows[0].modals.last().cloned();
-        assert!(
-            matches!(w, Some(Modal::DropAsk { dest, paths, .. }) if dest == Path::new("/p") && paths == [PathBuf::from("/x/f")])
+        assert!(f.take().is_empty(), "preguntar no manda nada todavía");
+        assert_eq!(
+            modals(&f),
+            vec![Modal::DropAsk { pane: f.pane().id, dest: "/p".into(), paths: vec!["/x/f".into()] }]
         );
     }
 
@@ -1188,6 +1217,26 @@ mod tests {
                 .set_path("dest", Path::new("/p/d")),
         );
         assert_eq!(f.take().len(), 1, "/p/dd no es ancestro de /p/d");
+    }
+
+    #[test]
+    fn drop_ask_se_responde_con_la_accion_y_se_cierra() {
+        let mut f = fx();
+        let paths = ["/x/a", "/x/b"].map(PathBuf::from);
+        let base = || ActionArgs::new().set_paths("paths", &paths);
+        f.ok("ops.drop", base().with("action", "ask"));
+        assert!(f.take().is_empty());
+        assert!(
+            matches!(&modals(&f)[..], [Modal::DropAsk { paths, dest, .. }] if paths.len() == 2 && dest == Path::new("/p"))
+        );
+        // Cancelar es `win.escape` (cierra sin hacer nada); elegir cierra y trabaja.
+        f.ok("ops.drop", base().with("action", "move").with("dest", "/p"));
+        assert_eq!(job_spec(&f.take()[0]), &JobSpec::Move { sources: paths.to_vec(), dest: "/p".into() });
+        assert!(modals(&f).is_empty());
+        // Preguntar dos veces lo mismo no apila dos diálogos.
+        f.ok("ops.drop", base().with("action", "ask"));
+        f.ok("ops.drop", base().with("action", "ask"));
+        assert_eq!(modals(&f).len(), 1);
     }
 
     #[test]

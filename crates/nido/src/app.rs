@@ -780,6 +780,8 @@ impl App {
                 };
                 self.emit(HostEvent::JobDone { job: *job, kind: *kind, ok, created });
             }
+            // No pasan por el estado, pero los diálogos (propiedades, abrir con) los muestran.
+            Event::DirSize { .. } | Event::Apps { .. } => self.dirty = true,
             _ => {}
         }
         let applied = self.state.apply(&ev);
