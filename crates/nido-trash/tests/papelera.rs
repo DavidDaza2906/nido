@@ -632,3 +632,30 @@ fn lee_la_papelera_real_sin_modificarla() {
     }
     eprintln!("papelera real: {} entradas", entries.len());
 }
+
+#[test]
+fn trash_uid_como_enlace_no_se_usa() {
+    // Otro usuario (o una app) dejó `.Trash-$uid` como enlace a una carpeta suya: no se debe
+    // mandar nada ahí ni listarlo.
+    let home_tmp = Tmp::sys("home3");
+    let Some(vol) = other_device_dir("vol4", &home_tmp.0) else {
+        eprintln!("OMITIDA: /dev/shm no es otro dispositivo en este sistema");
+        return;
+    };
+    let uid = unsafe_uid();
+    let ajena = vol.path("ajena");
+    fs::create_dir_all(ajena.join("files")).unwrap();
+    fs::create_dir_all(ajena.join("info")).unwrap();
+    std::os::unix::fs::symlink(&ajena, vol.path(&format!(".Trash-{uid}"))).unwrap();
+    let (sink, got) = EventSink::collecting();
+    let mut svc = TrashService::with_config(TrashConfig::with_roots(home_tmp.path("Trash"), vec![vol.0.clone()]));
+    let p = vol.path("x");
+    fs::write(&p, "x").unwrap();
+    let id = JobId::fresh();
+    svc.handle(Command::Job { id, spec: JobSpec::Trash { paths: vec![p.clone()] }, origin: None }, &sink);
+    let ev = wait_for(&got, |e| matches!(e, Event::JobDone { .. }));
+    assert!(matches!(ev, Event::JobDone { result: JobResult::Failed(_), .. }), "{ev:?}");
+    assert!(p.exists(), "no se debe perder el archivo");
+    assert_eq!(fs::read_dir(ajena.join("files")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(ajena.join("info")).unwrap().count(), 0);
+}

@@ -4,13 +4,14 @@
 use crate::dirs::{TrashConfig, TrashDir};
 use crate::scan::scan_all;
 use inotify::{Inotify, WatchMask};
-use nido_core::event::{Diff, Event, EventSink, keep_id};
+use nido_core::event::{Diff, Event, EventSink, NoticeLevel, keep_id};
 use nido_core::{Entry, Location};
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 /// Cambios sueltos que se juntan antes de recalcular (una operación grande hace ráfagas).
 const DEBOUNCE_MS: i32 = 80;
@@ -20,36 +21,36 @@ const MAX_DIFF: usize = 500;
 pub struct Watcher {
     stop: Arc<AtomicBool>,
     wake: Arc<OwnedFd>,
+    /// Se abre cuando los watches están puestos y la foto inicial tomada (o falló el arranque).
+    pub ready: Arc<Ready>,
+}
+
+/// Una compuerta de un solo uso: `List` espera a que el vigilante esté listo antes de leer,
+/// así un cambio durante el listado puede llegar duplicado pero nunca se pierde.
+#[derive(Default)]
+pub struct Ready {
+    open: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl Ready {
+    fn open(&self) {
+        *self.open.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.cv.notify_all();
+    }
+
+    /// Espera como mucho `max` (en un hilo de trabajo, nunca en `handle`).
+    pub fn wait(&self, max: Duration) {
+        let g = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self.cv.wait_timeout_while(g, max, |open| !*open);
+    }
 }
 
 impl Watcher {
+    /// Arranca el hilo vigilante. Aquí solo se crea el `eventfd` (no bloquea): leer los
+    /// montajes, crear la papelera del home y poner los watches de inotify (todo E/S que puede
+    /// colgarse en un montaje de red) se hace ya dentro del hilo, para no bloquear `handle`.
     pub fn start(cfg: &TrashConfig, out: &EventSink) -> std::io::Result<Watcher> {
-        let dirs = cfg.known_dirs();
-        for td in &dirs {
-            // La del home se crea para poder vigilarla aunque todavía no se haya usado.
-            if td.topdir.is_none() {
-                td.ensure()?;
-            }
-        }
-        let ino = Inotify::init()?;
-        let mask = WatchMask::CREATE
-            | WatchMask::DELETE
-            | WatchMask::MOVED_FROM
-            | WatchMask::MOVED_TO
-            | WatchMask::CLOSE_WRITE
-            | WatchMask::ATTRIB;
-        let mut added = 0;
-        for td in &dirs {
-            for d in [td.files(), td.info()] {
-                match ino.watches().add(&d, mask) {
-                    Ok(_) => added += 1,
-                    Err(e) => log::warn!("trash: no se puede vigilar {}: {e}", d.display()),
-                }
-            }
-        }
-        if added == 0 {
-            return Err(std::io::Error::other("no se pudo vigilar ninguna papelera"));
-        }
         // SAFETY: `eventfd` devuelve un descriptor nuevo del que somos dueños (o -1, que se descarta).
         let raw = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC) };
         if raw < 0 {
@@ -58,9 +59,19 @@ impl Watcher {
         // SAFETY: `raw` es un descriptor válido y nadie más lo cierra.
         let wake = Arc::new(unsafe { OwnedFd::from_raw_fd(raw) });
         let stop = Arc::new(AtomicBool::new(false));
-        let (s2, w2, o) = (stop.clone(), wake.clone(), out.clone());
-        std::thread::Builder::new().name("trash-watch".into()).spawn(move || watch_loop(ino, dirs, s2, w2, o))?;
-        Ok(Watcher { stop, wake })
+        let ready = Arc::new(Ready::default());
+        let (s2, w2, r2, o, cfg) = (stop.clone(), wake.clone(), ready.clone(), out.clone(), cfg.clone());
+        std::thread::Builder::new().name("trash-watch".into()).spawn(move || match setup(&cfg) {
+            Ok((ino, dirs)) => watch_loop(ino, dirs, s2, w2, r2, o),
+            Err(e) => {
+                r2.open();
+                o.send(Event::Notice {
+                    level: NoticeLevel::Warning,
+                    text: format!("trash: no se puede vigilar la papelera: {e}"),
+                });
+            }
+        })?;
+        Ok(Watcher { stop, wake, ready })
     }
 
     pub fn stop(&self) {
@@ -69,6 +80,37 @@ impl Watcher {
         // SAFETY: escribe 8 bytes de un buffer válido en un eventfd abierto.
         unsafe { libc::write(self.wake.as_raw_fd(), one.as_ptr().cast(), 8) };
     }
+}
+
+/// Papeleras a vigilar e inotify con sus watches puestos. Corre en el hilo vigilante.
+fn setup(cfg: &TrashConfig) -> std::io::Result<(Inotify, Vec<TrashDir>)> {
+    let dirs = cfg.known_dirs();
+    for td in &dirs {
+        // La del home se crea para poder vigilarla aunque todavía no se haya usado.
+        if td.topdir.is_none() {
+            td.ensure()?;
+        }
+    }
+    let ino = Inotify::init()?;
+    let mask = WatchMask::CREATE
+        | WatchMask::DELETE
+        | WatchMask::MOVED_FROM
+        | WatchMask::MOVED_TO
+        | WatchMask::CLOSE_WRITE
+        | WatchMask::ATTRIB;
+    let mut added = 0;
+    for td in &dirs {
+        for d in [td.files(), td.info()] {
+            match ino.watches().add(&d, mask) {
+                Ok(_) => added += 1,
+                Err(e) => log::warn!("trash: no se puede vigilar {}: {e}", d.display()),
+            }
+        }
+    }
+    if added == 0 {
+        return Err(std::io::Error::other("no se pudo vigilar ninguna papelera"));
+    }
+    Ok((ino, dirs))
 }
 
 impl Drop for Watcher {
@@ -97,9 +139,18 @@ fn wait(ino_fd: i32, wake_fd: i32, timeout: i32) -> (bool, bool) {
     }
 }
 
-fn watch_loop(mut ino: Inotify, dirs: Vec<TrashDir>, stop: Arc<AtomicBool>, wake: Arc<OwnedFd>, out: EventSink) {
+fn watch_loop(
+    mut ino: Inotify,
+    dirs: Vec<TrashDir>,
+    stop: Arc<AtomicBool>,
+    wake: Arc<OwnedFd>,
+    ready: Arc<Ready>,
+    out: EventSink,
+) {
     let (ifd, wfd) = (ino.as_raw_fd(), wake.as_raw_fd());
+    // Los watches ya están puestos: lo que cambie desde aquí genera un evento y un diff.
     let mut snapshot = index(scan_all(&dirs));
+    ready.open();
     let mut buf = [0u8; 8192];
     loop {
         let (ready, quit) = wait(ifd, wfd, -1);

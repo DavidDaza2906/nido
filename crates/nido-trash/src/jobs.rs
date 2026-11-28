@@ -82,11 +82,16 @@ impl Shared {
         }
         let sh = self.clone();
         let o = out.clone();
+        let mine = cancel.clone();
         let r = std::thread::Builder::new().name("trash-job".into()).spawn(move || {
             let mut w = Worker::new(sh.clone(), o, id, kind, origin, cancel, rx);
             w.run(work);
             let mut g = sh.lock();
-            g.ctl.remove(&id);
+            // Un `Undo` reutiliza el `JobId` y puede haber registrado ya su propio `Ctl` (llega
+            // tras `UndoPushed`, antes de que este hilo termine): solo se quita el nuestro.
+            if g.ctl.get(&id).is_some_and(|c| Arc::ptr_eq(&c.cancel, &mine)) {
+                g.ctl.remove(&id);
+            }
             g.running -= 1;
             sh.idle.notify_all();
         });

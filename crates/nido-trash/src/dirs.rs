@@ -179,17 +179,24 @@ fn shared_trash_ok(top: &Path) -> bool {
     }
 }
 
+/// Una papelera de partición solo vale si es carpeta real (no enlace) y es nuestra: en un
+/// `.Trash` con sticky bit (o en la raíz de un volumen ajeno) otro usuario podría haber
+/// creado `$uid` o `.Trash-$uid` antes, o como enlace a una carpeta suya.
+fn owned_real_dir(p: &Path, uid: u32) -> bool {
+    fs::symlink_metadata(p).map(|m| m.file_type().is_dir() && m.uid() == uid).unwrap_or(false)
+}
+
 /// Las papeleras de partición que ya existen en `top`.
 pub fn existing_topdir_trashes(top: &Path, uid: u32) -> Vec<TrashDir> {
     let mut v = Vec::new();
     if shared_trash_ok(top) {
         let root = top.join(".Trash").join(uid.to_string());
-        if root.is_dir() {
+        if owned_real_dir(&root, uid) {
             v.push(TrashDir { root, topdir: Some(top.to_path_buf()) });
         }
     }
     let root = top.join(format!(".Trash-{uid}"));
-    if fs::symlink_metadata(&root).map(|m| m.is_dir() && !m.file_type().is_symlink()).unwrap_or(false) {
+    if owned_real_dir(&root, uid) {
         v.push(TrashDir { root, topdir: Some(top.to_path_buf()) });
     }
     v
@@ -200,12 +207,18 @@ pub fn existing_topdir_trashes(top: &Path, uid: u32) -> Vec<TrashDir> {
 pub fn topdir_trash(top: &Path, uid: u32) -> io::Result<TrashDir> {
     if shared_trash_ok(top) {
         let td = TrashDir { root: top.join(".Trash").join(uid.to_string()), topdir: Some(top.to_path_buf()) };
-        if td.ensure().is_ok() {
+        if td.ensure().is_ok() && owned_real_dir(&td.root, uid) {
             return Ok(td);
         }
     }
     let td = TrashDir { root: top.join(format!(".Trash-{uid}")), topdir: Some(top.to_path_buf()) };
     td.ensure()?;
+    if !owned_real_dir(&td.root, uid) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{}: no es una carpeta propia (enlace o de otro usuario)", td.root.display()),
+        ));
+    }
     Ok(td)
 }
 

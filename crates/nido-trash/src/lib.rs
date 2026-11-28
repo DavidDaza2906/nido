@@ -89,7 +89,12 @@ impl Service for TrashService {
             Command::List { pane, loc: Location::Trash, generation, .. } => {
                 let cfg = self.shared.cfg.clone();
                 let o = out.clone();
+                let ready = self.watcher.as_ref().map(|w| w.ready.clone());
                 let r = std::thread::Builder::new().name("trash-list".into()).spawn(move || {
+                    // Contrato de `List`: si hay `Watch`, vigilar antes de leer.
+                    if let Some(r) = ready {
+                        r.wait(std::time::Duration::from_secs(2));
+                    }
                     let entries = scan::scan_all(&cfg.known_dirs());
                     let mut chunks = entries.chunks(CHUNK).peekable();
                     if chunks.peek().is_none() {
