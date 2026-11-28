@@ -91,6 +91,9 @@ struct Parsed {
     spans: Vec<Vec<Span>>,
     lang: Option<&'static Lang>,
     md: Option<Vec<MdLine>>,
+    /// Mantiene vivo el texto: así su dirección no se reutiliza para otro texto del mismo largo
+    /// (un archivo editado sin cambiar de tamaño) y `key` no confunde uno con otro.
+    _hold: Arc<str>,
 }
 
 /// El widget del panel de vista previa.
@@ -207,7 +210,7 @@ impl PreviewPane {
             let head = text.get(..off.min(text.len())).unwrap_or(text);
             let spans = lang.map(|l| highlight::highlight(head, l, max)).unwrap_or_default();
             let md = is_md.then(|| highlight::markdown_lines(head, max));
-            self.parsed = Some(Parsed { key, lines, spans, lang, md });
+            self.parsed = Some(Parsed { key, lines, spans, lang, md, _hold: text.clone() });
         }
         let Some(p) = self.parsed.as_ref() else { return 0.0 };
         if p.lines.is_empty() {
