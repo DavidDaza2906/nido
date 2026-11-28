@@ -747,6 +747,8 @@ dependencies = [
 name = "nido-config"
 version = "0.1.0"
 dependencies = [
+ "inotify",
+ "log",
  "nido-core",
  "nido-theme",
  "serde",

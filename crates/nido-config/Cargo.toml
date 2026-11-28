@@ -13,3 +13,5 @@ nido-theme.workspace = true
 serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true
+inotify.workspace = true
+log.workspace = true
