@@ -38,7 +38,7 @@ action = "nav.open_new_tab"
 keys = ["f5", "ctrl+r"]
 action = "nav.refresh"
 [[bind]]
-keys = ["ctrl+l", "f6"]
+keys = ["ctrl+l", "f6", "alt+d"]
 action = "nav.edit_path"
 [[bind]]
 keys = "ctrl+f"
@@ -59,6 +59,33 @@ args = { index = 3 }
 keys = "alt+4"
 action = "nav.place"
 args = { index = 4 }
+[[bind]]
+keys = "alt+5"
+action = "nav.place"
+args = { index = 5 }
+[[bind]]
+keys = "alt+6"
+action = "nav.place"
+args = { index = 6 }
+[[bind]]
+keys = "alt+7"
+action = "nav.place"
+args = { index = 7 }
+[[bind]]
+keys = "alt+8"
+action = "nav.place"
+args = { index = 8 }
+[[bind]]
+keys = "alt+9"
+action = "nav.place"
+args = { index = 9 }
+# La barra lateral agrega `place` o `device` al disparar estas dos.
+[[bind]]
+keys = "mouse:left@sidebar"
+action = "nav.open"
+[[bind]]
+keys = "mouse:middle@sidebar"
+action = "nav.open_new_tab"
 
 # ---- selección y cursor
 [[bind]]
@@ -91,6 +118,16 @@ action = "sel.extend_next"
 [[bind]]
 keys = "shift+up"
 action = "sel.extend_prev"
+# Con `step = 1` fijo: la UI agrega `step` (las columnas de la cuadrícula) solo si falta, así
+# shift+flecha lateral avanza de a una y no salta una fila.
+[[bind]]
+keys = "shift+right"
+action = "sel.extend_next"
+args = { step = 1 }
+[[bind]]
+keys = "shift+left"
+action = "sel.extend_prev"
+args = { step = 1 }
 [[bind]]
 keys = "page_down"
 action = "sel.page_down"
@@ -103,6 +140,40 @@ action = "sel.first"
 [[bind]]
 keys = "end"
 action = "sel.last"
+
+# Mouse sobre el listado. La UI agrega `pane` y `entry` (ver "Argumentos de destino" en
+# nido-core/src/action.rs); el rectángulo elástico lo maneja la UI con `sel.rect`.
+[[bind]]
+keys = "mouse:left@entry"
+action = "sel.set"
+[[bind]]
+keys = "ctrl+mouse:left@entry"
+action = "sel.toggle"
+[[bind]]
+keys = "shift+mouse:left@entry"
+action = "sel.range"
+[[bind]]
+keys = "ctrl+shift+mouse:left@entry"
+action = "sel.range"
+args = { add = true }
+[[bind]]
+keys = "mouse:left@empty"
+action = "sel.none"
+
+# ---- menú contextual
+[[bind]]
+keys = "mouse:right@entry"
+action = "win.context_menu"
+[[bind]]
+keys = "mouse:right@empty"
+action = "win.context_menu"
+args = { empty = true }
+[[bind]]
+keys = "mouse:right@sidebar"
+action = "win.context_menu"
+[[bind]]
+keys = "mouse:right@tab"
+action = "win.context_menu"
 
 # ---- operaciones
 [[bind]]
@@ -146,6 +217,9 @@ action = "ops.undo"
 [[bind]]
 keys = "f4"
 action = "open.terminal"
+[[bind]]
+keys = "ctrl+shift+o"
+action = "open.with_dialog"
 [[bind]]
 keys = "alt+return"
 action = "open.properties"
@@ -195,6 +269,12 @@ action = "tab.prev"
 [[bind]]
 keys = "ctrl+shift+t"
 action = "tab.reopen"
+[[bind]]
+keys = "ctrl+shift+page_up"
+action = "tab.move_left"
+[[bind]]
+keys = "ctrl+shift+page_down"
+action = "tab.move_right"
 
 # ---- paneles
 [[bind]]
@@ -229,6 +309,9 @@ action = "win.escape"
 [[bind]]
 keys = "f1"
 action = "win.help"
+[[bind]]
+keys = "ctrl+shift+r"
+action = "win.reload_config"
 
 # ---- diálogos
 [[bind]]
