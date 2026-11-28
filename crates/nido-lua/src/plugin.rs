@@ -599,6 +599,9 @@ fn fs_table(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|lua, (path, max): (mlua::LuaString, Option<u64>)| {
             let path = lua_path(&path);
             let max = max.unwrap_or(READ_DEFAULT_MAX);
+            if let Err(e) = sandbox::openable(&path) {
+                return Ok((Value::Nil, Some(e)));
+            }
             let mut buf = Vec::new();
             let r = std::fs::File::open(&path).and_then(|f| f.take(max).read_to_end(&mut buf));
             match r {
@@ -611,13 +614,14 @@ fn fs_table(lua: &Lua) -> mlua::Result<Table> {
         "lines",
         lua.create_function(|lua, path: mlua::LuaString| {
             let path = lua_path(&path);
-            let reader = match std::fs::File::open(&path) {
-                Ok(f) => Some(BufReader::new(f)),
-                Err(e) => {
-                    log::debug!(target: "nido_lua", "nido.fs.lines {}: {e}", path.display());
-                    None
-                }
-            };
+            let reader =
+                match sandbox::openable(&path).and_then(|()| std::fs::File::open(&path).map_err(|e| e.to_string())) {
+                    Ok(f) => Some(BufReader::new(f)),
+                    Err(e) => {
+                        log::debug!(target: "nido_lua", "nido.fs.lines {}: {e}", path.display());
+                        None
+                    }
+                };
             let reader = Mutex::new(reader);
             lua.create_function(move |lua, ()| {
                 let mut g = lock(&reader);

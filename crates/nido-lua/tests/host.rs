@@ -662,3 +662,81 @@ fn limite_de_memoria_por_plugin() {
     assert!(info.error.as_deref().unwrap().contains("memoria"), "{info:?}");
     assert!(h.info("sano").enabled);
 }
+
+/// Corre `f` en otro hilo y falla si no termina en `secs` segundos (un cuelgue no deja el test
+/// colgado para siempre).
+fn sin_colgarse<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(Duration::from_secs(secs)).expect("se colgó")
+}
+
+#[test]
+fn finalizadores_no_cuelgan_la_ui() {
+    // Los __gc corren con el hook apagado: no debe haber manera de instalar uno desde Lua.
+    let r = sin_colgarse(10, || {
+        let tmp = Tmp::new("gc");
+        plugin(
+            tmp.path(),
+            "gc",
+            r#"
+            local r = {}
+            r[#r + 1] = "newproxy=" .. type(newproxy)
+            local f = io.open(nido.plugin.dir .. "/init.lua")
+            r[#r + 1] = "mt=" .. tostring(getmetatable(f))
+            -- Con la metatabla protegida, getmetatable da false y esto falla.
+            local ok = pcall(function() getmetatable(f).__gc = function() while true do end end end)
+            r[#r + 1] = "set=" .. tostring(ok)
+            f:close()
+            nido.notify(table.concat(r, " "))
+            collectgarbage()
+            "#,
+        );
+        let h = load(tmp.path(), 100);
+        let n = h.notices();
+        drop(h); // cerrar el estado corre los finalizadores
+        n
+    });
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!(r[0].1, "newproxy=nil mt=false set=false");
+}
+
+#[test]
+fn fifo_no_cuelga_la_ui() {
+    let tmp = Tmp::new("fifo");
+    let fifo = tmp.path().join("tubo");
+    let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: mkfifo con una ruta C válida.
+    assert_eq!(unsafe { libc_mkfifo(c.as_ptr(), 0o600) }, 0);
+    let src = format!(
+        r#"
+        local p = {:?}
+        local r = {{}}
+        r[#r + 1] = "read=" .. tostring((nido.fs.read(p)))
+        local n = 0
+        for _ in nido.fs.lines(p) do n = n + 1 end
+        r[#r + 1] = "lines=" .. n
+        r[#r + 1] = "open=" .. tostring((io.open(p)))
+        r[#r + 1] = "io.lines=" .. tostring((pcall(io.lines, p)))
+        r[#r + 1] = "stdin=" .. tostring((pcall(io.lines)))
+        nido.notify(table.concat(r, " "))
+        "#,
+        fifo.to_str().unwrap()
+    );
+    let root = tmp.path().to_path_buf();
+    let r = sin_colgarse(10, move || {
+        let pdir = root.join("plugins");
+        plugin(&pdir, "fifo", &src);
+        let h = load(&pdir, 200);
+        h.notices()
+    });
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!(r[0].1, "read=nil lines=0 open=nil io.lines=false stdin=false");
+}
+
+unsafe extern "C" {
+    #[link_name = "mkfifo"]
+    fn libc_mkfifo(path: *const std::ffi::c_char, mode: u32) -> i32;
+}

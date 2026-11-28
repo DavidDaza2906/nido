@@ -183,7 +183,13 @@ plugins de ejemplo comentados en `examples/plugins/` (`preview-md`, `fondo`, `li
   `coroutine`, `os.{clock, date, time, difftime, getenv}`, `io.{open (solo "r"/"rb"), lines,
   type}`, `load`/`loadstring` (solo texto, nunca bytecode), `require` (solo `.lua` dentro de la
   carpeta del plugin, con puntos como separador: `require("lib.util")` → `lib/util.lua` o
-  `lib/util/init.lua`). `print` va al log, como `nido.log`.
+  `lib/util/init.lua`). `print` va al log, como `nido.log`. No hay `newproxy` y la metatabla
+  de los archivos de `io.open` está protegida: un `__gc` corre sin el límite de tiempo, así que
+  un plugin no puede instalar finalizadores. `io.lines` necesita una ruta (sin ella leería la
+  entrada estándar de nido).
+- **FIFOs y sockets.** `nido.fs.read`, `nido.fs.lines`, `io.open` e `io.lines` no los abren
+  (abrir un FIFO sin escritor bloquea dentro de C, donde el reloj no corta): `read`/`open`
+  devuelven `nil, error`, `lines` no da líneas e `io.lines` lanza un error.
 - **`ctx` es una copia.** Cambiar sus campos no cambia nada en nido. `ctx.entries()` solo vale
   durante la llamada a `run`/`enabled`. `ctx` es el del panel donde ocurrió la acción
   (argumento `pane`, si lo hay), y `enabled` recibe también `args` como segundo argumento.

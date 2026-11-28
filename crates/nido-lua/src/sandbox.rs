@@ -7,12 +7,13 @@
 //! Lo que se quita: `os.execute`, `os.exit`, `os.remove`, `os.rename`, `os.tmpname`,
 //! `io.popen`, `io.open` en escritura, `io.write`/`io.output`/`io.input`, `package`
 //! (`loadlib`, `cpath`, módulos C), `debug`, `ffi`, `jit`, `dofile`, `loadfile`,
-//! `getfenv`/`setfenv`, `string.dump` y cargar bytecode (`load` solo acepta texto, porque el
+//! `getfenv`/`setfenv`, `newproxy` (finalizadores sin reloj), `string.dump` y cargar bytecode (`load` solo acepta texto, porque el
 //! bytecode malicioso puede corromper la memoria de LuaJIT). `require` busca solo archivos
 //! `.lua` dentro de la carpeta del plugin.
 
 use mlua::chunk::ChunkMode;
 use mlua::{HookTriggers, Lua, LuaOptions, StdLib, Value, VmState};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -79,8 +80,14 @@ impl Guard {
 
 /// Lo que corre antes que el plugin, con acceso a lo que después se esconde.
 const PRELUDE: &str = r#"
-local expired, find, loadtext, TIMEOUT_MSG = __nido_expired, __nido_find, __nido_load, TIMEOUT
-__nido_expired, __nido_find, __nido_load = nil, nil, nil
+local expired, find, loadtext, openable, TIMEOUT_MSG =
+  __nido_expired, __nido_find, __nido_load, __nido_openable, TIMEOUT
+__nido_expired, __nido_find, __nido_load, __nido_openable = nil, nil, nil, nil
+
+-- Los finalizadores (__gc) corren con el hook apagado (LuaJIT lo desactiva durante el GC y al
+-- cerrar el estado): un __gc con un bucle infinito colgaría la UI sin que el reloj lo corte.
+-- Por eso no hay newproxy y la metatabla de los archivos no se puede tocar desde Lua.
+getmetatable(io.stdin).__metatable = false
 
 -- pcall, xpcall y coroutine.resume no pueden tragarse el corte por tiempo.
 local raw_pcall, raw_xpcall, raw_resume, err = pcall, xpcall, coroutine.resume, error
@@ -93,16 +100,24 @@ xpcall = function(...) return check(raw_xpcall(...)) end
 coroutine.resume = function(...) return check(raw_resume(...)) end
 
 -- io.open solo para leer.
-local raw_open = io.open
+local raw_open, raw_lines = io.open, io.lines
 io = {
   open = function(path, mode)
     mode = mode or "r"
     if mode ~= "r" and mode ~= "rb" then
       return nil, "nido: io.open solo se permite en lectura"
     end
+    local ok, e = openable(path)
+    if not ok then return nil, e end
     return raw_open(path, mode)
   end,
-  lines = io.lines,
+  lines = function(path, ...)
+    -- Sin ruta, io.lines leería la entrada estándar de nido (y se quedaría esperando).
+    if type(path) ~= "string" then err("nido: io.lines necesita una ruta", 2) end
+    local ok, e = openable(path)
+    if not ok then err(e, 2) end
+    return raw_lines(path, ...)
+  end,
   type = io.type,
 }
 
@@ -146,6 +161,19 @@ fn find_module(dir: &Path, name: &str) -> Result<(Vec<u8>, String), String> {
     Err(format!("módulo no encontrado: {name} (solo archivos .lua dentro de la carpeta del plugin)"))
 }
 
+/// Si se puede abrir `path` para leer sin colgar el hilo: abrir un FIFO sin escritor (o
+/// leer un socket) bloquea dentro de C, donde el reloj no corta. Los que no existen pasan (el
+/// error lo da la apertura).
+pub fn openable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::FileTypeExt;
+    match std::fs::metadata(path) {
+        Ok(md) if md.file_type().is_fifo() || md.file_type().is_socket() => {
+            Err(format!("{}: nido no abre FIFOs ni sockets desde plugins", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Carga texto Lua (nunca bytecode).
 fn load_text(lua: &Lua, src: &[u8], name: &str, env: Option<mlua::Table>) -> mlua::Result<mlua::Function> {
     if src.first() == Some(&0x1b) {
@@ -175,7 +203,7 @@ pub fn new_state(dir: &Path) -> mlua::Result<(Lua, Arc<Guard>)> {
     })?;
 
     let globals = lua.globals();
-    for k in ["dofile", "loadfile", "getfenv", "setfenv", "module", "package", "debug", "jit", "ffi"] {
+    for k in ["dofile", "loadfile", "getfenv", "setfenv", "module", "newproxy", "package", "debug", "jit", "ffi"] {
         globals.raw_set(k, Value::Nil)?;
     }
     let os: mlua::Table = globals.get("os")?;
@@ -226,6 +254,16 @@ pub fn new_state(dir: &Path) -> mlua::Result<(Lua, Arc<Guard>)> {
                 Ok(f) => Ok((Value::Function(f), None)),
                 Err(e) => Ok((Value::Nil, Some(e.to_string()))),
             }
+        })?,
+    )?;
+    globals.raw_set(
+        "__nido_openable",
+        lua.create_function(|_, path: mlua::LuaString| {
+            let path = PathBuf::from(std::ffi::OsString::from_vec(path.as_bytes().to_vec()));
+            Ok(match openable(&path) {
+                Ok(()) => (true, None),
+                Err(e) => (false, Some(e)),
+            })
         })?,
     )?;
     globals.raw_set("TIMEOUT", TIMEOUT_MSG)?;
