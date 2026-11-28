@@ -59,3 +59,10 @@ En RAM pasa algo parecido: con la ventana que Hyprland le da en mosaico (1250×1
 - `check.sh` falla hoy en el último paso (presupuesto de binario) aunque fmt, clippy y los tests
   pasan. W3-1 no puede tocar el `Cargo.toml` raíz ni el PLAN.
 - `nido-px` y `nido-wl` si se elige pintar directo en el buffer compartido.
+
+## Estado
+
+Aplicado por el coordinador al cerrar la etapa A de la ola 3, por decisión de la dueña del proyecto:
+
+- Binario: el presupuesto sube a **13 MB** con el perfil actual. Recortar por crate (toml, harfrust, image) queda como mejora, no como bloqueo.
+- RAM: **≤ 50 MB** medidos con una ventana de 1000×680. En la ola 4 se pinta directo en el buffer shm para no tener dos copias del cuadro; la meta es unos 30 MB.
