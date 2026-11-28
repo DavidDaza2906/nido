@@ -30,7 +30,7 @@
 //!   reservado `nido` con `name = "reload_config"`. Los `Plugin` los atiende el binario antes
 //!   que `nido-lua`; ese nombre reservado le dice que recargue los cuatro archivos.
 //! - **Barra de ruta en modo texto** (`nav.edit_path`) conmuta `State::layout.pathbar` entre
-//!   `Text` y `Crumbs` (argumento `on` opcional para forzarlo). Ver `rfcs/0001-W2-9-…`.
+//!   `Text` y `Crumbs` (argumento `on` opcional para forzarlo). Ver `rfcs/0006-W2-9-estado-de-ui-para-acciones.md`.
 //! - **Ayuda** (`win.help`) abre la paleta de comandos, que lista cada acción con su atajo.
 //!
 //! Los tests de cada módulo comprueban el estado antes y después y los `Command`s enviados con

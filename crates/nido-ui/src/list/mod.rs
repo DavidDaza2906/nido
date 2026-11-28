@@ -14,7 +14,7 @@
 //!   puede usar [`ListView::entry_at`] y [`ListView::entries_in_rect`].
 //! - Estado efímero propio: el desplazamiento visible, el hover, el arrastre del borde de una
 //!   columna y los anchos que dejó ese arrastre ([`ListView::column_widths`]). No hay acción
-//!   integrada para persistir anchos de columna: ver `rfcs/0001-W2-2-lista.md`.
+//!   integrada para persistir anchos de columna: ver `rfcs/0002-W2-2-lista.md`.
 //! - El scroll sigue al cursor (`Pane::cursor`): si el cursor cambia y queda fuera de la vista,
 //!   `sync` desplaza lo justo para mostrarlo.
 

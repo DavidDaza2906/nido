@@ -10,7 +10,7 @@
 //!   preedición (`UiEvent::ImePreedit`) se muestra subrayada en el cursor, sin tocar el texto,
 //!   y `UiEvent::ImeCommit` la confirma.
 //! - Portapapeles: no hay en el contrato un pedido para poner texto en el portapapeles del
-//!   sistema (ver `rfcs/0001-W2-5-portapapeles-de-texto-y-popups-anidados.md`). Copiar deja el
+//!   sistema (ver `rfcs/0003-W2-5-portapapeles-de-texto-y-popups-anidados.md`). Copiar deja el
 //!   texto en un portapapeles local del campo y emite [`FieldSignal::Copy`] para que el dueño lo
 //!   publique; pegar usa lo más nuevo entre el portapapeles local y `State::clipboard` (texto, o
 //!   las rutas copiadas).

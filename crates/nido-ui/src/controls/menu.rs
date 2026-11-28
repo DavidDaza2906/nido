@@ -24,7 +24,7 @@
 //! **Anclas.** El ancla del menú es un punto (`h = 0`: el popup va abajo a la derecha del
 //! punto). La de un submenú es la fila que lo abre (`h > 0`: el popup va a la derecha de la
 //! fila), en coordenadas de la ventana suponiendo que el padre quedó donde se pidió. El
-//! contrato no tiene `parent` en `OpenPopup` (ver `rfcs/0001-W2-5-…`).
+//! contrato no tiene `parent` en `OpenPopup` (ver `rfcs/0003-W2-5-…`).
 //!
 //! Al elegir una acción la respuesta trae esa acción, después `win.escape` si el estado tiene
 //! el menú abierto (para cerrarlo), y los `ClosePopup` de todos los niveles.

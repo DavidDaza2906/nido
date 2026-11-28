@@ -1,6 +1,6 @@
 //! Protocolo D-Bus mínimo: lo justo para ser un servicio en el bus de sesión.
 //!
-//! Por qué no `zbus`: ver `rfcs/0008-W2-8-zbus-6-no-existe-con-esas-features.md`. Esto cubre la
+//! Por qué no `zbus`: ver `rfcs/0005-W2-8-zbus-6-no-existe-con-esas-features.md`. Esto cubre la
 //! especificación de D-Bus en lo que un servicio necesita:
 //!
 //! - direcciones `unix:path=` y `unix:abstract=` (con `;` y escapes `%xx`),

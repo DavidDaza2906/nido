@@ -13,7 +13,7 @@
 //!
 //! D-Bus va por un cliente mínimo propio sobre un socket Unix (módulo interno `dbus`), sin tokio
 //! ni hilos de más: un solo hilo lector bloqueado en el socket (cero CPU en reposo). Ver
-//! `rfcs/0008-W2-8-zbus-6-no-existe-con-esas-features.md` para el porqué.
+//! `rfcs/0005-W2-8-zbus-6-no-existe-con-esas-features.md` para el porqué.
 //!
 //! Seguridad: solo devuelve las rutas que el usuario eligió; el `parent_window` se usa con
 //! `xdg-foreign` para ponerse encima de la app que pidió, nunca para leer nada de ella. Los
