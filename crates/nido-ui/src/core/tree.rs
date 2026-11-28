@@ -51,6 +51,9 @@ pub enum Watch {
     None,
     /// Un panel de la pestaña activa.
     Pane(PaneSlot),
+    /// El panel con foco, sea cual sea su lugar (vista previa): cuál es, su cursor, su
+    /// selección y su listado.
+    Focused,
     /// La ubicación del panel con foco (barra de ruta) y el historial.
     Path,
     /// Las pestañas.

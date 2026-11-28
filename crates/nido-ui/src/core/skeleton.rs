@@ -179,7 +179,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         Props::named("vista-previa")
             .width(layout.preview_width.clamp(PREVIEW_MIN, PREVIEW_MAX))
             .fill(Fill::Surface)
-            .watch(Watch::Pane(PaneSlot::First)),
+            .watch(Watch::Focused),
     );
     let preview_splitter = insert_before(
         &mut t,

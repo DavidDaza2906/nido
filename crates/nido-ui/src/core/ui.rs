@@ -91,6 +91,15 @@ fn fingerprint(w: Watch, state: &State, win: &Window) -> u64 {
             format!("{:?}{:?}{:?}", p.view, p.sort, p.filter).hash(h);
             (win.pane().id == p.id).hash(h);
         }),
+        Watch::Focused => hash_of(|h| {
+            let p = win.pane();
+            p.id.hash(h);
+            p.location.hash(h);
+            p.listing.generation.hash(h);
+            p.listing.entries.len().hash(h);
+            p.selection.ids.hash(h);
+            p.cursor.hash(h);
+        }),
         Watch::Path => hash_of(|h| {
             let p = win.pane();
             p.location.hash(h);
@@ -505,6 +514,7 @@ impl Inner {
         for w in [
             Watch::Pane(PaneSlot::First),
             Watch::Pane(PaneSlot::Second),
+            Watch::Focused,
             Watch::Path,
             Watch::Tabs,
             Watch::Sidebar,

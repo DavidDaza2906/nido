@@ -817,3 +817,29 @@ fn constraints_respeta_tight() {
     let c = Constraints::tight(Size::new(10.0, 20.0));
     assert_eq!(c.clamp(Size::new(100.0, 0.0)), Size::new(10.0, 20.0));
 }
+
+#[test]
+fn la_previa_sigue_al_panel_con_foco() {
+    // Vista dividida con la previa visible y el foco en el panel derecho: mover el cursor del
+    // panel derecho tiene que dañar la previa (antes miraba solo el primer panel).
+    let mut kit = Kit::new();
+    kit.split();
+    kit.state.layout.preview_panel = true;
+    if let Panes::Split { focus, .. } = &mut kit.state.windows[0].tab_mut().panes {
+        *focus = nido_core::state::Side::Right;
+    }
+    let mut ui = new_ui(&mut kit, 1280.0, 800.0);
+    let mut cv = canvas(1280.0, 800.0, 1.0);
+    paint(&mut ui, &mut kit, &mut cv);
+    assert!(!ui.needs_paint(SurfaceId::Window(kit.window())));
+    let preview = {
+        let id = ui.slot(Slot::Preview);
+        bounds(&mut ui, &mut kit, id)
+    };
+    assert!(preview.w > 0.0);
+    let right = kit.state.windows[0].pane_mut();
+    right.cursor = right.listing.entries.get(3).map(|e| e.id);
+    sync(&mut ui, &mut kit);
+    let dmg = ui.pending_damage();
+    assert!(dmg.iter().any(|r| r.intersects(&preview)), "la previa no se dañó: {dmg:?}");
+}
