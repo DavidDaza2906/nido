@@ -126,9 +126,14 @@ fn percent_decode(s: &str) -> Vec<u8> {
 /// `file:///home/a%20b` → `/home/a b`. Acepta host vacío, `localhost` o `local_host`; con otro
 /// host o con otro esquema devuelve `None` (no es un archivo local).
 pub fn uri_to_path(uri: &str, local_host: Option<&str>) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let i = rest.find('/')?;
-    let (host, path) = (&rest[..i], &rest[i..]);
+    let (host, path) = match uri.strip_prefix("file://") {
+        Some(rest) => {
+            let i = rest.find('/')?;
+            (&rest[..i], &rest[i..])
+        }
+        // `file:/ruta` (sin autoridad, RFC 8089) lo usan algunas apps de KDE y Java.
+        None => ("", uri.strip_prefix("file:").filter(|p| p.starts_with('/'))?),
+    };
     if !(host.is_empty() || host.eq_ignore_ascii_case("localhost") || Some(host) == local_host) {
         return None;
     }
@@ -220,6 +225,8 @@ mod tests {
         assert_eq!(uris, vec!["https://x.org/i.png".to_string(), "file://otra/d".to_string()]);
         let (paths, _) = parse_uri_list(b"file://mia/e\n", Some("mia"));
         assert_eq!(paths, vec![PathBuf::from("/e")]);
+        let (paths, uris) = parse_uri_list(b"file:/f%20g\n", None);
+        assert_eq!((paths, uris), (vec![PathBuf::from("/f g")], vec![]));
     }
 
     #[test]

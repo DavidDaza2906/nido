@@ -180,6 +180,10 @@ struct Surf {
     configured: bool,
     frame_pending: bool,
     cursor: CursorIcon,
+    /// Un cuadro que no se pudo presentar porque los buffers estaban ocupados: sus píxeles y su
+    /// daño (`None` = todo). Se presenta solo al llegar el próximo cuadro del compositor, para
+    /// no perder el daño (la UI no vuelve a dibujar lo que ya dibujó).
+    held: Option<(Vec<u8>, Option<Vec<R>>)>,
 }
 
 impl Drop for Surf {
@@ -251,7 +255,16 @@ struct OutDrag {
     source: DragSource,
     payload: Arc<Payload>,
     action: Option<DndAction>,
-    _icon: Option<(wl_surface::WlSurface, Buffer)>,
+    icon: Option<(wl_surface::WlSurface, Buffer)>,
+}
+
+impl Drop for OutDrag {
+    /// La superficie del icono no la destruye nadie más.
+    fn drop(&mut self) {
+        if let Some((surf, _)) = &self.icon {
+            surf.destroy();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -298,6 +311,8 @@ pub(crate) struct WlState {
     last_time: u32,
     /// Serial de la última entrada (tecla, botón o foco) para portapapeles y popups.
     last_serial: u32,
+    /// Serial del último botón o tecla apretados (`xdg_popup.grab` no acepta el de un foco).
+    press_serial: u32,
     /// Serial del último botón apretado (para empezar un arrastre).
     button_serial: u32,
     repeat_info: RepeatInfo,
@@ -315,7 +330,8 @@ pub(crate) struct WlState {
     clip: Option<(CopyPasteSource, Arc<Payload>)>,
     primary: Option<(PrimarySelectionSource, Arc<Payload>)>,
     selection_gen: u64,
-    last_external: (Vec<PathBuf>, bool),
+    /// Lo último que se avisó de otra app; `None` después de una selección propia.
+    last_external: Option<(Vec<PathBuf>, bool)>,
     marker_mime: String,
     host: Option<String>,
     ime: Ime,
@@ -429,6 +445,7 @@ impl WlState {
             ptr_focus: None,
             last_time: 0,
             last_serial: 0,
+            press_serial: 0,
             button_serial: 0,
             repeat_info: RepeatInfo::Repeat { rate: std::num::NonZeroU32::MIN.saturating_add(24), delay: 600 },
             repeat: None,
@@ -443,7 +460,7 @@ impl WlState {
             clip: None,
             primary: None,
             selection_gen: 0,
-            last_external: (Vec::new(), false),
+            last_external: None,
             marker_mime: format!("application/x-nido-propio-{}", std::process::id()),
             host: uri::hostname(),
             ime: Ime::default(),
@@ -531,6 +548,7 @@ impl WlState {
             configured: false,
             frame_pending: false,
             cursor: CursorIcon::Default,
+            held: None,
         });
         Ok(())
     }
@@ -648,6 +666,16 @@ impl WlState {
         }
         let Some(pool) = self.pool.as_mut() else { return };
         let s = &mut self.surfaces[i];
+        // Si quedó guardado un cuadro sin presentar, este lo reemplaza pero hereda su daño.
+        let merged: Vec<R>;
+        let damage: &[R] = match s.held.take() {
+            Some((_, None)) => &[],
+            Some((_, Some(old))) if !damage.is_empty() => {
+                merged = old.into_iter().chain(damage.iter().copied()).collect();
+                &merged
+            }
+            _ => damage,
+        };
         if s.buf_size != (w, h) {
             s.bufs.clear();
             s.buf_size = (w, h);
@@ -656,8 +684,10 @@ impl WlState {
         let mut pick = s.bufs.iter().position(|b| b.buf.canvas(pool).is_some());
         if pick.is_none() {
             if s.bufs.len() >= 3 {
-                log::debug!("los tres buffers están ocupados: se espera al próximo cuadro");
-                if more || !s.frame_pending {
+                log::debug!("los tres buffers están ocupados: se presenta en el próximo cuadro");
+                // `damage` ya incluye el de un cuadro guardado antes que tampoco salió.
+                s.held = Some((pixels.to_vec(), (!damage.is_empty()).then(|| damage.to_vec())));
+                if !s.frame_pending {
                     self.ask_frame(i);
                     self.surfaces[i].wl().commit();
                 }
@@ -778,9 +808,9 @@ impl WlState {
             .map_err(|e| format!("no se pudo crear el popup: {e}"))?;
         pos.destroy();
         if let Some(seat) = &self.seat
-            && self.last_serial != 0
+            && self.press_serial != 0
         {
-            popup.xdg_popup().grab(&seat.seat, self.last_serial);
+            popup.xdg_popup().grab(&seat.seat, self.press_serial);
         }
         let k = self.new_key();
         let (viewport, frac) = self.scale_objects(popup.wl_surface(), k);
@@ -798,6 +828,7 @@ impl WlState {
             configured: false,
             frame_pending: false,
             cursor: CursorIcon::Default,
+            held: None,
         });
         Ok(sid)
     }
@@ -914,6 +945,7 @@ impl WlState {
             return;
         }
         mimes.push(self.marker_mime.clone());
+        self.last_external = None;
         let src = ddm.create_copy_paste_source(&self.qh, mimes);
         src.set_selection(dev, self.last_serial);
         self.clip = Some((src, Arc::new(payload)));
@@ -937,10 +969,10 @@ impl WlState {
     }
 
     fn on_external_selection(&mut self, paths: Vec<PathBuf>, cut: bool) {
-        if self.last_external == (paths.clone(), cut) {
+        if self.last_external.as_ref().is_some_and(|(p, c)| *p == paths && *c == cut) {
             return;
         }
-        self.last_external = (paths.clone(), cut);
+        self.last_external = Some((paths.clone(), cut));
         self.out.push(WlEvent::ClipboardFiles { paths, cut });
     }
 
@@ -994,7 +1026,7 @@ impl WlState {
             }
             surf.commit();
         }
-        self.drag = Some(OutDrag { window: id, source, payload: Arc::new(payload), action: None, _icon: icon_obj });
+        self.drag = Some(OutDrag { window: id, source, payload: Arc::new(payload), action: None, icon: icon_obj });
     }
 
     fn current_offer(&self) -> Option<DragOffer> {
@@ -1012,6 +1044,7 @@ impl WlState {
 
     fn finish_drop(&mut self, serial: u64, data: io::Result<Vec<u8>>) {
         let Some(d) = self.dropping.take_if(|d| d.serial == serial) else { return };
+        let ok = data.is_ok();
         match data {
             Ok(bytes) => {
                 let (mut paths, mut uris, mut payload) = (Vec::new(), Vec::new(), None);
@@ -1029,8 +1062,9 @@ impl WlState {
                 self.input(d.surface, UiEvent::DndLeave);
             }
         }
-        // `finish` solo es válido si se aceptó un MIME y hay una acción elegida.
-        if self.dnd_accepted.is_some() && !d.offer.selected_action.is_empty() {
+        // `finish` solo es válido si se aceptó un MIME y hay una acción elegida. Si no se
+        // pudieron leer los datos no se termina: con `Move` la otra app borraría los originales.
+        if ok && self.dnd_accepted.is_some() && !d.offer.selected_action.is_empty() {
             if d.offer.selected_action.contains(WlDnd::Ask) {
                 d.offer.set_actions(WlDnd::Copy, WlDnd::Copy);
             }
@@ -1151,7 +1185,7 @@ impl WlState {
                     self.input(sid, UiEvent::ImeCommit(c));
                 }
                 if !pre.is_empty() || self.ime.had_preedit {
-                    let cursor = (cursor >= 0).then_some(cursor as usize).filter(|&c| c <= pre.len());
+                    let cursor = (cursor >= 0).then_some(cursor as usize).filter(|&c| pre.is_char_boundary(c));
                     self.ime.had_preedit = !pre.is_empty();
                     self.input(sid, UiEvent::ImePreedit { text: pre, cursor });
                 }
@@ -1187,7 +1221,11 @@ impl CompositorHandler for WlState {
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
         if let Some(i) = self.idx_wl(surface) {
             self.surfaces[i].frame_pending = false;
-            self.out.push(WlEvent::Frame(self.surfaces[i].id));
+            let sid = self.surfaces[i].id;
+            if let Some((px, dmg)) = self.surfaces[i].held.take() {
+                self.present(sid, &px, dmg.as_deref().unwrap_or(&[]), false);
+            }
+            self.out.push(WlEvent::Frame(sid));
         }
     }
 
@@ -1361,6 +1399,7 @@ impl KeyboardHandler for WlState {
         e: KeyEvent,
     ) {
         self.last_serial = serial;
+        self.press_serial = serial;
         self.last_time = e.time;
         let Some(sid) = self.kb_focus.as_ref().and_then(|w| self.sid_of(w)) else { return };
         let Some(key) = keys::key_for(e.raw_code) else { return };
@@ -1428,6 +1467,9 @@ impl PointerHandler for WlState {
         events: &[PointerEvent],
     ) {
         for e in events {
+            if matches!(e.kind, PointerEventKind::Leave { .. }) && self.ptr_focus.as_ref() == Some(&e.surface) {
+                self.ptr_focus = None;
+            }
             let Some(i) = self.idx_wl(&e.surface) else { continue };
             let sid = self.surfaces[i].id;
             let pos = Point::new(e.position.0 as f32, e.position.1 as f32);
@@ -1450,6 +1492,7 @@ impl PointerHandler for WlState {
                 PointerEventKind::Press { time, button, serial } => {
                     self.last_time = time;
                     self.last_serial = serial;
+                    self.press_serial = serial;
                     self.button_serial = serial;
                     PointerKind::Down(map_button(button))
                 }
@@ -1529,7 +1572,9 @@ impl DataDeviceHandler for WlState {
         };
         let mimes = offer.with_mime_types(|m| m.to_vec());
         if mimes.contains(&self.marker_mime) {
-            return; // Es nuestra propia selección.
+            // Es nuestra propia selección: lo próximo de otra app se avisa aunque se repita.
+            self.last_external = None;
+            return;
         }
         let has = |m: &str| mimes.iter().any(|x| x == m);
         let open = |m: &str| -> Option<OwnedFd> {
