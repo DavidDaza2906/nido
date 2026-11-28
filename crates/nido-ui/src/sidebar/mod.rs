@@ -30,7 +30,7 @@
 //! ## Estado local
 //!
 //! No hay acciones integradas para plegar secciones, ocultar lugares ni reordenarlos, así que
-//! eso vive solo en el widget y dura lo que la ventana (ver `rfcs/0010-W3-2-barra-lateral.md`).
+//! eso vive solo en el widget y dura lo que la ventana (ver `rfcs/0008-W3-2-barra-lateral.md`).
 //! Los lugares con `hidden = true` en `config.toml` no se muestran nunca.
 //!
 //! El widget nunca toca el disco: la papelera llena/vacía se la avisa el módulo con un

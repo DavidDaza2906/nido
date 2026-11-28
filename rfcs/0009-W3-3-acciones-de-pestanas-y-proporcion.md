@@ -1,4 +1,4 @@
-# 0010: acciones de pestañas por id y proporción de la vista dividida
+# 0009: acciones de pestañas por id y proporción de la vista dividida
 
 - Ola y tarea: W3-3
 - Qué contrato: `nido_actions` (`tab.*`, `pane.*`); la convención de argumentos de destino de

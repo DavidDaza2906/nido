@@ -1,4 +1,4 @@
-# 0010: acciones para plegar, ocultar y reordenar en la barra lateral
+# 0008: acciones para plegar, ocultar y reordenar en la barra lateral
 
 - Ola y tarea: W3-2
 - Qué contrato: `nido_core::action::BUILTIN` / `nido-actions`, `nido_core::state::SidebarState`

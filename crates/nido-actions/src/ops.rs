@@ -6,6 +6,7 @@ use crate::common::*;
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::command::{Command, ConflictAnswer, JobSpec};
 use nido_core::config::DragDefault;
+use nido_core::event::NoticeLevel;
 use nido_core::ids::JobId;
 use nido_core::location::Location;
 use nido_core::state::{ClipMode, Modal, Pane};

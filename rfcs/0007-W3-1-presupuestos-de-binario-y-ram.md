@@ -1,4 +1,4 @@
-# 0010: el binario completo no entra en 8 MB y la RAM depende del tamaño de la ventana
+# 0007: el binario completo no entra en 8 MB y la RAM depende del tamaño de la ventana
 
 - Ola y tarea: W3-1
 - Qué contrato: PLAN.md §1 (presupuestos) y `[profile.release]` del `Cargo.toml` raíz

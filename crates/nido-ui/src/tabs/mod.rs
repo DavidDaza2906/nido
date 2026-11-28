@@ -52,7 +52,7 @@ fn with_tab(id: &'static str, tab: TabId) -> Act {
 
 /// Activar la pestaña de posición `index` de `count`. `tab.goto n=9` es "la última" (como en los
 /// navegadores), así que la novena de una lista más larga se alcanza con `tab.goto 1` y ocho
-/// `tab.next` (ver `rfcs/0010`).
+/// `tab.next` (ver `rfcs/0009`).
 pub fn activate_actions(count: usize, index: usize) -> Vec<Act> {
     let goto = |n: usize| (ActionId::new("tab.goto"), ActionArgs::new().with("n", n as i64));
     if index == 8 && count > 9 {
