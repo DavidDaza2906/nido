@@ -72,6 +72,14 @@ impl PrivateBus {
     }
 }
 
+impl PrivateBus {
+    /// Mata el `dbus-daemon` ya (como si el bus de sesión se cayera).
+    pub fn matar(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 impl Drop for PrivateBus {
     fn drop(&mut self) {
         let _ = self.child.kill();

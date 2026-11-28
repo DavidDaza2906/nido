@@ -231,7 +231,7 @@ fn si_quien_pidio_se_va_el_dialogo_se_cierra() {
 }
 
 #[test]
-fn si_el_bus_se_cae_los_dialogos_se_cierran() {
+fn soltar_el_servidor_cierra_los_dialogos() {
     let _p = Perro::nuevo();
     let bus = PrivateBus::new();
     let (tx, rx) = channel();
@@ -250,5 +250,31 @@ fn si_el_bus_se_cae_los_dialogos_se_cierran() {
     drop(s);
     cerrado.recv_timeout(ESPERA).expect("on_close al cerrar el servidor");
     assert!(reply.is_closed());
+    drop(c);
+}
+
+#[test]
+fn si_el_bus_se_cae_los_dialogos_se_cierran() {
+    let _p = Perro::nuevo();
+    let mut bus = PrivateBus::new();
+    let (tx, rx) = channel();
+    let s = Server::start_on(&bus.address, move |r| {
+        let _ = tx.send(r);
+    })
+    .unwrap();
+    let c = cliente(&bus);
+    c.open_file("/org/freedesktop/portal/desktop/request/1_9/muerto");
+    let Ok(Request::Pick { reply, .. }) = rx.recv_timeout(ESPERA) else { panic!() };
+    let (ctx, cerrado) = channel();
+    reply.on_close(move || {
+        let _ = ctx.send(());
+    });
+    assert!(!reply.is_closed());
+    // El dbus-daemon muere con el diálogo abierto: nadie va a mandar Close ni NameOwnerChanged.
+    bus.matar();
+    cerrado.recv_timeout(ESPERA).expect("on_close al caerse el bus");
+    assert!(reply.is_closed());
+    // Soltar el servidor con el bus ya muerto no se cuelga.
+    drop(s);
     drop(c);
 }
