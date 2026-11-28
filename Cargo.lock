@@ -733,6 +733,7 @@ name = "nido-actions"
 version = "0.1.0"
 dependencies = [
  "nido-core",
+ "toml",
 ]
 
 [[package]]

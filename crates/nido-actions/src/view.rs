@@ -1,0 +1,322 @@
+//! `view.*`: modo de vista, zoom, orden, ocultos, paneles laterales, filtro y scroll.
+
+use crate::common::*;
+use crate::{act, act_if};
+use nido_core::action::{ActionArgs, Ctx, Query, Registry};
+use nido_core::ids::ColumnId;
+use nido_core::sort::SortKey;
+use nido_core::state::ViewMode;
+
+/// El zoom más grande de la cuadrícula (`ViewMode::Grid::zoom` va de 0 a 4).
+const ZOOM_MAX: u8 = 4;
+
+pub(crate) fn register(r: &mut Registry) {
+    r.replace(act("view.grid", "Vista de iconos", "view-list-icons", grid));
+    r.replace(act("view.list", "Vista de lista", "view-list-details", list));
+    r.replace(act("view.toggle_mode", "Cambiar entre iconos y lista", "view-list-icons", toggle_mode));
+    r.replace(act_if("view.zoom_in", "Acercar", "zoom-in", zoom_in, zoom_in_ok));
+    r.replace(act_if("view.zoom_out", "Alejar", "zoom-out", zoom_out, zoom_out_ok));
+    r.replace(act_if("view.zoom_reset", "Zoom normal", "zoom-original", zoom_reset, grid_ok));
+    r.replace(act("view.toggle_hidden", "Mostrar archivos ocultos", "view-hidden", toggle_hidden));
+    r.replace(act("view.sort", "Ordenar por…", "view-sort", sort).hidden_from_palette());
+    r.replace(act("view.sort_desc", "Orden descendente", "view-sort-descending", sort_desc));
+    r.replace(act("view.toggle_folders_first", "Carpetas primero", "folder", folders_first));
+    r.replace(act("view.toggle_sidebar", "Barra lateral", "view-sidetree", toggle_sidebar));
+    r.replace(act("view.toggle_preview", "Panel de vista previa", "view-preview", toggle_preview));
+    r.replace(act("view.toggle_info", "Panel de información", "dialog-information", toggle_info));
+    r.replace(act("view.filter", "Filtrar por nombre", "view-filter", filter).hidden_from_palette());
+    r.replace(act("view.scroll", "Desplazar", "", scroll).hidden_from_palette());
+}
+
+fn grid_zoom(q: &Query) -> Option<u8> {
+    match q.target_pane()?.view {
+        ViewMode::Grid { zoom } => Some(zoom),
+        _ => None,
+    }
+}
+
+fn grid_ok(q: &Query) -> bool {
+    grid_zoom(q).is_some()
+}
+
+fn zoom_in_ok(q: &Query) -> bool {
+    grid_zoom(q).is_some_and(|z| z < ZOOM_MAX)
+}
+
+fn zoom_out_ok(q: &Query) -> bool {
+    grid_zoom(q).is_some_and(|z| z > 0)
+}
+
+fn pane<'a>(
+    ctx: &'a mut Ctx,
+    args: &ActionArgs,
+    id: &'static str,
+) -> Result<&'a mut nido_core::state::Pane, nido_core::ActionError> {
+    ctx.target_pane_mut(args).ok_or_else(|| no_pane(id))
+}
+
+fn grid(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let zoom = ctx.state.config.general.zoom.min(ZOOM_MAX);
+    let p = pane(ctx, args, "view.grid")?;
+    if !matches!(p.view, ViewMode::Grid { .. }) {
+        p.view = ViewMode::Grid { zoom };
+    }
+    Ok(())
+}
+
+fn list(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let columns = ctx.state.layout.list_columns.clone();
+    let p = pane(ctx, args, "view.list")?;
+    if !matches!(p.view, ViewMode::List { .. }) {
+        p.view = ViewMode::List { columns };
+    }
+    Ok(())
+}
+
+fn toggle_mode(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let is_grid = matches!(pane(ctx, args, "view.toggle_mode")?.view, ViewMode::Grid { .. });
+    if is_grid { list(ctx, args) } else { grid(ctx, args) }
+}
+
+fn set_zoom(ctx: &mut Ctx, args: &ActionArgs, id: &'static str, f: impl FnOnce(u8) -> u8) -> R {
+    let p = pane(ctx, args, id)?;
+    if let ViewMode::Grid { zoom } = &mut p.view {
+        *zoom = f(*zoom).min(ZOOM_MAX);
+    }
+    Ok(())
+}
+
+fn zoom_in(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    set_zoom(ctx, args, "view.zoom_in", |z| z.saturating_add(1))
+}
+
+fn zoom_out(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    set_zoom(ctx, args, "view.zoom_out", |z| z.saturating_sub(1))
+}
+
+fn zoom_reset(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let default = ctx.state.config.general.zoom;
+    set_zoom(ctx, args, "view.zoom_reset", |_| default)
+}
+
+/// `nido-fs` no manda los ocultos si `show_hidden` es falso: al mostrarlos hay que volver a
+/// listar (conservando la selección). Al ocultarlos basta con el filtro.
+fn toggle_hidden(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let cmd = ctx.cmd;
+    let p = pane(ctx, args, "view.toggle_hidden")?;
+    p.filter.show_hidden = !p.filter.show_hidden;
+    if p.filter.show_hidden && p.list_command().is_some() {
+        p.relist_keep_selection();
+        list_or_mount(p, cmd);
+    }
+    Ok(())
+}
+
+fn parse_key(s: &str) -> SortKey {
+    match s {
+        "name" => SortKey::Name,
+        "size" => SortKey::Size,
+        "mtime" => SortKey::Mtime,
+        "kind" => SortKey::Kind,
+        "extension" => SortKey::Extension,
+        otro => SortKey::Column(ColumnId(otro.to_string())),
+    }
+}
+
+/// Ordena por `key`. Si ya se ordenaba por esa clave invierte el sentido (clic en el
+/// encabezado de la columna); `desc` lo fija explícitamente.
+fn sort(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let key =
+        parse_key(args.str("key").filter(|k| !k.is_empty()).ok_or_else(|| bad("view.sort", "key", "falta la clave"))?);
+    let p = pane(ctx, args, "view.sort")?;
+    p.sort.desc = match args.bool("desc") {
+        Some(d) => d,
+        None if p.sort.key == key => !p.sort.desc,
+        None => false,
+    };
+    p.sort.key = key;
+    Ok(())
+}
+
+fn sort_desc(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let p = pane(ctx, args, "view.sort_desc")?;
+    p.sort.desc = args.bool("on").unwrap_or(!p.sort.desc);
+    Ok(())
+}
+
+fn folders_first(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let p = pane(ctx, args, "view.toggle_folders_first")?;
+    p.sort.folders_first = !p.sort.folders_first;
+    Ok(())
+}
+
+fn toggle_sidebar(ctx: &mut Ctx, _args: &ActionArgs) -> R {
+    let w = ctx.win_mut().ok_or_else(|| no_pane("view.toggle_sidebar"))?;
+    w.sidebar.visible = !w.sidebar.visible;
+    Ok(())
+}
+
+fn toggle_preview(ctx: &mut Ctx, _args: &ActionArgs) -> R {
+    ctx.state.layout.preview_panel = !ctx.state.layout.preview_panel;
+    Ok(())
+}
+
+fn toggle_info(ctx: &mut Ctx, _args: &ActionArgs) -> R {
+    ctx.state.layout.info_panel = !ctx.state.layout.info_panel;
+    Ok(())
+}
+
+fn filter(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let text = args.str("text").ok_or_else(|| bad("view.filter", "text", "falta el texto"))?.to_string();
+    pane(ctx, args, "view.filter")?.filter.pattern = text;
+    Ok(())
+}
+
+fn scroll(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let dy = args.float("dy").filter(|d| d.is_finite()).ok_or_else(|| bad("view.scroll", "dy", "falta dy"))? as f32;
+    let p = pane(ctx, args, "view.scroll")?;
+    p.scroll = (p.scroll + dy).max(0.0);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::*;
+    use nido_core::ActionError;
+    use nido_core::command::Command;
+    use std::path::PathBuf;
+
+    fn fx() -> Fx {
+        Fx::new("/p", &["a", "b", ".h"])
+    }
+
+    fn zoom(f: &Fx) -> Option<u8> {
+        match f.pane().view {
+            ViewMode::Grid { zoom } => Some(zoom),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn grid_list_y_toggle_mode() {
+        let mut f = fx();
+        assert!(matches!(f.pane().view, ViewMode::Grid { .. }));
+        f.ok("view.list", none());
+        assert!(matches!(&f.pane().view, ViewMode::List { columns } if *columns == f.s.layout.list_columns));
+        f.ok("view.grid", none());
+        assert_eq!(zoom(&f), Some(f.s.config.general.zoom));
+        f.ok("view.toggle_mode", none());
+        assert!(matches!(f.pane().view, ViewMode::List { .. }));
+        f.ok("view.toggle_mode", none());
+        assert!(matches!(f.pane().view, ViewMode::Grid { .. }));
+        assert!(f.take().is_empty());
+    }
+
+    #[test]
+    fn grid_no_pierde_el_zoom_si_ya_es_grid() {
+        let mut f = fx();
+        f.ok("view.zoom_in", none());
+        let z = zoom(&f);
+        f.ok("view.grid", none());
+        assert_eq!(zoom(&f), z);
+    }
+
+    #[test]
+    fn zoom_con_topes_y_reset() {
+        let mut f = fx();
+        assert_eq!(zoom(&f), Some(2));
+        f.ok("view.zoom_in", none());
+        f.ok("view.zoom_in", none());
+        assert_eq!(zoom(&f), Some(4));
+        assert!(!f.enabled("view.zoom_in", &none()));
+        f.ok("view.zoom_reset", none());
+        assert_eq!(zoom(&f), Some(2));
+        f.ok("view.zoom_out", none());
+        f.ok("view.zoom_out", none());
+        assert_eq!(zoom(&f), Some(0));
+        assert!(!f.enabled("view.zoom_out", &none()));
+        // En la vista de lista el zoom no aplica.
+        f.ok("view.list", none());
+        assert!(!f.enabled("view.zoom_in", &none()) && !f.enabled("view.zoom_reset", &none()));
+    }
+
+    #[test]
+    fn toggle_hidden_relista_solo_al_mostrar() {
+        let mut f = fx();
+        f.select(&["a"]);
+        f.ok("view.toggle_hidden", none());
+        assert!(f.pane().filter.show_hidden);
+        let cmds = f.take();
+        assert!(matches!(&cmds[..], [Command::List { show_hidden: true, generation: 1, .. }]));
+        assert_eq!(f.pane().pending_select, vec![PathBuf::from("/p/a")]);
+        f.ok("view.toggle_hidden", none());
+        assert!(!f.pane().filter.show_hidden);
+        assert!(f.take().is_empty(), "ocultar no necesita volver a listar");
+    }
+
+    #[test]
+    fn sort_por_clave_y_clic_repetido_invierte() {
+        let mut f = fx();
+        f.ok("view.sort", ActionArgs::new().with("key", "size"));
+        assert_eq!((f.pane().sort.key.clone(), f.pane().sort.desc), (SortKey::Size, false));
+        f.ok("view.sort", ActionArgs::new().with("key", "size"));
+        assert!(f.pane().sort.desc);
+        f.ok("view.sort", ActionArgs::new().with("key", "size"));
+        assert!(!f.pane().sort.desc);
+        f.ok("view.sort", ActionArgs::new().with("key", "mtime").with("desc", true));
+        assert_eq!((f.pane().sort.key.clone(), f.pane().sort.desc), (SortKey::Mtime, true));
+        f.ok("view.sort", ActionArgs::new().with("key", "plugin:x.autor"));
+        assert_eq!(f.pane().sort.key, SortKey::Column(ColumnId("plugin:x.autor".into())));
+        for (k, want) in [("name", SortKey::Name), ("kind", SortKey::Kind), ("extension", SortKey::Extension)] {
+            f.ok("view.sort", ActionArgs::new().with("key", k));
+            assert_eq!(f.pane().sort.key, want);
+        }
+        assert!(matches!(f.run("view.sort", none()), Err(ActionError::BadArgs { .. })));
+    }
+
+    #[test]
+    fn sort_desc_y_carpetas_primero() {
+        let mut f = fx();
+        assert!(!f.pane().sort.desc);
+        f.ok("view.sort_desc", none());
+        assert!(f.pane().sort.desc);
+        f.ok("view.sort_desc", ActionArgs::new().with("on", true));
+        assert!(f.pane().sort.desc);
+        f.ok("view.sort_desc", ActionArgs::new().with("on", false));
+        assert!(!f.pane().sort.desc);
+        assert!(f.pane().sort.folders_first);
+        f.ok("view.toggle_folders_first", none());
+        assert!(!f.pane().sort.folders_first);
+    }
+
+    #[test]
+    fn paneles_laterales() {
+        let mut f = fx();
+        let (sb, pv, inf) =
+            (f.s.window(f.win).unwrap().sidebar.visible, f.s.layout.preview_panel, f.s.layout.info_panel);
+        f.ok("view.toggle_sidebar", none());
+        f.ok("view.toggle_preview", none());
+        f.ok("view.toggle_info", none());
+        assert_eq!(f.s.window(f.win).unwrap().sidebar.visible, !sb);
+        assert_eq!(f.s.layout.preview_panel, !pv);
+        assert_eq!(f.s.layout.info_panel, !inf);
+        f.ok("view.toggle_sidebar", none());
+        assert_eq!(f.s.window(f.win).unwrap().sidebar.visible, sb);
+    }
+
+    #[test]
+    fn filter_y_scroll() {
+        let mut f = fx();
+        f.ok("view.filter", ActionArgs::new().with("text", "ab"));
+        assert_eq!(f.pane().filter.pattern, "ab");
+        f.ok("view.filter", ActionArgs::new().with("text", ""));
+        assert_eq!(f.pane().filter.pattern, "");
+        assert!(matches!(f.run("view.filter", none()), Err(ActionError::BadArgs { .. })));
+        f.ok("view.scroll", ActionArgs::new().with("dy", 120.5));
+        assert_eq!(f.pane().scroll, 120.5);
+        f.ok("view.scroll", ActionArgs::new().with("dy", -500));
+        assert_eq!(f.pane().scroll, 0.0, "no baja de cero");
+        assert!(matches!(f.run("view.scroll", none()), Err(ActionError::BadArgs { .. })));
+    }
+}
