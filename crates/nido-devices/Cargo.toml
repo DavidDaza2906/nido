@@ -9,3 +9,7 @@ publish.workspace = true
 
 [dependencies]
 nido-core.workspace = true
+zbus.workspace = true
+log.workspace = true
+libc.workspace = true
+serde.workspace = true
