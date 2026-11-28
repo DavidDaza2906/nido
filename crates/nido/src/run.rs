@@ -1,0 +1,158 @@
+//! El bucle real: calloop + `nido-wl` + los servicios, en la sesión Wayland.
+//!
+//! Todo lo que llega de otros hilos (eventos de servicios, el portal, el autocompletado)
+//! entra por un canal de calloop como [`Msg`]; la plataforma entrega [`nido_wl::WlEvent`] por su
+//! propia fuente. Después de cada despacho, [`App::flush`]. En reposo el bucle duerme en
+//! `dispatch(None)`: no hay timers (los `WakeIn` son fuentes de una sola vez de `nido-wl`).
+
+use crate::app::{App, Mailbox, Msg, Options, Services};
+use crate::plat::WlPlat;
+use calloop::EventLoop;
+use calloop::channel::{self, Event as ChannelEvent};
+use calloop::timer::{TimeoutAction, Timer};
+use nido_core::location::Location;
+use nido_core::state::{Pick, PickResult};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub struct RunOptions {
+    /// Una pestaña por ubicación (vacío = `$HOME`).
+    pub locs: Vec<Location>,
+    /// `--pick`: la ventana es un diálogo y el resultado sale por stdout.
+    pub pick: Option<Pick>,
+    /// `--portal`: backend del portal y de FileManager1; sigue vivo sin ventanas.
+    pub portal: bool,
+    /// `--salir-tras <ms>` (oculta, para pruebas): terminar sola.
+    pub quit_after: Option<u64>,
+    pub timings: bool,
+    pub started: Instant,
+}
+
+/// Corre hasta que se cierra la última ventana (o vence `quit_after`). Devuelve el resultado
+/// de `--pick`, si hubo.
+pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
+    limit_arenas();
+    let mut lp: EventLoop<'static, App> = EventLoop::try_new()?;
+    let h = lp.handle();
+
+    let (tx, rx) = channel::channel::<Msg>();
+    let tx = Mutex::new(tx);
+    let mailbox: Mailbox = Arc::new(move |m| {
+        if let Ok(t) = tx.lock() {
+            let _ = t.send(m);
+        }
+    });
+    h.insert_source(rx, |e, _, app: &mut App| {
+        if let ChannelEvent::Msg(m) = e {
+            app.on_msg(m);
+        }
+    })
+    .map_err(|e| anyhow::anyhow!("calloop: {e}"))?;
+
+    let plat = nido_wl::Platform::connect(&h, |ev, app: &mut App| app.on_wl(ev)).map_err(anyhow::Error::msg)?;
+    let t_wl = o.started.elapsed();
+
+    let dir = nido_config::config_dir();
+    let opts = Options {
+        config_dir: Some(dir.clone()),
+        services: Services::All,
+        plugins: true,
+        portal: o.portal,
+        pick_stdout: o.pick.is_some(),
+        started: o.started,
+        timings: o.timings,
+    };
+    let mut app = App::new(opts, Box::new(WlPlat(plat)), mailbox.clone());
+    if o.timings {
+        eprintln!(
+            "nido: wayland {:.1} ms, app {:.1} ms",
+            t_wl.as_secs_f64() * 1000.0,
+            o.started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+
+    // El watcher crea la carpeta si no existe: solo se arranca si ya hay configuración.
+    let _watcher = if dir.is_dir() {
+        nido_config::Watcher::start(&dir, app.events())
+            .map_err(|e| log::warn!("no se pudo vigilar {}: {e}", dir.display()))
+            .ok()
+    } else {
+        None
+    };
+
+    let _server = if o.portal {
+        let mb = mailbox.clone();
+        match nido_portal::Server::start(move |r| mb(Msg::Portal(Box::new(r)))) {
+            Ok(s) => Some(s),
+            Err(e) => anyhow::bail!("no se pudo iniciar el portal: {e}"),
+        }
+    } else {
+        None
+    };
+
+    if !o.portal || !o.locs.is_empty() {
+        app.open(o.locs, o.pick);
+    }
+
+    if let Some(ms) = o.quit_after {
+        h.insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, app: &mut App| {
+            app.exit = true;
+            TimeoutAction::Drop
+        })
+        .map_err(|e| anyhow::anyhow!("calloop: {e}"))?;
+    }
+
+    app.flush();
+    let mut trim_armed = false;
+    while !app.exit {
+        lp.dispatch(None, &mut app)?;
+        log::trace!("despertar {} ms", app.now());
+        app.flush();
+        // Un solo timer, de una vez, después de una ráfaga: no hay despertares periódicos.
+        if app.trim_hint && !trim_armed {
+            trim_armed = true;
+            let armed = h.insert_source(Timer::from_duration(TRIM_AFTER), |_, _, app: &mut App| {
+                app.trim_hint = false;
+                trim_heap();
+                app.trim_hint = false;
+                TimeoutAction::Drop
+            });
+            if armed.is_err() {
+                trim_armed = false;
+            }
+        }
+        if !app.trim_hint {
+            trim_armed = false;
+        }
+    }
+    if o.timings
+        && let Some(t) = app.first_frame
+    {
+        eprintln!("nido: primer cuadro a los {:.1} ms del arranque", t.as_secs_f64() * 1000.0);
+    }
+    app.shutdown();
+    Ok(app.pick_result.take())
+}
+
+/// Cuánto esperar después de una ráfaga (listado, miniaturas) para devolver memoria.
+const TRIM_AFTER: Duration = Duration::from_millis(400);
+
+/// Los hilos de los servicios (miniaturas, listados) crean arenas de malloc propias que nunca
+/// se devuelven: con dos alcanza y el RSS en reposo baja varios MB.
+fn limit_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `mallopt` solo cambia un parámetro de glibc; se llama antes de crear hilos.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
+/// Devuelve al sistema la memoria libre del heap (lo que soltaron las miniaturas y los
+/// listados). Es barato (unos ms) y solo corre una vez por ráfaga.
+fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` no toca memoria en uso.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}

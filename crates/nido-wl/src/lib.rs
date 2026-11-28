@@ -71,6 +71,16 @@ pub enum WlEvent {
     Wake(WindowId),
 }
 
+/// Hacia dónde abre un popup respecto de su ancla.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopupPlace {
+    /// Abajo a la derecha del ancla (menú contextual, autocompletado).
+    #[default]
+    Below,
+    /// A la derecha del ancla (submenú); se voltea a la izquierda si no cabe.
+    Right,
+}
+
 /// Cómo se abre una ventana.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowOptions {
@@ -265,9 +275,32 @@ impl Platform {
     /// Abre un `xdg_popup` anclado a `anchor` (lógico, en la ventana) con un tamaño lógico.
     /// Devuelve `SurfaceId::Popup { window, key }`.
     pub fn open_popup(&mut self, window: WindowId, key: u32, anchor: Rect, size: Size) -> Result<SurfaceId, String> {
-        let r = self.st.borrow_mut().open_popup(window, key, anchor, size);
+        self.open_popup_in(window, key, None, anchor, size, PopupPlace::Below)
+    }
+
+    /// Como [`Platform::open_popup`], con padre y colocación (RFC 0003). Con `parent = Some(k)`
+    /// el popup es hijo del popup `k` de la misma ventana (submenú: así el compositor no cierra
+    /// el primero al abrir el segundo con grab) y `anchor` es relativo a ese popup.
+    pub fn open_popup_in(
+        &mut self,
+        window: WindowId,
+        key: u32,
+        parent: Option<u32>,
+        anchor: Rect,
+        size: Size,
+        place: PopupPlace,
+    ) -> Result<SurfaceId, String> {
+        let r = self.st.borrow_mut().open_popup(window, key, parent, anchor, size, place);
         self.flush();
         r
+    }
+
+    /// Pide el texto del portapapeles (`primary`: la selección primaria). Llega como
+    /// `WlEvent::Input { surface, ev: UiEvent::Paste { .. } }`, sin bloquear (RFC 0003).
+    pub fn request_paste(&mut self, surface: SurfaceId, primary: bool) {
+        self.st.borrow_mut().request_paste(surface, primary);
+        self.flush();
+        self.kick();
     }
 
     pub fn close_popup(&mut self, popup: SurfaceId) {

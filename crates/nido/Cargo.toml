@@ -25,3 +25,16 @@ nido-portal.workspace = true
 nido-wl.workspace = true
 anyhow.workspace = true
 log.workspace = true
+calloop.workspace = true
+serde.workspace = true
+toml.workspace = true
+env_logger.workspace = true
+libc.workspace = true
+
+[lib]
+name = "nido"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nido"
+path = "src/main.rs"

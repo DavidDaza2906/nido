@@ -81,6 +81,8 @@ pub(crate) enum Internal {
     DropData(u64, io::Result<Vec<u8>>),
     /// Contenido del portapapeles de otra app (generación, gnome, uri-list, kde).
     Selection { generation: u64, gnome: Option<Vec<u8>>, uris: Option<Vec<u8>>, kde: Option<Vec<u8>> },
+    /// Texto del portapapeles pedido con `request_paste` (RFC 0003).
+    Paste { surface: SurfaceId, primary: bool, data: Option<Vec<u8>> },
 }
 
 /// Qué timer venció.
@@ -777,15 +779,31 @@ impl WlState {
 
     // -- popups ---------------------------------------------------------------------------
 
-    pub fn open_popup(&mut self, window: WindowId, key: u32, anchor: Rect, size: Size) -> Result<SurfaceId, String> {
+    /// Abre un popup. Sin `parent` se ancla a la ventana; con `parent` (la clave de otro popup
+    /// de la misma ventana) se ancla a ese popup y `anchor` es relativo a él (submenús, RFC 0003).
+    pub fn open_popup(
+        &mut self,
+        window: WindowId,
+        key: u32,
+        parent_key: Option<u32>,
+        anchor: Rect,
+        size: Size,
+        place: crate::PopupPlace,
+    ) -> Result<SurfaceId, String> {
         let sid = SurfaceId::Popup { window, key };
         if self.idx(sid).is_some() {
             self.close_popup(sid);
         }
-        let pi = self.idx(SurfaceId::Window(window)).ok_or_else(|| format!("no existe la ventana {window:?}"))?;
-        let Role::Window { window: parent, .. } = &self.surfaces[pi].role else {
-            return Err("el padre de un popup tiene que ser una ventana".into());
+        let parent_sid = match parent_key {
+            Some(k) => SurfaceId::Popup { window, key: k },
+            None => SurfaceId::Window(window),
         };
+        let pi = self.idx(parent_sid).ok_or_else(|| format!("no existe la superficie padre {parent_sid:?}"))?;
+        let parent: sctk::reexports::protocols::xdg::shell::client::xdg_surface::XdgSurface =
+            match &self.surfaces[pi].role {
+                Role::Window { window: w, .. } => w.xdg_surface().clone(),
+                Role::Popup(p) => p.xdg_surface().clone(),
+            };
         let parent_scale = self.surfaces[pi].scale120;
         let pos = XdgPositioner::new(&self.xdg).map_err(|e| format!("xdg_positioner: {e}"))?;
         let (w, h) = (size.w.round().max(1.0) as i32, size.h.round().max(1.0) as i32);
@@ -796,15 +814,27 @@ impl WlState {
             anchor.w.round().max(1.0) as i32,
             anchor.h.round().max(1.0) as i32,
         );
-        pos.set_anchor(Anchor::BottomLeft);
-        pos.set_gravity(Gravity::BottomRight);
-        pos.set_constraint_adjustment(
-            ConstraintAdjustment::FlipX
-                | ConstraintAdjustment::FlipY
-                | ConstraintAdjustment::SlideX
-                | ConstraintAdjustment::SlideY,
-        );
-        let popup = Popup::new(parent.xdg_surface(), &pos, &self.qh, &self.compositor, &self.xdg)
+        match place {
+            crate::PopupPlace::Below => {
+                pos.set_anchor(Anchor::BottomLeft);
+                pos.set_gravity(Gravity::BottomRight);
+                pos.set_constraint_adjustment(
+                    ConstraintAdjustment::FlipX
+                        | ConstraintAdjustment::FlipY
+                        | ConstraintAdjustment::SlideX
+                        | ConstraintAdjustment::SlideY,
+                );
+            }
+            crate::PopupPlace::Right => {
+                // Submenú: a la derecha de la fila; si no cabe, a la izquierda.
+                pos.set_anchor(Anchor::TopRight);
+                pos.set_gravity(Gravity::BottomRight);
+                pos.set_constraint_adjustment(
+                    ConstraintAdjustment::FlipX | ConstraintAdjustment::SlideY | ConstraintAdjustment::FlipY,
+                );
+            }
+        }
+        let popup = Popup::new(&parent, &pos, &self.qh, &self.compositor, &self.xdg)
             .map_err(|e| format!("no se pudo crear el popup: {e}"))?;
         pos.destroy();
         if let Some(seat) = &self.seat
@@ -1092,7 +1122,54 @@ impl WlState {
                 };
                 self.on_external_selection(paths, cut);
             }
+            Internal::Paste { surface, primary, data } => {
+                let text = data.map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default();
+                self.input(surface, UiEvent::Paste { text, primary });
+            }
         }
+    }
+
+    /// Pide el texto del portapapeles (o de la selección primaria). Llega como `UiEvent::Paste`
+    /// a `sid`, leído en un hilo aparte. Si la selección es de nido, se responde sin leer.
+    pub fn request_paste(&mut self, sid: SurfaceId, primary: bool) {
+        let own =
+            if primary { self.primary.as_ref().map(|p| p.1.clone()) } else { self.clip.as_ref().map(|c| c.1.clone()) };
+        if let Some(p) = own {
+            let text =
+                p.bytes_for(uri::TEXT_UTF8).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            self.input(sid, UiEvent::Paste { text, primary });
+            return;
+        }
+        const TEXT_MIMES: [&str; 3] = [uri::TEXT_UTF8, uri::UTF8_STRING, uri::TEXT];
+        let pipe: Option<OwnedFd> = if primary {
+            let offer =
+                self.seat.as_ref().and_then(|s| s.primary_device.as_ref()).and_then(|d| d.data().selection_offer());
+            offer.and_then(|o| {
+                let m = o.with_mime_types(|ms| {
+                    TEXT_MIMES.iter().find(|t| ms.iter().any(|m| m == *t)).map(|t| t.to_string())
+                })?;
+                o.receive(m).map_err(|e| log::debug!("selección primaria: {e}")).ok().map(OwnedFd::from)
+            })
+        } else {
+            let offer =
+                self.seat.as_ref().and_then(|s| s.data_device.as_ref()).and_then(|d| d.data().selection_offer());
+            offer.and_then(|o| {
+                let m = o.with_mime_types(|ms| {
+                    TEXT_MIMES.iter().find(|t| ms.iter().any(|m| m == *t)).map(|t| t.to_string())
+                })?;
+                o.receive(m).map_err(|e| log::debug!("portapapeles: {e}")).ok().map(OwnedFd::from)
+            })
+        };
+        let Some(fd) = pipe else {
+            // Nada que pegar: se contesta vacío para que el campo no espere.
+            self.input(sid, UiEvent::Paste { text: String::new(), primary });
+            return;
+        };
+        let _ = self.conn.flush();
+        let tx = self.tx.clone();
+        pipe::read_in_thread(fd, move |r| {
+            let _ = tx.send(Internal::Paste { surface: sid, primary, data: r.ok() });
+        });
     }
 
     // -- activación -----------------------------------------------------------------------
