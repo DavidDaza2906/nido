@@ -26,6 +26,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act("view.toggle_info", "Panel de información", "dialog-information", toggle_info));
     r.replace(act("view.filter", "Filtrar por nombre", "view-filter", filter).hidden_from_palette());
     r.replace(act("view.scroll", "Desplazar", "", scroll).hidden_from_palette());
+    r.replace(act("view.column_width", "Ancho de columna", "", column_width).hidden_from_palette());
 }
 
 fn grid_zoom(q: &Query) -> Option<u8> {
@@ -179,6 +180,26 @@ fn scroll(ctx: &mut Ctx, args: &ActionArgs) -> R {
     Ok(())
 }
 
+/// Cambia el ancho de una columna de la vista de lista del panel (RFC 0002). `width = 0`
+/// la deja flexible. Persistirla en `layout.toml` es cosa del binario.
+fn column_width(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let col = args.str("column").ok_or_else(|| bad("view.column_width", "column", "falta column"))?.to_string();
+    let width = args
+        .float("width")
+        .filter(|w| w.is_finite() && *w >= 0.0)
+        .ok_or_else(|| bad("view.column_width", "width", "falta width (≥ 0)"))? as f32;
+    let p = pane(ctx, args, "view.column_width")?;
+    let ViewMode::List { columns } = &mut p.view else {
+        return Err(bad("view.column_width", "pane", "el panel no está en modo lista"));
+    };
+    let c = columns
+        .iter_mut()
+        .find(|c| c.id.0 == col)
+        .ok_or_else(|| bad("view.column_width", "column", "esa columna no está en la vista"))?;
+    c.width = width;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +334,10 @@ mod tests {
         f.ok("view.filter", ActionArgs::new().with("text", ""));
         assert_eq!(f.pane().filter.pattern, "");
         assert!(matches!(f.run("view.filter", none()), Err(ActionError::BadArgs { .. })));
+        f.ok("view.list", none());
+        f.ok("view.column_width", ActionArgs::new().with("column", "size").with("width", 120.0));
+        let nido_core::state::ViewMode::List { columns } = &f.pane().view else { panic!() };
+        assert_eq!(columns.iter().find(|c| c.id.0 == "size").unwrap().width, 120.0);
         f.ok("view.scroll", ActionArgs::new().with("dy", 120.5));
         assert_eq!(f.pane().scroll, 120.5);
         f.ok("view.scroll", ActionArgs::new().with("dy", -500));

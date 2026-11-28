@@ -64,6 +64,9 @@ pub struct Window {
     pub scale: f32,
     /// Pestañas cerradas, para `tab.reopen` (la última al final).
     pub closed_tabs: Vec<Location>,
+    /// La barra de ruta está en modo texto (`nav.edit_path`); `win.escape` o confirmar la
+    /// apagan. `layout.pathbar` queda solo como configuración (RFC 0006).
+    pub editing_path: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -399,6 +402,20 @@ pub enum Modal {
     Error {
         text: String,
     },
+    /// Elegir nombre y formato del archivo comprimido; la UI vuelve a llamar
+    /// `ops.compress { dest }` (RFC 0006).
+    Compress {
+        pane: PaneId,
+        paths: Vec<PathBuf>,
+    },
+    /// ¿Mover, copiar o enlazar lo soltado? La UI responde con `ops.drop { action }` (RFC 0006).
+    DropAsk {
+        pane: PaneId,
+        dest: PathBuf,
+        paths: Vec<PathBuf>,
+    },
+    /// La ayuda de atajos (`win.help`).
+    Help,
 }
 
 /// Dónde se abrió un menú contextual.
@@ -804,6 +821,7 @@ impl Window {
             size: Size::new(config.general.width, config.general.height),
             scale: 1.0,
             closed_tabs: vec![],
+            editing_path: false,
         }
     }
 

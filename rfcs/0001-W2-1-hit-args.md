@@ -37,3 +37,7 @@ keymap siempre gana.
   `ActionArgs::new().with("entry", ActionArgs::id_value(id.0))` para la entrada bajo `p`.
 - W3-2 (barra lateral): `device` / `place`. W3-3 (pestañas): `tab`.
 - Nadie más; quien no lo implementa sigue compilando igual.
+
+## Estado
+
+Aplicado en la ola 2 (método con cuerpo por defecto, compatible).

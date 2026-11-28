@@ -151,6 +151,8 @@ pub enum Command {
     Unmount(DeviceId),
     Eject(DeviceId),
     /// Conectar a una dirección de red (`smb://…`). → `Event::Mounted` o `Event::MountFailed`.
+    /// Volver a leer toda la configuración (`win.reload_config`). Lo atiende el binario.
+    ReloadConfig,
     Connect {
         url: String,
     },

@@ -301,7 +301,13 @@ impl Menu {
     /// El pedido para abrir el menú (nivel 0).
     pub fn open_request(&self) -> PlatformRequest {
         let l = &self.levels[0];
-        PlatformRequest::OpenPopup { key: self.base_key, anchor: l.anchor, size: l.size }
+        PlatformRequest::OpenPopup {
+            key: self.base_key,
+            parent: None,
+            anchor: l.anchor,
+            size: l.size,
+            placement: crate::PopupPlacement::Below,
+        }
     }
 
     pub fn context(&self) -> Option<MenuContext> {
@@ -453,7 +459,15 @@ impl Menu {
         self.levels[level].open_child = Some(row);
         self.levels.push(child);
         let key = self.base_key + level as u32 + 1;
-        r.platform.push(PlatformRequest::OpenPopup { key, anchor, size });
+        // TODO(W3-7): con RFC 0003 aplicado, pasar parent = Some(nivel anterior) y el ancla
+        // relativa a ese popup, para que el compositor lo posicione como submenú de verdad.
+        r.platform.push(PlatformRequest::OpenPopup {
+            key,
+            parent: None,
+            anchor,
+            size,
+            placement: crate::PopupPlacement::Right,
+        });
         r.damage = Some(Rect::new(0.0, 0.0, size.w, size.h));
         r
     }
@@ -938,7 +952,7 @@ mod tests {
         let r = m.event(&plain("right"), b, &mut kit.cx());
         assert_eq!(m.depth(), 2);
         let open = r.platform.iter().find_map(|p| match p {
-            PlatformRequest::OpenPopup { key, anchor, size } => Some((*key, *anchor, *size)),
+            PlatformRequest::OpenPopup { key, anchor, size, .. } => Some((*key, *anchor, *size)),
             _ => None,
         });
         let (k, anchor, size) = open.expect("abre el popup del submenú");

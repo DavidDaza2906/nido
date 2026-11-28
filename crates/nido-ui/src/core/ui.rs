@@ -276,7 +276,7 @@ impl Inner {
                 }
                 r
             }
-            UiEvent::ImePreedit { .. } | UiEvent::ImeCommit(_) => match self.main.focus {
+            UiEvent::ImePreedit { .. } | UiEvent::ImeCommit(_) | UiEvent::Paste { .. } => match self.main.focus {
                 Some(f) => self.main.send(f, ev, cx),
                 None => Response::default(),
             },
@@ -364,7 +364,13 @@ impl Inner {
         let key = self.next_key;
         self.next_key = self.next_key.wrapping_add(1).max(1);
         let p = Popup::new(widget, anchor, on_close, self.main.scale, cx);
-        self.pending.platform.push(PlatformRequest::OpenPopup { key, anchor, size: p.surface.size });
+        self.pending.platform.push(PlatformRequest::OpenPopup {
+            key,
+            parent: None,
+            anchor,
+            size: p.surface.size,
+            placement: crate::PopupPlacement::Below,
+        });
         self.popups.insert(key, p);
         key
     }

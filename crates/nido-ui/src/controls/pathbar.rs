@@ -664,7 +664,13 @@ impl PathBar {
         self.popup_size = size;
         self.popup_open = true;
         let b = self.last_bounds;
-        v.push(PlatformRequest::OpenPopup { key: self.popup_key, anchor: Rect::new(b.x, b.bottom(), b.w, 0.0), size });
+        v.push(PlatformRequest::OpenPopup {
+            key: self.popup_key,
+            parent: None,
+            anchor: Rect::new(b.x, b.bottom(), b.w, 0.0),
+            size,
+            placement: crate::PopupPlacement::Below,
+        });
         v
     }
 

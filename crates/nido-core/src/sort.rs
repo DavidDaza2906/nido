@@ -166,9 +166,39 @@ pub fn sorted(entries: &[Entry], idx: Vec<usize>, sort: &Sort) -> Vec<usize> {
     sorted_with(entries, idx, sort, None)
 }
 
-/// Como [`sorted`], con los valores de una columna de plugin para `SortKey::Column`. `column`
-/// recibe el índice en `entries`. Los valores que parecen números se comparan como números;
-/// los `None` van al final.
+/// Compara dos entradas como lo hace [`sorted_with`]: carpetas primero, la clave, desempate
+/// por nombre y `desc`. `column` son los valores de una columna de plugin para `a` y `b`
+/// (solo se usan con `SortKey::Column`). Sirve para intercalar entradas nuevas con búsqueda
+/// binaria sin reordenar todo (RFC 0002).
+pub fn compare(a: &Entry, b: &Entry, sort: &Sort, column: Option<(Option<&str>, Option<&str>)>) -> Ordering {
+    if sort.folders_first {
+        let o = b.is_dir_like().cmp(&a.is_dir_like());
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    let by_name = || natural_cmp(&a.name, &b.name);
+    let o = match &sort.key {
+        SortKey::Name => by_name(),
+        SortKey::Column(_) => match column {
+            Some((Some(x), Some(y))) => natural_cmp(OsStr::new(x), OsStr::new(y)).then_with(by_name),
+            Some((Some(_), None)) => Ordering::Less,
+            Some((None, Some(_))) => Ordering::Greater,
+            _ => by_name(),
+        },
+        SortKey::Size => a.size.cmp(&b.size).then_with(by_name),
+        SortKey::Mtime => a.mtime.cmp(&b.mtime).then_with(by_name),
+        SortKey::Kind => a.mime.cmp(&b.mime).then_with(by_name),
+        SortKey::Extension => {
+            natural_cmp(OsStr::from_bytes(extension(a)), OsStr::from_bytes(extension(b))).then_with(by_name)
+        }
+    };
+    if sort.desc { o.reverse() } else { o }
+}
+
+/// Ordena los índices `idx` de `entries`. `column` da el valor de una columna de plugin para
+/// el índice en `entries` (solo con `SortKey::Column`). Los valores que parecen números se
+/// comparan como números; los `None` van al final.
 pub fn sorted_with(
     entries: &[Entry],
     mut idx: Vec<usize>,
@@ -186,33 +216,8 @@ pub fn sorted_with(
         _ => None,
     };
     idx.sort_by(|&a, &b| {
-        let (ea, eb) = (&entries[a], &entries[b]);
-        if sort.folders_first {
-            let o = eb.is_dir_like().cmp(&ea.is_dir_like());
-            if o != Ordering::Equal {
-                return o;
-            }
-        }
-        let by_name = || natural_cmp(&ea.name, &eb.name);
-        let o = match &sort.key {
-            SortKey::Name => by_name(),
-            SortKey::Column(_) => match &values {
-                Some(v) => match (&v[a], &v[b]) {
-                    (Some(x), Some(y)) => natural_cmp(OsStr::new(x), OsStr::new(y)).then_with(by_name),
-                    (Some(_), None) => Ordering::Less,
-                    (None, Some(_)) => Ordering::Greater,
-                    (None, None) => by_name(),
-                },
-                None => by_name(),
-            },
-            SortKey::Size => ea.size.cmp(&eb.size).then_with(by_name),
-            SortKey::Mtime => ea.mtime.cmp(&eb.mtime).then_with(by_name),
-            SortKey::Kind => ea.mime.cmp(&eb.mime).then_with(by_name),
-            SortKey::Extension => {
-                natural_cmp(OsStr::from_bytes(extension(ea)), OsStr::from_bytes(extension(eb))).then_with(by_name)
-            }
-        };
-        if sort.desc { o.reverse() } else { o }
+        let col = values.as_ref().map(|v| (v[a].as_deref(), v[b].as_deref()));
+        compare(&entries[a], &entries[b], sort, col)
     });
     idx
 }

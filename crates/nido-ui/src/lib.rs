@@ -171,12 +171,24 @@ pub enum PlatformRequest {
     /// Forma del cursor (nombres de `cursor-shape-v1`: `default`, `pointer`, `text`,
     /// `col-resize`, `grabbing`, `wait`…).
     Cursor(&'static str),
-    /// Abrir un popup (menú contextual, autocompletado) anclado a `anchor` (lógico, en la
-    /// ventana), de tamaño `size`. `key` lo elige la UI y vuelve en `SurfaceId::Popup`.
+    /// Abrir un popup (menú contextual, autocompletado, submenú) de tamaño `size`. `key` lo
+    /// elige la UI y vuelve en `SurfaceId::Popup`. Sin `parent`, `anchor` es lógico en la
+    /// ventana; con `parent`, es relativo a ese popup (submenús, RFC 0003).
     OpenPopup {
         key: u32,
+        parent: Option<u32>,
         anchor: Rect,
         size: Size,
+        placement: PopupPlacement,
+    },
+    /// Poner texto en el portapapeles (`primary`: la selección primaria, clic medio) (RFC 0003).
+    SetClipboardText {
+        text: String,
+        primary: bool,
+    },
+    /// Pedir el texto del portapapeles; vuelve como `UiEvent::Paste` (RFC 0003).
+    RequestPaste {
+        primary: bool,
     },
     ClosePopup {
         key: u32,
@@ -237,6 +249,16 @@ pub trait Widget {
     fn sync(&mut self, _state: &State, _cx: &mut Cx) -> bool {
         false
     }
+}
+
+/// Hacia dónde abre un popup respecto de su ancla.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PopupPlacement {
+    /// Debajo (menú contextual, autocompletado); el compositor lo voltea si no cabe.
+    #[default]
+    Below,
+    /// A la derecha (submenú); el compositor lo voltea a la izquierda si no cabe.
+    Right,
 }
 
 /// La ventana completa como árbol de widgets, con sus popups. W2-1 la implementa; W3-1 la usa.

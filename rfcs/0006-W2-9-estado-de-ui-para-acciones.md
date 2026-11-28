@@ -61,3 +61,7 @@ Con eso:
 - W3-1 (binario): `ReloadConfig`; mientras no exista, atender `Plugin { plugin: "nido" }`.
 - W2-9 (`nido-actions`): cambiar los cinco rodeos por el estado nuevo (cambio de unas diez líneas
   y sus tests).
+
+## Estado
+
+Aplicado antes de la ola 3 (coordinador). Ver el commit "aplicar RFCs 0002, 0003 y 0006".

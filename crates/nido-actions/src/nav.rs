@@ -5,7 +5,7 @@ use crate::{act, act_if};
 use nido_core::State;
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::command::Command;
-use nido_core::config::{PathbarMode, Place};
+use nido_core::config::Place;
 use nido_core::location::Location;
 use std::path::PathBuf;
 
@@ -270,8 +270,8 @@ fn refresh(ctx: &mut Ctx, args: &ActionArgs) -> R {
 }
 
 fn edit_path(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let on = args.bool("on").unwrap_or(ctx.state.layout.pathbar != PathbarMode::Text);
-    ctx.state.layout.pathbar = if on { PathbarMode::Text } else { PathbarMode::Crumbs };
+    let w = ctx.win_mut().ok_or_else(|| no_pane("nav.edit_path"))?;
+    w.editing_path = args.bool("on").unwrap_or(!w.editing_path);
     Ok(())
 }
 
@@ -551,13 +551,15 @@ mod tests {
     #[test]
     fn edit_path_conmuta_el_modo_texto() {
         let mut f = Fx::new("/a", &[]);
-        assert_eq!(f.s.layout.pathbar, PathbarMode::Crumbs);
+        assert_eq!(f.s.layout.pathbar, nido_core::config::PathbarMode::Crumbs);
+        let editing = |f: &Fx| f.s.window(f.win).unwrap().editing_path;
         f.ok("nav.edit_path", none());
-        assert_eq!(f.s.layout.pathbar, PathbarMode::Text);
+        assert!(editing(&f));
         f.ok("nav.edit_path", ActionArgs::new().with("on", false));
-        assert_eq!(f.s.layout.pathbar, PathbarMode::Crumbs);
+        assert!(!editing(&f));
         f.ok("nav.edit_path", ActionArgs::new().with("on", true));
-        assert_eq!(f.s.layout.pathbar, PathbarMode::Text);
+        assert!(editing(&f));
+        assert_eq!(f.s.layout.pathbar, nido_core::config::PathbarMode::Crumbs, "la configuración no cambia");
         assert!(f.take().is_empty());
     }
 

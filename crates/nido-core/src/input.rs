@@ -242,6 +242,8 @@ pub enum HitTarget {
     Entry,
     /// Espacio vacío del listado.
     Empty,
+    /// Encabezado de columnas de la vista de lista (RFC 0002).
+    Header,
     Sidebar,
     Tab,
     PathBar,
@@ -270,7 +272,7 @@ pub enum MouseTrigger {
 /// - botones: `left`, `right`, `middle`, `back`, `forward`, `wheelup`, `wheeldown`,
 ///   `wheelleft`, `wheelright`.
 /// - `x2` = doble clic (solo botones).
-/// - zonas: `entry`, `empty`, `sidebar`, `tab`, `pathbar`, `any` (por defecto `any`).
+/// - zonas: `entry`, `empty`, `header`, `sidebar`, `tab`, `pathbar`, `any` (por defecto `any`).
 ///
 /// Ejemplos: `mouse:middle@entry`, `ctrl+mouse:wheelup`, `mouse:leftx2@empty`, `mouse:back`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -296,6 +298,7 @@ impl MouseChord {
         let target = match target {
             "entry" => HitTarget::Entry,
             "empty" => HitTarget::Empty,
+            "header" => HitTarget::Header,
             "sidebar" => HitTarget::Sidebar,
             "tab" => HitTarget::Tab,
             "pathbar" => HitTarget::PathBar,
@@ -376,6 +379,11 @@ pub enum UiEvent {
     },
     /// Texto confirmado por un método de entrada (IME).
     ImeCommit(String),
+    /// Texto del portapapeles que llegó tras `PlatformRequest::RequestPaste` (RFC 0003).
+    Paste {
+        text: String,
+        primary: bool,
+    },
     DndEnter {
         pos: Point,
         mimes: Vec<String>,

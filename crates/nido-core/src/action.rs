@@ -506,8 +506,9 @@ pub const BUILTIN: &[&str] = &[
     "view.toggle_sidebar",
     "view.toggle_preview",
     "view.toggle_info",
-    "view.filter", // args: text
-    "view.scroll", // args: dy
+    "view.filter",       // args: text
+    "view.scroll",       // args: dy
+    "view.column_width", // args: column (id), width (lógico; 0 = flexible) (RFC 0002)
     // pestañas
     "tab.new",
     "tab.close", // args: tab (opcional)

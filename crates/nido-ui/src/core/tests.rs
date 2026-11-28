@@ -619,8 +619,10 @@ fn popups_con_su_arbol_y_su_lienzo() {
         r.platform,
         vec![PlatformRequest::OpenPopup {
             key,
+            parent: None,
             anchor: Rect::new(300.0, 200.0, 1.0, 1.0),
-            size: Size::new(180.0, 120.0)
+            size: Size::new(180.0, 120.0),
+            placement: crate::PopupPlacement::Below,
         }]
     );
     let ps = SurfaceId::Popup { window: win, key };
@@ -660,7 +662,7 @@ fn popups_con_su_arbol_y_su_lienzo() {
     });
     sync(&mut ui, &mut kit);
     let r = ui.take_pending();
-    let PlatformRequest::OpenPopup { key: mk, anchor, size } = r.platform[0] else { panic!("{:?}", r.platform) };
+    let PlatformRequest::OpenPopup { key: mk, anchor, size, .. } = r.platform[0] else { panic!("{:?}", r.platform) };
     assert_eq!((anchor.x, anchor.y, size), (50.0, 60.0, Size::new(150.0, 200.0)));
     kit.state.windows[0].menu = None;
     sync(&mut ui, &mut kit);

@@ -5,7 +5,7 @@ use crate::{act, act_if};
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::command::{Command, ConflictAnswer};
 use nido_core::geom::Point;
-use nido_core::ids::{PluginId, ReplyId};
+use nido_core::ids::ReplyId;
 use nido_core::location::Location;
 use nido_core::state::{MenuContext, MenuTarget, Modal, OpenMenu, PickResult};
 
@@ -55,10 +55,10 @@ fn palette(ctx: &mut Ctx, _args: &ActionArgs) -> R {
     Ok(())
 }
 
-/// Sin diálogo de ayuda propio: la paleta lista todas las acciones con su atajo.
+/// Abre la ayuda de atajos (`Modal::Help`).
 fn help(ctx: &mut Ctx, _args: &ActionArgs) -> R {
     let w = ctx.win_mut().ok_or_else(|| no_pane("win.help"))?;
-    w.palette = Some(String::new());
+    w.modals.push(nido_core::state::Modal::Help);
     Ok(())
 }
 
@@ -181,11 +181,7 @@ fn escape(ctx: &mut Ctx, args: &ActionArgs) -> R {
 /// binario atiende `Command::Plugin` antes que `nido-lua`; el plugin reservado `nido` con
 /// `name = "reload_config"` es para él.
 fn reload_config(ctx: &mut Ctx, _args: &ActionArgs) -> R {
-    ctx.send(Command::Plugin {
-        plugin: PluginId("nido".into()),
-        name: "reload_config".into(),
-        payload: toml::Value::Table(toml::Table::new()),
-    });
+    ctx.send(Command::ReloadConfig);
     Ok(())
 }
 
@@ -244,7 +240,7 @@ mod tests {
         f.ok("win.palette", none());
         assert_eq!(f.s.window(f.win).unwrap().palette, None);
         f.ok("win.help", none());
-        assert!(f.s.window(f.win).unwrap().palette.is_some());
+        assert!(matches!(f.s.window(f.win).unwrap().modals.last(), Some(nido_core::state::Modal::Help)));
     }
 
     #[test]
@@ -365,9 +361,6 @@ mod tests {
     fn reload_config_manda_el_plugin_reservado() {
         let mut f = fx();
         f.ok("win.reload_config", none());
-        assert!(matches!(
-            &f.take()[..],
-            [Command::Plugin { plugin, name, .. }] if plugin.0 == "nido" && name == "reload_config"
-        ));
+        assert!(matches!(&f.take()[..], [Command::ReloadConfig]));
     }
 }

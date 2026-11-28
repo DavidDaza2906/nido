@@ -63,3 +63,7 @@ pub enum UiEvent {
 
 `nido-ui` (W2-1 enruta los pedidos; W2-5 los emite), `nido-wl` (implementa el portapapeles de
 texto y los popups hijos), el binario (W3-1, W3-5 portapapeles, W3-7 menú contextual).
+
+## Estado
+
+Aplicado antes de la ola 3 (coordinador). Ver el commit "aplicar RFCs 0002, 0003 y 0006".
