@@ -18,6 +18,7 @@
 pub mod dnd;
 pub mod dialogs;
 pub mod list;
+pub mod preview;
 
 use nido_core::action::{ActionArgs, ActionId, ActionQuery};
 use nido_core::config::{InputContext, Keymap, Layout, Menus};
