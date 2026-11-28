@@ -10,3 +10,9 @@ publish.workspace = true
 [dependencies]
 nido-core.workspace = true
 calloop.workspace = true
+smithay-client-toolkit.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+calloop-wayland-source.workspace = true
+log.workspace = true
+libc.workspace = true
