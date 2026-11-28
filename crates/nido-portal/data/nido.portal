@@ -1,0 +1,7 @@
+# Plantilla: backend de xdg-desktop-portal para nido.
+# Se instala (W4-5, no esta tarea) en /usr/share/xdg-desktop-portal/portals/nido.portal o en
+# ~/.local/share/xdg-desktop-portal/portals/nido.portal (xdg-desktop-portal >= 1.18 lo busca ahí).
+# Para que se use hace falta además un portals.conf (ver portals.conf de esta carpeta).
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.nido
+Interfaces=org.freedesktop.impl.portal.FileChooser;

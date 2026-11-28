@@ -1,0 +1,6 @@
+# Plantilla: activación por D-Bus del backend del portal.
+# Destino: ~/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.nido.service
+# @BINDIR@ se reemplaza al instalar (p. ej. /usr/bin o ~/.local/bin).
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.nido
+Exec=@BINDIR@/nido --portal

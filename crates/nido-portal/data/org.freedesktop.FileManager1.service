@@ -1,0 +1,7 @@
+# Plantilla: "mostrar en carpeta" (ShowItems de Firefox, Telegram, Chromium…) abre nido.
+# Destino: ~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service
+# Ojo: Dolphin y Nautilus instalan uno con el mismo nombre en /usr/share; el de ~/.local/share
+# gana. @BINDIR@ se reemplaza al instalar.
+[D-BUS Service]
+Name=org.freedesktop.FileManager1
+Exec=@BINDIR@/nido --portal
