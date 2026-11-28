@@ -64,7 +64,7 @@ use nido_core::command::Command;
 use nido_core::config::InputContext;
 use nido_core::geom::{Point, Rect, Size};
 use nido_core::ids::{JobId, PaneId, SurfaceId, WindowId};
-use nido_core::input::{DndAction, HitTarget, Mods, PointerKind, UiEvent};
+use nido_core::input::{Button, DndAction, HitTarget, Mods, PointerKind, UiEvent};
 use nido_core::state::State;
 use nido_px::Canvas;
 use nido_ui::dnd::{self, Feedback, Reject};
@@ -150,6 +150,12 @@ pub struct Dnd {
     dragging: Option<Vec<PathBuf>>,
     /// Ese arrastre se soltó dentro de nido (la acción ya la hizo `ops.drop`).
     dropped_here: bool,
+    /// La hoja que empezó el arrastre todavía tiene capturado el puntero: el compositor se
+    /// queda con el botón soltado (agarre de DnD) y el `Up` nunca llega. Mientras siga así, los
+    /// `Move` sintéticos irían solo a esa hoja y la vista del otro panel (o la barra lateral)
+    /// no sabría qué hay bajo el puntero: se soltaría en la carpeta del panel en vez de en la
+    /// carpeta señalada.
+    held: bool,
     over: Option<Over>,
     /// El destino bajo el puntero ahora (para tests y depuración).
     current: Option<dnd::Target>,
@@ -164,6 +170,7 @@ impl Default for Dnd {
         Dnd {
             dragging: None,
             dropped_here: false,
+            held: false,
             over: None,
             current: None,
             mark: Rc::default(),
@@ -182,6 +189,17 @@ impl Dnd {
     /// El destino que hay bajo el puntero durante un arrastre sobre la ventana.
     pub fn target(&self) -> Option<&dnd::Target> {
         self.current.as_ref()
+    }
+
+    /// Suelta la captura del puntero que dejó el `Down` que empezó un arrastre propio (un `Up`
+    /// sintético; la selección ya está en reposo y no hace nada con él).
+    fn release(&mut self, surface: SurfaceId, pos: Point, ui: &mut Ui, hx: &mut Hx) -> Response {
+        if !std::mem::take(&mut self.held) {
+            return Response::default();
+        }
+        let up = UiEvent::Pointer { kind: PointerKind::Up(Button::Left), pos, mods: Mods::NONE, time_ms: hx.now_ms };
+        let mut cx = hx.cx();
+        ui.event(surface, &up, &mut cx)
     }
 
     /// Qué hay bajo `pos` y qué se le contesta al origen. De paso mueve el hover de la `Ui`.
@@ -330,30 +348,40 @@ impl Module for Dnd {
         match ev {
             UiEvent::DndEnter { pos, mimes } => {
                 self.over = Some(Over { mimes: mimes.clone(), ..Over::default() });
-                Some(self.motion(surface, *pos, Mods::NONE, ui, hx))
+                let r = self.release(surface, *pos, ui, hx);
+                Some(r.merge(self.motion(surface, *pos, Mods::NONE, ui, hx)))
             }
             UiEvent::DndMotion { pos, mods } => {
                 if self.over.is_none() {
                     self.over = Some(Over::default());
                 }
-                Some(self.motion(surface, *pos, *mods, ui, hx))
+                let r = self.release(surface, *pos, ui, hx);
+                Some(r.merge(self.motion(surface, *pos, *mods, ui, hx)))
             }
             UiEvent::DndLeave => Some(self.leave(surface, ui, hx)),
             UiEvent::DndDrop { pos, paths, uris, data, action } => {
-                Some(self.dropped(surface, *pos, (paths, uris, data.as_ref(), *action), ui, hx))
+                let r = self.release(surface, *pos, ui, hx);
+                Some(r.merge(self.dropped(surface, *pos, (paths, uris, data.as_ref(), *action), ui, hx)))
             }
             _ => None,
         }
     }
 
-    fn after_input(&mut self, _surface: SurfaceId, ev: &UiEvent, _r: &Response, _ui: &mut Ui, hx: &mut Hx) -> Response {
+    fn after_input(&mut self, surface: SurfaceId, ev: &UiEvent, _r: &Response, ui: &mut Ui, hx: &mut Hx) -> Response {
         let UiEvent::DragFinished { action } = ev else { return Response::default() };
         let was_ours = self.dragging.take().is_some();
         let here = std::mem::take(&mut self.dropped_here);
-        let mut r = Response::default();
+        // Se soltó fuera de la ventana (o se canceló): la captura sigue puesta. Fuera de
+        // cualquier hoja, para que el próximo `Enter` del puntero arme el hover de cero.
+        let mut r = if matches!(surface, SurfaceId::Window(_)) {
+            self.release(surface, Point::new(-1.0, -1.0), ui, hx)
+        } else {
+            self.held = false;
+            Response::default()
+        };
         // Lo movió otra app: lo que había aquí ya no está.
         if was_ours && !here && *action == Some(DndAction::Move) {
-            r.actions = self.refresh(hx);
+            r.actions.extend(self.refresh(hx));
         }
         r
     }
@@ -363,6 +391,7 @@ impl Module for Dnd {
             PlatformRequest::StartDrag { paths, icon } => {
                 self.dragging = Some(paths.clone());
                 self.dropped_here = false;
+                self.held = true;
                 hx.plat.start_drag(hx.window, paths, icon);
                 None
             }
@@ -718,25 +747,40 @@ mod tests {
 
     #[test]
     fn con_el_servicio_real_mover_a_una_carpeta_y_no_perder_nada() {
-        // De punta a punta con `nido-ops` de verdad.
+        // De punta a punta con `nido-ops` de verdad, pero solo `nido-ops`: `Services::All`
+        // también levantaría dispositivos (D-Bus de sesión y de sistema), papelera y miniaturas
+        // reales. Los trabajos que enruta la app se le pasan a mano.
+        use nido_core::event::EventSink;
+        use nido_core::service::Service;
         let d = Dir::new("real");
-        let (mut app, rx) = headless(Services::All, None, 1.0);
-        let w = app.open(vec![Location::Local(d.0.clone())], None);
-        settle(&mut app, &rx, Duration::from_millis(80), Duration::from_secs(10));
+        let (mut app, rx, w) = abrir(&d.0);
+        let mut ops = nido_ops::OpsService::new();
+        let sink = EventSink::new(|_| {});
+        let mut correr = |app: &mut App| {
+            let mut n = 0;
+            for c in std::mem::take(&mut app.routed) {
+                if matches!(c, Command::Job { .. }) && ops.handles(&c) {
+                    ops.handle(c, &sink);
+                    n += 1;
+                }
+            }
+            n
+        };
         let gamma = d.0.join("gamma.txt");
         arrastrar_desde_nido(&mut app, w, vec![gamma.clone()]);
         app.input(sup(w), UiEvent::DndEnter { pos: Point::new(300.0, 300.0), mimes: uri_mimes() });
         let p = buscar(&mut app, w, &d.0.join("beta"));
+        app.routed.clear();
         soltar(&mut app, w, p, vec![gamma.clone()], DndAction::Move);
+        assert_eq!(correr(&mut app), 1);
         let t0 = std::time::Instant::now();
         while gamma.exists() && t0.elapsed() < Duration::from_secs(10) {
-            if let Ok(m) = rx.recv_timeout(Duration::from_millis(50)) {
-                app.on_msg(m);
-            }
+            let _ = rx.recv_timeout(Duration::from_millis(20));
         }
         assert!(!gamma.exists() && d.0.join("beta/gamma.txt").is_file(), "se movió");
-        // Una carpeta sobre una subcarpeta suya, con el servicio real: sigue entera.
+        // Una carpeta sobre una subcarpeta suya: no llega ningún trabajo a nido-ops.
         let alfa = d.0.join("alfa");
+        app.routed.clear();
         app.dispatch(
             w,
             ActionId::new("ops.drop"),
@@ -746,14 +790,89 @@ mod tests {
                 .set_path("path", &alfa.join("hijo"))
                 .with("action", "move"),
         );
-        let t0 = std::time::Instant::now();
-        while t0.elapsed() < Duration::from_millis(500) {
-            if let Ok(m) = rx.recv_timeout(Duration::from_millis(50)) {
-                app.on_msg(m);
+        app.flush();
+        assert_eq!(correr(&mut app), 0, "no se manda nada");
+        assert!(alfa.join("hijo").is_dir(), "la carpeta sigue entera");
+        ops.shutdown();
+        app.shutdown();
+    }
+
+    /// Busca, dentro de la vista de `slot`, un punto cuyo destino sea `dest`.
+    fn buscar_en(app: &mut App, w: WindowId, slot: PaneSlot, dest: &Path) -> Point {
+        let b = {
+            let ui = app.ui_mut(w).unwrap();
+            let id = ui.slot(Slot::View(slot));
+            ui.tree().bounds(id).expect("la vista tiene lugar")
+        };
+        let mut y = b.y + 4.0;
+        while y < b.y + b.h.min(300.0) {
+            let mut x = b.x + 10.0;
+            while x < b.x + b.w {
+                let p = Point::new(x, y);
+                app.input(sup(w), UiEvent::DndMotion { pos: p, mods: Mods::NONE });
+                if app.mods.dnd.target().is_some_and(|t| t.dest == dest && t.kind == dnd::TargetKind::Folder) {
+                    return p;
+                }
+                x += 12.0;
+            }
+            y += 12.0;
+        }
+        panic!("no hay un destino {dest:?} en la vista {b:?}");
+    }
+
+    /// Suma de los píxeles de un cuadrado de 16 px alrededor de `p`.
+    fn mancha(app: &mut App, w: WindowId, p: Point) -> u64 {
+        app.flush();
+        app.render();
+        let c = app.canvas(sup(w)).unwrap();
+        let ancho = c.size().w as usize;
+        let px = c.pixels();
+        let mut s = 0u64;
+        for y in (p.y as usize).saturating_sub(8)..(p.y as usize + 8) {
+            for x in (p.x as usize).saturating_sub(8)..(p.x as usize + 8) {
+                let i = (y * ancho + x) * 4;
+                s += px[i..i + 3].iter().map(|v| *v as u64).sum::<u64>();
             }
         }
-        assert!(alfa.join("hijo").is_dir(), "la carpeta sigue entera");
-        app.shutdown();
+        s
+    }
+
+    #[test]
+    fn arrastre_real_de_un_panel_al_otro_resalta_la_carpeta_destino() {
+        let d = Dir::new("dospaneles");
+        let (mut app, rx, w) = abrir(&d.0);
+        app.dispatch(w, ActionId::new("pane.toggle_split"), ActionArgs::new());
+        settle(&mut app, &rx, Duration::from_millis(60), Duration::from_secs(10));
+        let alfa = d.0.join("alfa");
+        app.input(sup(w), UiEvent::DndEnter { pos: Point::new(1.0, 1.0), mimes: uri_mimes() });
+        let pa = buscar_en(&mut app, w, PaneSlot::First, &alfa);
+        let pb = buscar_en(&mut app, w, PaneSlot::Second, &d.0.join("beta"));
+        app.input(sup(w), UiEvent::DndLeave);
+        let quieto = mancha(&mut app, w, pb);
+        // Un arrastre de verdad: apretar sobre alfa y mover más allá del umbral.
+        let ptr = |kind, pos| UiEvent::Pointer { kind, pos, mods: Mods::NONE, time_ms: 1000 };
+        app.input(sup(w), ptr(PointerKind::Enter, pa));
+        app.input(sup(w), ptr(PointerKind::Down(Button::Left), pa));
+        app.input(sup(w), ptr(PointerKind::Move, Point::new(pa.x + 40.0, pa.y + 40.0)));
+        app.flush();
+        assert_eq!(app.mods.dnd.dragging(), Some(&[alfa.clone()][..]), "empezó el arrastre");
+        // El compositor le quita el puntero a la ventana y manda el arrastre.
+        app.input(sup(w), ptr(PointerKind::Leave, pa));
+        app.input(sup(w), UiEvent::DndEnter { pos: pb, mimes: uri_mimes() });
+        assert_eq!(app.mods.dnd.target().map(|t| t.dest.clone()), Some(d.0.join("beta")));
+        let encima = mancha(&mut app, w, pb);
+        assert_ne!(quieto, encima, "la carpeta del otro panel se resalta bajo el puntero");
+        // Y se suelta en esa carpeta, no en la del panel.
+        app.routed.clear();
+        soltar(&mut app, w, pb, vec![alfa.clone()], DndAction::Move);
+        let j = jobs(&mut app);
+        assert_eq!(j.len(), 1, "{j:?}");
+        assert_eq!(j[0].0, JobSpec::Move { sources: vec![alfa.clone()], dest: d.0.join("beta") });
+        // Al terminar, el puntero vuelve a mandar el hover a donde esté.
+        app.input(sup(w), UiEvent::DragFinished { action: Some(DndAction::Move) });
+        app.input(sup(w), ptr(PointerKind::Enter, pb));
+        app.input(sup(w), ptr(PointerKind::Move, pb));
+        assert_ne!(quieto, mancha(&mut app, w, pb), "después del arrastre el hover sigue andando");
     }
 
     fn guardar(app: &mut App, w: WindowId, nombre: &str) {
