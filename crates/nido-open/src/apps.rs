@@ -256,6 +256,16 @@ fn safe_token(s: &str) -> bool {
 /// usuario la había quitado de ese tipo, deja de estarlo. Escritura atómica (temporal + rename).
 pub fn set_default_in(mimeapps_path: &Path, mime: &str, app: &DesktopEntry, declares: bool) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
+    // Si es un enlace (dotfiles), se escribe en el destino: el rename no debe reemplazar el
+    // enlace por un archivo suelto.
+    let resolved;
+    let mimeapps_path = match fs::symlink_metadata(mimeapps_path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            resolved = fs::canonicalize(mimeapps_path)?;
+            resolved.as_path()
+        }
+        _ => mimeapps_path,
+    };
     if !safe_token(mime) || !safe_token(&app.id) {
         return Err(Error::new(ErrorKind::InvalidInput, "tipo o aplicación con caracteres no válidos"));
     }

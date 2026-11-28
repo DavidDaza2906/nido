@@ -303,13 +303,24 @@ impl MimeDb {
                 }
             }
             _ => {
-                // Cuenta la mejor coincidencia de magic de todas; si no es uno de los
-                // candidatos, no se usa (así lo hace GLib: un .pem con un certificado es
-                // `pkix-cert+pem` por contenido, que no está entre los candidatos del glob).
-                if let Some((_, m)) = self.magic_lookup(data, None) {
-                    let m = self.canonical(m);
-                    if globs.iter().any(|g| g == m) {
-                        return Some(m.to_string());
+                // Como GLib: lo olfateado es la mejor coincidencia de magic o, si no hay y
+                // parece texto, `text/plain`. Con prioridad >= 80 manda eso; si no, gana el
+                // primer candidato del glob que sea ese tipo o descienda de él (un `*.pub` de
+                // texto es `text/x-ssh-public-key`, subclase de `text/plain`, y no
+                // `vnd.ms-publisher`); si ninguno, el primer candidato. GLib solo mira los 10
+                // primeros candidatos (un `.pem` de texto le sale `pkcs7-mime`); aquí se miran
+                // todos, como KDE (`x-pem-file`).
+                let sniffed = match self.magic_lookup(data, None) {
+                    Some((p, m)) => Some((p, self.canonical(m))),
+                    None if !data.is_empty() && looks_like_text(data) => Some((0, "text/plain")),
+                    None => None,
+                };
+                if let Some((prio, s)) = sniffed {
+                    if prio >= 80 {
+                        return Some(s.to_string());
+                    }
+                    if let Some(g) = globs.iter().find(|g| self.is_a(g, s)) {
+                        return Some(g.clone());
                     }
                 }
                 return globs.into_iter().next();
@@ -590,6 +601,27 @@ mod tests {
         assert_eq!(db.magic_lookup(b"ABx", None), None, "el hijo debe cumplirse");
         assert_eq!(db.magic_lookup(b"....xZZ", None).map(|m| m.1), Some("image/x-otro"), "rango");
         assert_eq!(db.magic_lookup(b"....xxxxZZ", None), None);
+    }
+
+    #[test]
+    fn varios_globs_desempata_por_subclase_como_glib() {
+        let mut db = MimeDb::default();
+        for (m, seq) in [("application/vnd.ms-publisher", 1), ("text/x-ssh-public-key", 2)] {
+            db.add_glob(GlobEntry {
+                weight: 50,
+                mime: m.into(),
+                pattern: "*.pub".into(),
+                cs: false,
+                seq,
+                chars: Vec::new(),
+                chars_lower: Vec::new(),
+            });
+        }
+        db.parents.insert("text/x-ssh-public-key".into(), vec!["text/plain".into()]);
+        // Texto sin magic: lo olfateado es text/plain y gana el candidato que desciende de él.
+        assert_eq!(db.decide("k.pub", Some(b"ssh-nuevo AAAA user@host\n")).as_deref(), Some("text/x-ssh-public-key"));
+        // Binario sin magic: el primer candidato.
+        assert_eq!(db.decide("k.pub", Some(&[0, 1, 2, 0xff])).as_deref(), Some("application/vnd.ms-publisher"));
     }
 
     #[test]

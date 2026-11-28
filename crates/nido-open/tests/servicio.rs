@@ -231,6 +231,24 @@ fn set_default_crea_el_archivo_si_no_existe() {
 }
 
 #[test]
+fn set_default_escribe_a_traves_del_enlace_sin_romperlo() {
+    // Como en unos dotfiles: ~/.config/mimeapps.list es un enlace a otro sitio.
+    let env = Env::new("setdef-enlace");
+    env.desktop("sys/share", "uno", "Name=Uno\nExec=uno %f\nMimeType=text/plain;");
+    let real = env.t.write("dotfiles/mimeapps.list", "# mio\n");
+    std::fs::create_dir_all(&env.paths.config_home).unwrap();
+    std::os::unix::fs::symlink(&real, env.paths.user_mimeapps()).unwrap();
+    let mut svc = env.service();
+    let (sink, got) = EventSink::collecting();
+    svc.handle(Command::SetDefaultApp { mime: "text/plain".into(), app: AppId("uno".into()) }, &sink);
+    wait_for(&got, "aviso", |e| matches!(e, Event::Notice { level: NoticeLevel::Info, .. }).then_some(()));
+    let meta = std::fs::symlink_metadata(env.paths.user_mimeapps()).unwrap();
+    assert!(meta.file_type().is_symlink(), "el enlace debe seguir siendo un enlace");
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "# mio\n\n[Default Applications]\ntext/plain=uno.desktop;\n");
+    svc.shutdown();
+}
+
+#[test]
 fn abrir_expande_exec_pasa_el_token_y_no_deja_zombis() {
     let env = Env::new("abrir");
     let out = env.t.join("salida.txt");
