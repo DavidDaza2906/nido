@@ -26,6 +26,8 @@ b = ["dep:parley", "dep:vello_cpu"]
 px = ["dep:nido-px", "dep:nido-core", "dep:nido-theme"]
 # nido-px con iconos SVG (resvg); sin esto, solo PNG. Para medir el costo en binario.
 px-svg = ["px", "nido-px/svg"]
+# La app entera sin compositor (10k entradas, scroll, primer cuadro): `presupuestos.sh`.
+app = ["dep:nido", "dep:nido-core"]
 
 [dependencies]
 cosmic-text = { version = "0.19", optional = true }
@@ -35,6 +37,7 @@ vello_cpu = { version = "=0.4.0", optional = true }
 nido-px = { path = "../crates/nido-px", default-features = false, optional = true }
 nido-core = { path = "../crates/nido-core", optional = true }
 nido-theme = { path = "../crates/nido-theme", optional = true }
+nido = { path = "../crates/nido", optional = true }
 libc = "0.2"
 
 # El mismo perfil que el workspace de nido (Cargo.toml raíz).
@@ -44,3 +47,123 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "unwind"
+
+# Igual que el Cargo.toml raíz (W4-2), más los crates de nido que aquí no son del workspace
+# y caen en "*" (los calientes, a 3). Tamaño: todo lo que no es el camino caliente del pintado se compila por tamaño. Con
+# LTO fat el atributo `optsize` de cada función sobrevive a la mezcla, así que conviven.
+[profile.release.package."*"]
+opt-level = "s"
+
+# Workspace: lo frío (servicios, D-Bus, configuración, Lua, cableado) también por tamaño.
+[profile.release.package.nido]
+opt-level = "s"
+# Un override del binario no hereda `strip` del perfil: sin esto quedan 2,5 MB de símbolos.
+strip = true
+[profile.release.package.nido-devices]
+opt-level = "s"
+[profile.release.package.nido-portal]
+opt-level = "s"
+[profile.release.package.nido-lua]
+opt-level = "s"
+[profile.release.package.nido-config]
+opt-level = "s"
+[profile.release.package.nido-trash]
+opt-level = "s"
+[profile.release.package.nido-ops]
+opt-level = "s"
+[profile.release.package.nido-open]
+opt-level = "s"
+[profile.release.package.nido-actions]
+opt-level = "s"
+[profile.release.package.nido-thumbs]
+opt-level = "s"
+[profile.release.package.nido-theme]
+opt-level = "s"
+
+# El camino caliente (raster, texto, iconos, imágenes) sigue a nivel 3.
+[profile.release.package.nido-px]
+opt-level = 3
+[profile.release.package.nido-ui]
+opt-level = 3
+[profile.release.package.nido-core]
+opt-level = 3
+[profile.release.package.nido-fs]
+opt-level = 3
+[profile.release.package.nido-wl]
+opt-level = 3
+[profile.release.package.vello_cpu]
+opt-level = 3
+[profile.release.package.vello_common]
+opt-level = 3
+[profile.release.package.glifo]
+opt-level = 3
+[profile.release.package.fearless_simd]
+opt-level = 3
+[profile.release.package.kurbo]
+opt-level = 3
+[profile.release.package.peniko]
+opt-level = 3
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+[profile.release.package.harfrust]
+opt-level = 3
+[profile.release.package.skrifa]
+opt-level = 3
+[profile.release.package.read-fonts]
+opt-level = 3
+[profile.release.package.font-types]
+opt-level = 3
+[profile.release.package.parley]
+opt-level = 3
+[profile.release.package.parley_engine]
+opt-level = 3
+[profile.release.package.parley_data]
+opt-level = 3
+[profile.release.package.fontique]
+opt-level = 3
+[profile.release.package.icu_segmenter]
+opt-level = 3
+[profile.release.package.icu_properties]
+opt-level = 3
+[profile.release.package.icu_collections]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.adler2]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.simd-adler32]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.zune-core]
+opt-level = 3
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.image-webp]
+opt-level = 3
+[profile.release.package.resvg]
+opt-level = 3
+[profile.release.package.usvg]
+opt-level = 3
+[profile.release.package.roxmltree]
+opt-level = 3
+[profile.release.package.svgtypes]
+opt-level = 3
+[profile.release.package.hashbrown]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.smallvec]
+opt-level = 3
+[profile.release.package.bytemuck]
+opt-level = 3
+[profile.release.package.guillotiere]
+opt-level = 3

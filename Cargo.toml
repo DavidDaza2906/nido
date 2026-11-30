@@ -43,7 +43,7 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 calloop = "0.14.5"
 calloop-wayland-source = "0.4.1"
 
-vello_cpu = "=0.4.0"
+vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "text", "u8_pipeline"] }
 tiny-skia = "0.12"
 parley = "=0.13.0"
 fontique = "=0.13.0"
@@ -63,6 +63,115 @@ codegen-units = 1
 strip = true
 # unwind y no abort: un plugin o un hilo de servicio que entra en pánico no debe tumbar la ventana.
 panic = "unwind"
+
+# Tamaño (W4-2): todo lo que no es el camino caliente del pintado se compila por tamaño. Con
+# LTO fat el atributo `optsize` de cada función sobrevive a la mezcla, así que conviven.
+[profile.release.package."*"]
+opt-level = "s"
+
+# Workspace: lo frío (servicios, D-Bus, configuración, Lua, cableado) también por tamaño.
+[profile.release.package.nido]
+opt-level = "s"
+# Un override del binario no hereda `strip` del perfil: sin esto quedan 2,5 MB de símbolos.
+strip = true
+[profile.release.package.nido-devices]
+opt-level = "s"
+[profile.release.package.nido-portal]
+opt-level = "s"
+[profile.release.package.nido-lua]
+opt-level = "s"
+[profile.release.package.nido-config]
+opt-level = "s"
+[profile.release.package.nido-trash]
+opt-level = "s"
+[profile.release.package.nido-ops]
+opt-level = "s"
+[profile.release.package.nido-open]
+opt-level = "s"
+[profile.release.package.nido-actions]
+opt-level = "s"
+[profile.release.package.nido-thumbs]
+opt-level = "s"
+[profile.release.package.nido-theme]
+opt-level = "s"
+
+# El camino caliente (raster, texto, iconos, imágenes) sigue a nivel 3.
+[profile.release.package.vello_cpu]
+opt-level = 3
+[profile.release.package.vello_common]
+opt-level = 3
+[profile.release.package.glifo]
+opt-level = 3
+[profile.release.package.fearless_simd]
+opt-level = 3
+[profile.release.package.kurbo]
+opt-level = 3
+[profile.release.package.peniko]
+opt-level = 3
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+[profile.release.package.harfrust]
+opt-level = 3
+[profile.release.package.skrifa]
+opt-level = 3
+[profile.release.package.read-fonts]
+opt-level = 3
+[profile.release.package.font-types]
+opt-level = 3
+[profile.release.package.parley]
+opt-level = 3
+[profile.release.package.parley_engine]
+opt-level = 3
+[profile.release.package.parley_data]
+opt-level = 3
+[profile.release.package.fontique]
+opt-level = 3
+[profile.release.package.icu_segmenter]
+opt-level = 3
+[profile.release.package.icu_properties]
+opt-level = 3
+[profile.release.package.icu_collections]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.adler2]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.simd-adler32]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.zune-core]
+opt-level = 3
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.image-webp]
+opt-level = 3
+[profile.release.package.resvg]
+opt-level = 3
+[profile.release.package.usvg]
+opt-level = 3
+[profile.release.package.roxmltree]
+opt-level = 3
+[profile.release.package.svgtypes]
+opt-level = 3
+[profile.release.package.hashbrown]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.smallvec]
+opt-level = 3
+[profile.release.package.bytemuck]
+opt-level = 3
+[profile.release.package.guillotiere]
+opt-level = 3
 
 [profile.dev.package."*"]
 opt-level = 2

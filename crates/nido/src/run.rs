@@ -103,6 +103,9 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
     }
 
     app.flush();
+    if !app.state.windows.is_empty() {
+        wait_fonts(&mut app, o.timings, o.started);
+    }
     let mut trim_armed = false;
     while !app.exit {
         lp.dispatch(None, &mut app)?;
@@ -135,6 +138,30 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
     }
     app.shutdown();
     Ok(app.pick_result.take())
+}
+
+/// Espera a que el hilo de nido-px termine de cargar las fuentes (fontique lee la configuración
+/// de fontconfig y ordena las familias genéricas: unos 20 ms con mil fuentes) **antes** de
+/// atender el primer `configure`.
+///
+/// El primer cuadro tiene texto, así que igual esperaría lo mismo, pero adentro del pintado y
+/// con la carpeta todavía sin listar: saldría un cuadro vacío y el de las entradas recién al
+/// siguiente `frame` del compositor (otros ~16 ms más el pintado). Esperando acá, mientras
+/// tanto llegan el `configure` y el listado, y el primer cuadro ya sale con entradas.
+fn wait_fonts(app: &mut App, timings: bool, started: Instant) {
+    let style = nido_px::TextStyle {
+        family: "".into(),
+        size: app.res.theme.font.size,
+        weight: nido_px::Weight::REGULAR,
+        italic: false,
+        align: nido_px::Align::Start,
+        overflow: nido_px::Overflow::Clip,
+        max_lines: 1,
+    };
+    app.res.text.measure("Aa", &style);
+    if timings {
+        eprintln!("nido: fuentes listas a los {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+    }
 }
 
 /// Cuánto esperar después de una ráfaga (listado, miniaturas) para devolver memoria.

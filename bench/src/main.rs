@@ -12,10 +12,16 @@
 //! - `filas [vello|skia] [escala]` (`px`): 50 filas visibles ya cacheadas con la API de nido-px.
 //! - `px-texto` (`px`): 2000 nombres con `TextEngine::layout`, con la caché vacía y llena.
 //! - `icono` (`px`): iconos del tema del usuario (con `px-svg`, también los SVG).
+//! - `app-10k`, `app-scroll`, `app-pintar` (`app`): la app entera sin compositor (ver
+//!   `app.rs`); las usa `presupuestos.sh`.
+
+#[cfg(feature = "app")]
+mod app;
 
 use std::path::{Path, PathBuf};
 #[cfg(feature = "px")]
 use std::time::Duration;
+#[cfg(any(feature = "a", feature = "b", feature = "px"))]
 use std::time::Instant;
 
 fn rss() -> String {
@@ -469,6 +475,12 @@ fn main() {
         "px-texto" => px_texto(),
         #[cfg(feature = "px")]
         "icono" => icono(),
+        #[cfg(feature = "app")]
+        "app-10k" => app::diez_mil(),
+        #[cfg(feature = "app")]
+        "app-scroll" => app::scroll(),
+        #[cfg(feature = "app")]
+        "app-pintar" => app::pintar(),
         "evict" => report_evict(),
         _ => println!("base rss {}", rss()),
     }
