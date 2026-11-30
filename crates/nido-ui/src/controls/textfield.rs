@@ -230,6 +230,11 @@ impl TextField {
         self.ghost = ghost.filter(|g| !g.is_empty());
     }
 
+    /// El texto atenuado después del cursor, si hay.
+    pub fn ghost(&self) -> Option<&str> {
+        self.ghost.as_deref()
+    }
+
     /// Toma o suelta el foco del teclado. Devuelve el pedido de IME para la plataforma.
     pub fn set_focus(&mut self, focused: bool) -> Response {
         if self.focused == focused {

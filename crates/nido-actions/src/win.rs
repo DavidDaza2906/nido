@@ -175,6 +175,11 @@ fn escape(ctx: &mut Ctx, args: &ActionArgs) -> R {
         }
         return Ok(());
     }
+    // La barra de ruta en edición: salir sin navegar (la barra sigue a `editing_path`).
+    if w.editing_path {
+        w.editing_path = false;
+        return Ok(());
+    }
     if let Some(p) = ctx.target_pane_mut(args)
         && !p.filter.pattern.is_empty()
     {
@@ -339,6 +344,20 @@ mod tests {
         f.select(&["d"]);
         f.ok("win.context_menu", none());
         assert_eq!(menu(&f).unwrap().context, MenuContext::Dir);
+    }
+
+    #[test]
+    fn escape_cierra_la_barra_de_ruta() {
+        let mut f = fx();
+        f.pane_mut().filter.pattern = "a".into();
+        f.ok("nav.edit_path", none());
+        assert!(f.s.window(f.win).unwrap().editing_path);
+        f.ok("win.escape", none());
+        // Primero la barra; el filtro queda para el siguiente escape.
+        assert!(!f.s.window(f.win).unwrap().editing_path);
+        assert_eq!(f.pane_mut().filter.pattern, "a");
+        f.ok("win.escape", none());
+        assert!(f.pane_mut().filter.pattern.is_empty());
     }
 
     #[test]

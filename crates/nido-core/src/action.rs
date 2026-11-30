@@ -539,7 +539,7 @@ pub const BUILTIN: &[&str] = &[
     "win.close",
     "win.palette",
     "win.context_menu", // abre el menú contextual en el cursor (y pide QueryApps si hace falta)
-    "win.escape",       // cierra menú/diálogo/filtro, en ese orden
+    "win.escape",       // cierra menú/paleta/diálogo/barra de ruta/filtro, en ese orden
     "win.reload_config",
     "win.help",
     // dispositivos

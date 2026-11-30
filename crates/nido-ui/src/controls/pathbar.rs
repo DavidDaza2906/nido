@@ -9,7 +9,8 @@
 //!   `nav.edit_path`) o un clic en el espacio libre de la barra la convierten en un
 //!   [`TextField`] con la ruta seleccionada. Enter = `nav.go`, escape = salir sin hacer nada.
 //! - **Autocompletado.** Cada cambio del texto pide a un hilo aparte las subcarpetas que
-//!   empiezan con lo escrito ([`Completer`]); nunca se lee el disco en `paint` ni en `event`.
+//!   contienen lo escrito, en cualquier parte del nombre (`vendetta` → `EN_s4_vendetta`), con
+//!   las que empiezan con eso primero ([`Completer`]); nunca se lee el disco en `paint` ni en `event`.
 //!   El resultado llega por un canal: el hilo llama al *waker* que dio el dueño
 //!   ([`PathBar::set_waker`], p. ej. un `calloop::ping`) y el dueño llama a [`PathBar::poll`].
 //!   Sin waker, la barra pide un único `PlatformRequest::WakeIn` mientras espera una respuesta
@@ -199,7 +200,9 @@ impl Completer {
             }
             let want_hidden = prefix.starts_with('.');
             let fold = nido_core::sort::fold_str(&prefix);
+            // Las que empiezan con lo escrito, y aparte las que solo lo contienen.
             let mut out: Vec<OsString> = vec![];
+            let mut inside: Vec<OsString> = vec![];
             for (name, is_dir) in names {
                 if current.load(Ordering::SeqCst) != generation {
                     return;
@@ -208,11 +211,16 @@ impl Completer {
                 if !is_dir || (s.starts_with('.') && !want_hidden) {
                     continue;
                 }
-                if s.starts_with(&prefix) || nido_core::sort::fold_str(s).starts_with(&fold) {
+                let folded = nido_core::sort::fold_str(s);
+                if s.starts_with(&prefix) || folded.starts_with(&fold) {
                     out.push(name);
+                } else if !fold.is_empty() && folded.contains(&fold) {
+                    inside.push(name);
                 }
             }
             out.sort_by(|a, b| nido_core::sort::natural_cmp(a, b));
+            inside.sort_by(|a, b| nido_core::sort::natural_cmp(a, b));
+            out.extend(inside);
             out.truncate(MAX_SUGGESTIONS);
             let mut list: Vec<String> = out.into_iter().filter_map(|n| n.into_string().ok()).collect();
             if let Some(j) = jumper {
@@ -799,13 +807,15 @@ impl PathBar {
             e.original_path.clone()
         } else {
             let t = e.field.text().trim();
-            // Una palabra que no es una subcarpeta: la primera carpeta recordada (`z nido`).
+            // Una palabra que no es el nombre exacto de una subcarpeta: la sugerencia elegida, o
+            // la primera (una subcarpeta que la contiene o una carpeta recordada, como `z nido`).
             let jump = (!t.contains('/') && !t.starts_with(['~', '.']) && !self.completer.is_pending())
                 .then(|| {
                     if e.suggestions.iter().any(|s| s == t) {
                         return None;
                     }
-                    e.suggestions.iter().find(|s| s.contains('/')).map(|s| expand_home(s))
+                    let s = e.suggestions.get(e.selected.unwrap_or(0))?;
+                    Some(if s.contains('/') { expand_home(s) } else { cwd.as_ref()?.join(s) })
                 })
                 .flatten();
             if t.is_empty() {
@@ -1254,7 +1264,8 @@ mod tests {
             let _ = rx.recv_timeout(Duration::from_millis(100));
             got = c.poll();
         }
-        assert!(got.unwrap().1.iter().all(|n| n.to_lowercase().starts_with('a')));
+        // La respuesta es la de «a» (la de «b» no tendría «alfa»).
+        assert!(got.unwrap().1.contains(&"alfa".to_string()));
     }
 
     /// Espera la respuesta del hilo del autocompletado y la aplica.
@@ -1292,7 +1303,17 @@ mod tests {
         // Primero la subcarpeta; después las recordadas que empiezan con la palabra, sin la
         // carpeta actual, y al final la otra.
         assert_eq!(p.suggestions(), &["nidos", "~/nido", "/srv/nido-web", "~/Juegos/Contenido"]);
-        // «nido» no es una subcarpeta (hay «nidos»): Enter salta a la primera recordada.
+        // «nido» no es el nombre de una subcarpeta: Enter va a la primera sugerencia…
+        let r = p.event(&plain("return"), B, &mut kit.cx());
+        assert_eq!(r.actions[0].1.path("path"), Some(PathBuf::from("/home/usuario/Documents/nidos")));
+        // …o a la elegida con las flechas.
+        p.begin_edit(&mut kit.cx());
+        for c in "nido".chars() {
+            p.event(&typed(&c.to_string()), B, &mut kit.cx());
+        }
+        wait_suggestions(&mut p, &mut kit);
+        p.event(&plain("down"), B, &mut kit.cx());
+        p.event(&plain("down"), B, &mut kit.cx());
         let r = p.event(&plain("return"), B, &mut kit.cx());
         assert_eq!(r.actions[0].1.path("path"), Some(PathBuf::from("/home/usuario/nido")));
 
@@ -1325,6 +1346,31 @@ mod tests {
         }
         wait_suggestions(&mut p, &mut kit);
         assert_eq!(asked.lock().unwrap().len(), before);
+    }
+
+    #[test]
+    fn sugiere_lo_que_contiene_la_palabra() {
+        let mut kit = Kit::at("/srv/juegos");
+        let lister: DirLister = Arc::new(|_: &Path| {
+            Ok(["EN_s4_vendetta", "vendetta extra", "zz_vendettas", "vende", "otra"]
+                .iter()
+                .map(|n| (OsString::from(n), true))
+                .collect())
+        });
+        let mut p = bar(&mut kit, 600.0).with_lister(lister);
+        p.begin_edit(&mut kit.cx());
+        for c in "vendetta".chars() {
+            p.event(&typed(&c.to_string()), B, &mut kit.cx());
+        }
+        wait_suggestions(&mut p, &mut kit);
+        // Primero la que empieza con la palabra, después las que la contienen.
+        assert_eq!(p.suggestions(), &["vendetta extra", "EN_s4_vendetta", "zz_vendettas"]);
+        // El texto gris solo completa cuando lo escrito es el comienzo.
+        assert_eq!(p.field().unwrap().ghost(), Some(" extra/"));
+        p.event(&plain("down"), B, &mut kit.cx());
+        p.event(&plain("down"), B, &mut kit.cx());
+        let r = p.event(&plain("return"), B, &mut kit.cx());
+        assert_eq!(r.actions[0].1.path("path"), Some(PathBuf::from("/srv/juegos/EN_s4_vendetta")));
     }
 
     trait TapSort {
