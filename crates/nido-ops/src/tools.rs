@@ -74,6 +74,16 @@ fn os(s: &str) -> OsString {
     OsString::from(s)
 }
 
+/// Una ruta como argumento de un programa externo: si empieza con `-` (sería una opción) o con
+/// `@` (`bsdtar -c @x` mete el *contenido* del archivo `x`, y `7z @x` lee una lista de
+/// archivos de `x`) se le antepone `./`.
+fn arg(p: &Path) -> OsString {
+    match p.as_os_str().as_bytes().first() {
+        Some(b'@') => Path::new(".").join(p).into_os_string(),
+        _ => names::arg_path(p),
+    }
+}
+
 impl Run<'_> {
     /// Busca un programa en `search_path` (o `$PATH`).
     pub(crate) fn which(&self, prog: &str) -> Option<PathBuf> {
@@ -136,26 +146,30 @@ impl Run<'_> {
         let lower = name.as_bytes().to_ascii_lowercase();
         let stem = names::archive_stem(&archive);
         let tmp = self.temp_dir(dest, &stem)?;
-        let a = names::arg_path(&archive);
+        let a = arg(&archive);
         let t = tmp.0.clone().into_os_string();
 
-        let (prog, args) = if let Some(p) = self.which("bsdtar") {
-            (p, vec![os("-x"), os("-f"), a, os("-C"), t])
+        // `--no-same-owner`: si nido corre como root, que el archivo no decida de quién son los
+        // archivos extraídos. bsdtar y GNU tar ya se niegan a escribir fuera (`..`, rutas
+        // absolutas, a través de enlaces).
+        let (prog, args, in_tmp) = if let Some(p) = self.which("bsdtar") {
+            (p, vec![os("-x"), os("--no-same-owner"), os("-f"), a, os("-C"), t], false)
         } else if let (true, Some(p)) = (is_tar_name(&name), self.which("tar")) {
-            (p, vec![os("-x"), os("-f"), a, os("-C"), t])
+            (p, vec![os("-x"), os("--no-same-owner"), os("-f"), a, os("-C"), t], false)
         } else if let (true, Some(p)) = (lower.ends_with(b".zip"), self.which("unzip")) {
-            (p, vec![os("-q"), a, os("-d"), t])
+            (p, vec![os("-q"), a, os("-d"), t], false)
         } else if let Some(p) = self.which("7z").or_else(|| self.which("7zz")).or_else(|| self.which("7za")) {
-            let mut o = os("-o");
-            o.push(&t);
-            (p, vec![os("x"), os("-y"), o, a])
+            // `-spd`: sin comodines; un archivo llamado `a*.7z` no extrae también `ab.7z`. Y
+            // `-o.` desde la carpeta temporal: en `-o` un `*` se cambia por el nombre del
+            // archivo, así que una carpeta con `*` en el nombre mandaría la salida a otra parte.
+            (p, vec![os("x"), os("-y"), os("-spd"), os("-o."), a], true)
         } else {
             return Err(other(
                 &archive,
                 "No hay con qué extraer: instala libarchive (bsdtar), o tar, unzip o 7zip.".to_string(),
             ));
         };
-        self.run_tool(&prog, &args, None)?;
+        self.run_tool(&prog, &args, in_tmp.then_some(tmp.0.as_path()))?;
 
         let mut items: Vec<_> = fs::read_dir(&tmp.0).map_err(|e| io_fail(&e, &tmp.0))?.flatten().collect();
         if items.is_empty() {
@@ -220,7 +234,7 @@ impl Run<'_> {
         let _ = fs::remove_file(&tmp);
         let mut guard = TmpFile(Some(tmp.clone()));
 
-        let named = |n: &OsStr| names::arg_path(Path::new(n));
+        let named = |n: &OsStr| arg(Path::new(n));
         let same_parent = parts.iter().all(|(p, _)| *p == parts[0].0);
         let tar_args = |flags: Vec<OsString>| {
             let mut a = vec![os("-c"), os("-f"), tmp.clone().into_os_string()];
@@ -250,7 +264,8 @@ impl Run<'_> {
             && same_parent
             && let Some(p) = self.which("zip")
         {
-            let mut a = vec![os("-q"), os("-r"), os("-y"), tmp.clone().into_os_string()];
+            // `-nw`: sin comodines propios de zip.
+            let mut a = vec![os("-q"), os("-r"), os("-y"), os("-nw"), tmp.clone().into_os_string()];
             a.extend(parts.iter().map(|(_, n)| named(n)));
             plan = Some((p, a, Some(parts[0].0.clone())));
         }
@@ -259,8 +274,9 @@ impl Run<'_> {
             && let Some(p) = self.which("7z").or_else(|| self.which("7zz")).or_else(|| self.which("7za"))
         {
             let t = if fmt == Fmt::Zip { "-tzip" } else { "-t7z" };
-            let mut a = vec![os("a"), os("-y"), os(t), tmp.clone().into_os_string()];
-            a.extend(parts.iter().map(|(p, n)| names::arg_path(&p.join(n))));
+            // `-spd`: sin comodines (un archivo llamado `x*` no arrastra a `xa`).
+            let mut a = vec![os("a"), os("-y"), os("-spd"), os(t), tmp.clone().into_os_string()];
+            a.extend(parts.iter().map(|(p, n)| arg(&p.join(n))));
             plan = Some((p, a, None));
         }
         let Some((prog, args, cwd)) = plan else {
@@ -368,5 +384,14 @@ mod tests {
         assert_eq!(format_of(OsStr::new("a.tar")), Some(Fmt::Tar(None)));
         assert_eq!(format_of(OsStr::new("a.rar")), None);
         assert_eq!(format_of(OsStr::new(".zip")), None);
+    }
+
+    #[test]
+    fn argumentos_que_parecen_opciones_o_listas() {
+        assert_eq!(arg(Path::new("-rf")), OsString::from("./-rf"));
+        assert_eq!(arg(Path::new("--help")), OsString::from("./--help"));
+        assert_eq!(arg(Path::new("@lista")), OsString::from("./@lista"));
+        assert_eq!(arg(Path::new("/a/@b")), OsString::from("/a/@b"));
+        assert_eq!(arg(Path::new("normal")), OsString::from("normal"));
     }
 }

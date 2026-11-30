@@ -93,4 +93,29 @@ mod tests {
         assert!(uri_to_path("file:///a%00b").is_none());
         assert_eq!(uri_to_path("file:///a%2").unwrap(), PathBuf::from("/a%2"));
     }
+
+    #[test]
+    fn uris_hostiles() {
+        // Otros esquemas, hosts o formas raras: nada.
+        for u in [
+            "http://x/etc",
+            "file:/etc/passwd",
+            "file:etc",
+            "file://",
+            "file://localhost",
+            "FILE:///etc",
+            "",
+            "relativa/x",
+            "../x",
+            "~/x",
+        ] {
+            assert!(uri_to_path(u).is_none(), "{u}");
+        }
+        // `..` se queda como texto (la ruta es la que el usuario ve; no se resuelve aquí) y los
+        // bytes raros pasan tal cual, sin pánico.
+        assert_eq!(uri_to_path("file:///a/%2e%2e/b").unwrap(), PathBuf::from("/a/../b"));
+        assert_eq!(uri_to_path("file:///%FF%C0%AF").unwrap(), PathBuf::from(OsStr::from_bytes(b"/\xff\xc0\xaf")));
+        assert_eq!(uri_to_path("file:///a%2Fb").unwrap(), PathBuf::from("/a/b"));
+        assert_eq!(uri_to_path("file:///a?b#c").unwrap(), PathBuf::from("/a"));
+    }
 }

@@ -17,9 +17,12 @@
 //! está abierto.
 //!
 //! Seguridad: solo devuelve las rutas que el usuario eligió; el `parent_window` se usa con
-//! `xdg-foreign` para ponerse encima de la app que pidió, nunca para leer nada de ella. Los
-//! nombres de `SaveFiles` se reducen a un solo componente (`../../x` → `x`), y solo quien hizo el
-//! pedido puede cerrarlo con `Request.Close`.
+//! `xdg-foreign` para ponerse encima de la app que pidió, nunca para leer nada de ella. Lo que
+//! manda la app es solo una sugerencia: `current_folder`/`current_file` valen si son absolutas
+//! (con `..` resuelto a mano; las relativas se ignoran), `current_name` y los nombres de
+//! `SaveFiles` se reducen a un solo componente (`../../x` → `x`, `/etc/passwd` → `passwd`), y
+//! filtros, combos y opciones se cortan en 256. Solo quien hizo el pedido puede cerrarlo con
+//! `Request.Close`, y un handle ya en uso no se puede volver a pedir.
 //!
 //! ## Respuestas
 //!

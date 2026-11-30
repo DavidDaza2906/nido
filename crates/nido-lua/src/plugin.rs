@@ -24,6 +24,17 @@ pub const CLIPBOARD_ACTION: &str = "plugin:nido.clipboard";
 
 /// `nido.fs.read` sin `max_bytes` lee hasta esto.
 const READ_DEFAULT_MAX: u64 = 16 * 1024 * 1024;
+/// `nido.fs.read` nunca lee más que esto, pida lo que pida (`max_bytes` = 2^40 cargaría el
+/// archivo entero en memoria de Rust, fuera del límite del plugin).
+const READ_HARD_MAX: u64 = 64 * 1024 * 1024;
+/// `nido.fs.read` lee de a trozos y mira el reloj entre uno y otro (un disco lento).
+const READ_CHUNK: u64 = 1024 * 1024;
+/// Un aviso de `nido.notify` más largo que esto se corta (se muestra en la ventana).
+const MAX_NOTICE_CHARS: usize = 2000;
+/// Acciones encoladas con `nido.run` (o el portapapeles) como máximo, entre todos los plugins.
+const MAX_QUEUE: usize = 1000;
+/// `nido.cmd.run` en curso como máximo por plugin.
+const MAX_SPAWNS: usize = 64;
 /// Una línea de `nido.fs.lines` más larga que esto se parte.
 const MAX_LINE: u64 = 1024 * 1024;
 
@@ -235,7 +246,13 @@ impl Runtime {
             self.guard.exit();
         }
         match r {
-            Ok(v) => Some(v),
+            Ok(v) if !timed_out => Some(v),
+            // Pasó el tiempo aunque el error no llegó hasta aquí (lo convirtió en texto el host,
+            // p. ej. al leer un preview): igual se desactiva.
+            Ok(_) => {
+                self.fail(format!("{what}: pasó el límite de {} ms por llamada", self.timeout.as_millis()));
+                None
+            }
             Err(e) => {
                 let msg = if timed_out {
                     format!("{what}: pasó el límite de {} ms por llamada", self.timeout.as_millis())
@@ -253,8 +270,10 @@ impl Runtime {
         if !self.enabled.get() {
             return;
         }
+        // Sin metamétodos (`raw_get`): esto corre fuera de cualquier llamada con reloj, y un
+        // `setmetatable(_G, { __index = … })` del plugin colgaría la UI.
         let r = (|| -> mlua::Result<()> {
-            let nido: Table = self.lua.globals().get("nido")?;
+            let Value::Table(nido) = self.lua.globals().raw_get::<Value>("nido")? else { return Ok(()) };
             nido.raw_set("config", config_table(&self.lua, config)?)
         })();
         if let Err(e) = r {
@@ -347,7 +366,12 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
     nido.raw_set(
         "notify",
         lua.create_function(move |_, (text, level): (mlua::LuaString, Option<String>)| {
-            out.send(Event::Notice { level: notice_level(level.as_deref()), text: text.to_string_lossy() });
+            let mut text = text.to_string_lossy();
+            if let Some((i, _)) = text.char_indices().nth(MAX_NOTICE_CHARS) {
+                text.truncate(i);
+                text.push('…');
+            }
+            out.send(Event::Notice { level: notice_level(level.as_deref()), text });
             Ok(())
         })?,
     )?;
@@ -358,6 +382,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
         lua.create_function(move |_, (id, args): (String, Value)| {
             let args = lua_to_args(&args)?;
             let mut s = lock(&shared);
+            check_queue(&s)?;
             let w = s.window;
             s.queue.push((w, ActionId::owned(id), args));
             Ok(())
@@ -546,6 +571,9 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
             }
             let cwd = spec.get::<Option<mlua::LuaString>>("cwd")?.map(|s| lua_path(&s));
             let on_done: Option<Function> = spec.get("on_done")?;
+            if lock(&data).spawns.len() >= MAX_SPAWNS {
+                return Err(mlua::Error::runtime(format!("nido.cmd.run: ya hay {MAX_SPAWNS} procesos en curso")));
+            }
             let reply = ReplyId::fresh();
             let window = lock(&shared).window;
             lock(&data).spawns.insert(reply, (on_done, window));
@@ -557,7 +585,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
     nido.raw_set("cmd", cmdt)?;
 
     // ---- nido.fs (solo lectura)
-    nido.raw_set("fs", fs_table(lua)?)?;
+    nido.raw_set("fs", fs_table(lua, &rt.guard)?)?;
 
     // ---- nido.clipboard
     let clip = lua.create_table()?;
@@ -566,6 +594,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
         "set_text",
         lua.create_function(move |_, text: mlua::LuaString| {
             let mut s = lock(&shared);
+            check_queue(&s)?;
             let w = s.window;
             let args = ActionArgs::new().with("text", text.to_string_lossy());
             s.queue.push((w, ActionId::new(CLIPBOARD_ACTION), args));
@@ -581,6 +610,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
                 .map(|s| s.map(|s| lua_path(&s)))
                 .collect::<mlua::Result<_>>()?;
             let mut s = lock(&shared);
+            check_queue(&s)?;
             let w = s.window;
             let args = ActionArgs::new().set_paths("paths", &paths).with("cut", cut.unwrap_or(false));
             s.queue.push((w, ActionId::new(CLIPBOARD_ACTION), args));
@@ -593,21 +623,54 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
     Ok(())
 }
 
-fn fs_table(lua: &Lua) -> mlua::Result<Table> {
+/// Si la cola de `nido.run` ya está llena.
+fn check_queue(s: &Shared) -> mlua::Result<()> {
+    if s.queue.len() >= MAX_QUEUE {
+        return Err(mlua::Error::runtime(format!("nido.run: hay {MAX_QUEUE} acciones en cola sin despachar")));
+    }
+    Ok(())
+}
+
+/// El error de tiempo agotado, para cortar trabajo de Rust que corre dentro de una llamada.
+fn timeout_err() -> mlua::Error {
+    mlua::Error::runtime(sandbox::TIMEOUT_MSG)
+}
+
+/// Lee hasta `max` bytes de `path` de a trozos, cortando si se pasa el tiempo de la llamada.
+fn read_capped(path: &Path, max: u64, guard: &Guard) -> mlua::Result<Result<Vec<u8>, String>> {
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => return Ok(Err(format!("{}: {e}", path.display()))),
+    };
+    let mut buf = Vec::new();
+    while (buf.len() as u64) < max {
+        let want = (max - buf.len() as u64).min(READ_CHUNK);
+        match f.by_ref().take(want).read_to_end(&mut buf) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => return Ok(Err(format!("{}: {e}", path.display()))),
+        }
+        if guard.expired() {
+            return Err(timeout_err());
+        }
+    }
+    Ok(Ok(buf))
+}
+
+fn fs_table(lua: &Lua, guard: &Arc<Guard>) -> mlua::Result<Table> {
     let fs = lua.create_table()?;
+    let g = guard.clone();
     fs.raw_set(
         "read",
-        lua.create_function(|lua, (path, max): (mlua::LuaString, Option<u64>)| {
+        lua.create_function(move |lua, (path, max): (mlua::LuaString, Option<u64>)| {
             let path = lua_path(&path);
-            let max = max.unwrap_or(READ_DEFAULT_MAX);
+            let max = max.unwrap_or(READ_DEFAULT_MAX).min(READ_HARD_MAX);
             if let Err(e) = sandbox::openable(&path) {
                 return Ok((Value::Nil, Some(e)));
             }
-            let mut buf = Vec::new();
-            let r = std::fs::File::open(&path).and_then(|f| f.take(max).read_to_end(&mut buf));
-            match r {
-                Ok(_) => Ok((Value::String(lua.create_string(&buf)?), None)),
-                Err(e) => Ok((Value::Nil, Some(format!("{}: {e}", path.display())))),
+            match read_capped(&path, max, &g)? {
+                Ok(buf) => Ok((Value::String(lua.create_string(&buf)?), None)),
+                Err(e) => Ok((Value::Nil, Some(e))),
             }
         })?,
     )?;
@@ -653,18 +716,29 @@ fn fs_table(lua: &Lua) -> mlua::Result<Table> {
             None => Ok(Value::Nil),
         })?,
     )?;
+    let g = guard.clone();
     fs.raw_set(
         "list",
-        lua.create_function(|lua, dir: mlua::LuaString| {
+        lua.create_function(move |lua, dir: mlua::LuaString| {
             let dir = lua_path(&dir);
             let rd = match std::fs::read_dir(&dir) {
                 Ok(rd) => rd,
                 Err(e) => return Ok((Value::Nil, Some(format!("{}: {e}", dir.display())))),
             };
-            let mut paths: Vec<PathBuf> = rd.filter_map(|d| d.ok()).map(|d| d.path()).collect();
+            // Una carpeta enorme (o en un disco lento) corre en Rust: se mira el reloj.
+            let mut paths: Vec<PathBuf> = Vec::new();
+            for d in rd.flatten() {
+                paths.push(d.path());
+                if paths.len().is_multiple_of(256) && g.expired() {
+                    return Err(timeout_err());
+                }
+            }
             paths.sort();
             let t = lua.create_table()?;
             for (i, e) in paths.iter().filter_map(|p| entry_from_disk(p)).enumerate() {
+                if i % 256 == 255 && g.expired() {
+                    return Err(timeout_err());
+                }
                 t.raw_set(i + 1, entry_table(lua, &e)?)?;
             }
             Ok((Value::Table(t), None))
