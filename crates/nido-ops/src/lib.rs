@@ -140,7 +140,10 @@ impl OpsService {
         let out2 = out.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("nido-ops-{}", id.0))
-            .stack_size(8 << 20)
+            // Copiar, medir y borrar recorren por recursión: un árbol de ~2000 niveles (lo más
+            // que cabe en `PATH_MAX` con nombres de una letra) desbordaba 8 MiB en compilación de
+            // depuración y abortaba el proceso entero. Es memoria virtual: no se toca si no se usa.
+            .stack_size(64 << 20)
             .spawn(move || job_thread(shared, ctl, view, work, out2));
         if let Err(e) = spawned {
             lock(&self.shared.jobs).remove(&id);

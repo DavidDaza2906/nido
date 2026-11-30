@@ -83,7 +83,7 @@ impl Shared {
         let sh = self.clone();
         let o = out.clone();
         let mine = cancel.clone();
-        let r = std::thread::Builder::new().name("trash-job".into()).spawn(move || {
+        let r = std::thread::Builder::new().name("trash-job".into()).stack_size(32 << 20).spawn(move || {
             let mut w = Worker::new(sh.clone(), o, id, kind, origin, cancel, rx);
             w.run(work);
             let mut g = sh.lock();

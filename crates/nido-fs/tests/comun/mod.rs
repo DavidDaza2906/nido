@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod adversario;
+
 use nido_core::config::{Config, Layout};
 use nido_core::{Event, EventSink, Location, PaneId, State};
 use std::path::{Path, PathBuf};
