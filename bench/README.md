@@ -20,7 +20,7 @@ ventana); sin sesión mide solo el binario, las 10 000 entradas y el scroll. Usa
 |---|---|---|---|
 | 1 | binario release | `cargo build --release -p nido`, tamaño del archivo | 13 MB |
 | 2 | primer cuadro con entradas en `$HOME`, en caliente | 1 vuelta de calentamiento + 5, `NIDO_TIEMPOS=1`, mediana | 100 ms |
-| 3 | RSS en reposo | `VmRSS` a los 3,5 s, ventana de 1000×680 | 50 MB |
+| 3 | RSS en reposo | `VmRSS` a los 3,5 s, ventana de 1000×680, mediana de 3 (sale bimodal: ~30 o ~41 MB) | 50 MB |
 | 4 | despertares propios en reposo | `RUST_LOG=nido::run=trace` + `WAYLAND_DEBUG=1` en una carpeta quieta: un despertar sin nada de Wayland ni de la app antes | 0 |
 | 5 | 10 000 entradas | `nido-bench app-10k`: navegar a la carpeta → primer cuadro con entradas, mediana de 5 | 60 ms |
 | 6 | scroll en 10 000 (lista) | `nido-bench app-scroll`: 400 pasos de rueda, mediana por paso | 16,7 ms |

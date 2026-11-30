@@ -9,7 +9,8 @@
 #   1. binario release (strip, LTO)                         ≤ TOPE_BIN_MB (13)
 #   2. primer cuadro con entradas en $HOME, en caliente: una vuelta de calentamiento y
 #      CORRIDAS (5) medidas; vale la mediana                ≤ TOPE_CUADRO_MS (100)
-#   3. RSS en reposo en $HOME con la ventana de 1000×680    ≤ TOPE_RSS_MB (50)
+#   3. RSS en reposo en $HOME con la ventana de 1000×680, mediana de MUESTRAS_RSS (3)
+#                                                           ≤ TOPE_RSS_MB (50)
 #   4. despertares propios en reposo (6 s quieta en una carpeta que nadie toca): 0
 #   5. 10 000 entradas: navegar a la carpeta → primer cuadro con entradas (sin compositor,
 #      `nido-bench app-10k`, mediana de 5)                  ≤ TOPE_10K_MS (60)
@@ -160,18 +161,25 @@ if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
   veredicto "primer cuadro con entradas, mediana de $CORRIDAS" "$med" "$TOPE_CUADRO_MS" ms
 
   # ------------------------------------------------------------ 3. RSS en reposo
-  echo "== RSS en reposo en \$HOME"
-  lanzar "$tmp/rss.log" 6000 "$HOME"
-  p=$ultimo_pid
-  fijar_ventana "$p"
-  sleep 3.5
-  rss_kb=$(awk '/^VmRSS/ { print $2 }' "/proc/$p/status" 2> /dev/null || true)
-  ventana=$(tamano_ventana "$p")
-  wait "$p" || true
-  rss_mb=$(awk -v k="${rss_kb:-}" 'BEGIN { if (k != "") printf "%.1f", k / 1024 }')
-  echo "   RSS ${rss_mb:-?} MB con la ventana en ${ventana:-?}"
+  # Sale bimodal (unos 30 o unos 41 MB, con el mismo binario, según cómo caigan las arenas de
+  # malloc y el recorte): vale la mediana de MUESTRAS_RSS (3).
+  echo "== RSS en reposo en \$HOME (mediana de ${MUESTRAS_RSS:-3})"
+  rss_vals=()
+  for i in $(seq "${MUESTRAS_RSS:-3}"); do
+    lanzar "$tmp/rss-$i.log" 6000 "$HOME"
+    p=$ultimo_pid
+    fijar_ventana "$p"
+    sleep 3.5
+    rss_kb=$(awk '/^VmRSS/ { print $2 }' "/proc/$p/status" 2> /dev/null || true)
+    ventana=$(tamano_ventana "$p")
+    wait "$p" || true
+    v=$(awk -v k="${rss_kb:-}" 'BEGIN { if (k != "") printf "%.1f", k / 1024 }')
+    echo "   muestra $i: ${v:-?} MB con la ventana en ${ventana:-?}"
+    rss_vals+=("${v:-}")
+  done
   [[ ${ventana:-?} != "1000x680" ]] && echo "   aviso: no se pudo fijar la ventana en 1000x680"
-  veredicto "RSS en reposo (ventana ${ventana:-?})" "$rss_mb" "$TOPE_RSS_MB" MB
+  rss_mb=$(printf '%s\n' "${rss_vals[@]}" | grep . | mediana || true)
+  veredicto "RSS en reposo (ventana ${ventana:-?}), mediana" "$rss_mb" "$TOPE_RSS_MB" MB
 
   # ------------------------------------------------------------ 4. despertares en reposo
   echo "== despertares en reposo (6 s, carpeta quieta)"
