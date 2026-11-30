@@ -71,6 +71,23 @@ pub enum WlEvent {
     Wake(WindowId),
 }
 
+/// Lo que pinta un cuadro directo en el buffer de [`Platform::present_with`]: recibe sus bytes y
+/// devuelve el daño físico `(x, y, w, h)` que pintó, o `None` si no pudo.
+pub type Paint<'a> = dyn FnMut(&mut [u8]) -> Option<Vec<(i32, i32, i32, i32)>> + 'a;
+
+/// Qué pasó con [`Platform::present_with`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presented {
+    /// Se pintó y se hizo commit (o no había daño).
+    Done,
+    /// No se pintó nada: no hay buffer libre (llega un `Frame` cuando se libere), la superficie
+    /// no está configurada o cambió de tamaño. El cuadro se reintenta después.
+    Busy,
+    /// Se presentó, pero el buffer no tenía un cuadro anterior del cual copiar y el daño no lo
+    /// cubría entero: hay que repintar todo en el próximo cuadro.
+    Repaint,
+}
+
 /// Hacia dónde abre un popup respecto de su ancla.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PopupPlace {
@@ -264,6 +281,25 @@ impl Platform {
         self.st.borrow_mut().present(s, pixels, damage, more);
         self.flush();
         self.kick();
+    }
+
+    /// Presenta pintando **directo** en un buffer shm libre, sin copia privada del cuadro (W4-3).
+    ///
+    /// `paint` recibe los bytes del buffer (ARGB8888 premultiplicado, `ancho × alto × 4` del
+    /// [`Platform::buffer_size`] actual, sin relleno) ya al día con el cuadro anterior, pinta
+    /// encima solo lo dañado y devuelve ese daño físico `(x, y, w, h)`; `None` si no pudo (por
+    /// ejemplo, el tamaño cambió: llega otro `Frame`). Pide el próximo `Frame` si `more`.
+    pub fn present_with(&mut self, s: SurfaceId, more: bool, paint: &mut Paint<'_>) -> Presented {
+        let r = self.st.borrow_mut().present_with(s, more, paint);
+        self.flush();
+        self.kick();
+        r
+    }
+
+    /// La superficie quedó quieta (no espera `Frame` y no hay nada que pintar): los buffers
+    /// que no son el último presentado devuelven su memoria. Barato si ya estaban sueltos.
+    pub fn release_spare(&mut self, s: SurfaceId) {
+        self.st.borrow_mut().release_spare(s);
     }
 
     /// Pide un `Frame` para cuando el compositor esté listo.

@@ -1,91 +1,50 @@
 //! Las fuentes que la UI consulta sin mutar el estado: miniaturas ([`Thumbs`]) y lo que
 //! aportan los plugins ([`Plugins`]). Los previews viven en `preview.rs` (W3-8).
 
-use nido_core::command::{Command, CommandSink};
+use nido_core::command::CommandSink;
 use nido_core::entry::Entry;
 use nido_core::ids::ColumnId;
 use nido_core::image::SharedImage;
 use nido_core::state::MenuContext;
 use nido_ui::{ColumnInfo, PluginMenuEntry, PluginSource, ThumbSource};
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// Memoria máxima de miniaturas decodificadas que se guardan (las más viejas salen primero).
-pub const THUMB_BUDGET_BYTES: usize = 8 << 20;
+/// Memoria máxima de miniaturas decodificadas que se guardan.
+pub const THUMB_BUDGET_BYTES: usize = nido_thumbs::TOPE_BYTES;
 
-/// Miniaturas ya listas, con un tope de memoria. `want` manda `Command::Thumb` una sola vez
-/// por `(ruta, tamaño)` hasta que llega la respuesta.
-pub struct Thumbs {
-    ready: HashMap<(PathBuf, u32), SharedImage>,
-    order: VecDeque<(PathBuf, u32)>,
-    bytes: usize,
-    asked: RefCell<HashSet<(PathBuf, u32)>>,
-    failed: HashSet<PathBuf>,
-    cmd: Option<CommandSink>,
-    pub enabled: bool,
-}
+/// Miniaturas ya listas: LRU por bytes que no desaloja lo visible en el cuadro actual y vuelve
+/// a pedir lo desalojado si se vuelve a dibujar ([`nido_thumbs::Memoria`], W4-3). `want` manda
+/// `Command::Thumb` una sola vez por `(ruta, tamaño)` hasta que llega la respuesta.
+pub struct Thumbs(pub nido_thumbs::Memoria);
 
 impl Thumbs {
     /// `cmd = None`: nunca pide nada (`nido shot`, tests).
     pub fn new(cmd: Option<CommandSink>) -> Self {
-        Thumbs {
-            ready: HashMap::new(),
-            order: VecDeque::new(),
-            bytes: 0,
-            asked: RefCell::new(HashSet::new()),
-            failed: HashSet::new(),
-            cmd,
-            enabled: true,
-        }
+        Thumbs(nido_thumbs::Memoria::new(cmd))
     }
+}
 
-    /// Llegó `Event::ThumbReady`.
-    pub fn store(&mut self, path: PathBuf, size: u32, image: SharedImage) {
-        let key = (path, size);
-        self.asked.borrow_mut().remove(&key);
-        let n = image.data.len();
-        if let Some(old) = self.ready.insert(key.clone(), image) {
-            self.bytes = self.bytes.saturating_sub(old.data.len());
-        } else {
-            self.order.push_back(key);
-        }
-        self.bytes += n;
-        while self.bytes > THUMB_BUDGET_BYTES {
-            let Some(k) = self.order.pop_front() else { break };
-            if let Some(img) = self.ready.remove(&k) {
-                self.bytes = self.bytes.saturating_sub(img.data.len());
-            }
-        }
+/// `store`, `failed`, `stats`, `enabled`, `nuevo_cuadro`… son los de la `Memoria`.
+impl std::ops::Deref for Thumbs {
+    type Target = nido_thumbs::Memoria;
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
+}
 
-    /// Llegó `Event::ThumbFailed`: no se vuelve a pedir.
-    pub fn failed(&mut self, path: PathBuf) {
-        self.asked.borrow_mut().retain(|(p, _)| *p != path);
-        self.failed.insert(path);
-    }
-
-    /// Cuántas hay en memoria y cuántos bytes ocupan.
-    pub fn stats(&self) -> (usize, usize) {
-        (self.ready.len(), self.bytes)
+impl std::ops::DerefMut for Thumbs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
     }
 }
 
 impl ThumbSource for Thumbs {
     fn get(&self, path: &Path, size_px: u32) -> Option<SharedImage> {
-        self.ready.get(&(path.to_path_buf(), size_px)).cloned()
+        self.0.get(path, size_px)
     }
 
     fn want(&self, path: &Path, size_px: u32) {
-        let Some(cmd) = &self.cmd else { return };
-        if !self.enabled || self.failed.contains(path) {
-            return;
-        }
-        let key = (path.to_path_buf(), size_px);
-        if self.ready.contains_key(&key) || !self.asked.borrow_mut().insert(key) {
-            return;
-        }
-        cmd.send(Command::Thumb { path: path.to_path_buf(), size: size_px, mtime: None });
+        self.0.want(path, size_px);
     }
 }
 
@@ -119,6 +78,7 @@ impl PluginSource for Plugins {
 mod tests {
     use super::*;
     use nido_core::image::Rgba;
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     #[test]
@@ -132,12 +92,17 @@ mod tests {
         for i in 0..200 {
             t.store(PathBuf::from(format!("/{i}.png")), 128, img.clone());
         }
+        // Lo recién llegado se protege hasta el cuadro siguiente; después rige el tope.
+        t.nuevo_cuadro();
+        t.nuevo_cuadro();
+        t.fin_cuadro();
         let (n, bytes) = t.stats();
         assert!(bytes <= THUMB_BUDGET_BYTES && n < 200, "{n} {bytes}");
         assert!(t.get(Path::new("/199.png"), 128).is_some());
         assert!(t.get(Path::new("/0.png"), 128).is_none(), "la más vieja salió");
+        assert_eq!(got.lock().unwrap().len(), 2, "y al dibujarla se vuelve a pedir");
         t.failed(PathBuf::from("/b.png"));
         t.want(Path::new("/b.png"), 128);
-        assert_eq!(got.lock().unwrap().len(), 1);
+        assert_eq!(got.lock().unwrap().len(), 2, "lo que falló no se pide");
     }
 }

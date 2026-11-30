@@ -14,15 +14,20 @@
 //! - Fallos en `<raíz>/fail/nido/` para no reintentar.
 //! - Los hilos duermen en una `Condvar`: cero CPU en reposo.
 //!
+//! - En la UI, las ya decodificadas viven en [`Memoria`]: LRU por bytes que no desaloja lo
+//!   visible y vuelve a pedir lo desalojado.
+//!
 //! La raíz de la caché se puede cambiar con [`ThumbsService::con_raiz`] (los tests nunca
 //! tocan la real).
 
 mod cache;
 mod cola;
 mod generar;
+mod memoria;
 mod png;
 
 pub use cache::{Tier, raiz_por_defecto};
+pub use memoria::{DURO, Memoria, PERDIDO, TOPE_BYTES};
 
 use cache::Origen;
 use cola::{Cola, Trabajo};
