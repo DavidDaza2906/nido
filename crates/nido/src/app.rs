@@ -289,7 +289,7 @@ impl App {
         let real_cmd = (opts.services == Services::All).then(|| cmd.clone());
         let mods = Mods {
             views: Views::new(real_cmd),
-            chrome: Chrome::new(Some(waker)),
+            chrome: Chrome::new(Some(waker), opts.services == Services::All),
             places: Places::default(),
             tabs: Tabs::default(),
             dnd: Dnd::default(),

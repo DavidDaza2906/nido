@@ -15,6 +15,10 @@
 //!   Sin waker, la barra pide un único `PlatformRequest::WakeIn` mientras espera una respuesta
 //!   (nunca en reposo). Las sugerencias se ven atenuadas después del cursor y en un popup
 //!   (`PlatformRequest::OpenPopup` con [`PathBar::popup_key`]); tab o flecha abajo las recorren.
+//! - **Saltar (zoxide).** Si el dueño da un [`Jumper`] ([`PathBar::set_jumper`]), una palabra sin
+//!   `/` también sugiere las carpetas que recuerda (`nido` → `~/nido`), después de las subcarpetas
+//!   y con las que *empiezan* con la palabra primero. Enter con una palabra que no es una
+//!   subcarpeta va a la primera de ellas, como `z nido` en la terminal.
 
 use super::line_style;
 use super::textfield::{FieldSignal, TextField};
@@ -39,6 +43,13 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 /// Cómo se listan las carpetas para el autocompletado: `(nombre, es carpeta)`. El de verdad
 /// lee el disco; los tests ponen uno lento o falso.
 pub type DirLister = Arc<dyn Fn(&Path) -> std::io::Result<Vec<(OsString, bool)>> + Send + Sync>;
+
+/// Las carpetas recordadas que coinciden con unas palabras, de la mejor a la peor (p. ej.
+/// `zoxide query --list`). Corre en el hilo del autocompletado, nunca en el de la UI.
+pub type Jumper = Arc<dyn Fn(&str) -> Vec<PathBuf> + Send + Sync>;
+
+/// Cuántas carpetas recordadas se sugieren como mucho.
+const MAX_JUMPS: usize = 8;
 
 /// Clave por defecto del popup de sugerencias (`PlatformRequest::OpenPopup`).
 pub const DEFAULT_POPUP_KEY: u32 = 0x5041_5448;
@@ -66,12 +77,42 @@ pub fn read_dirs(dir: &Path) -> std::io::Result<Vec<(OsString, bool)>> {
 type Reply = (u64, String, Vec<String>);
 
 /// Busca subcarpetas en un hilo aparte. Cada pedido nuevo deja obsoletos los anteriores
+/// Las carpetas recordadas como sugerencias (`~/x` o ruta absoluta; llevan `/`, así se
+/// distinguen de las subcarpetas): sin la actual ni las que ya se sugieren como subcarpeta, y
+/// primero las que tienen un nombre que empieza con la última palabra (zoxide también da
+/// `Contenido` para `nido`).
+pub fn jump_suggestions(
+    words: &str,
+    jumps: Vec<PathBuf>,
+    cwd: &Path,
+    here: &[PathBuf],
+    home: Option<&Path>,
+) -> Vec<String> {
+    let last = nido_core::sort::fold_str(words.split_whitespace().last().unwrap_or(""));
+    let starts = |p: &Path| {
+        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| nido_core::sort::fold_str(n).starts_with(&last))
+    };
+    let mut v: Vec<PathBuf> = jumps.into_iter().filter(|p| p.is_absolute() && p != cwd && !here.contains(p)).collect();
+    v.dedup();
+    // Orden estable: las que empiezan con la palabra, después el resto (cada grupo en el orden de zoxide).
+    v.sort_by_key(|p| !starts(p));
+    v.truncate(MAX_JUMPS);
+    v.into_iter()
+        .filter_map(|p| {
+            let rel = home.and_then(|h| p.strip_prefix(h).ok()).and_then(|r| r.to_str()).map(|r| format!("~/{r}"));
+            rel.or_else(|| p.to_str().map(String::from))
+        })
+        .collect()
+}
+
 /// (generación); un hilo obsoleto deja de leer y no responde.
 pub struct Completer {
     generation: Arc<AtomicU64>,
     tx: Sender<Reply>,
     rx: Receiver<Reply>,
     lister: DirLister,
+    jumper: Option<Jumper>,
+    home: Option<PathBuf>,
     waker: Option<Waker>,
     pending: bool,
 }
@@ -85,7 +126,21 @@ impl Default for Completer {
 impl Completer {
     pub fn new(lister: DirLister) -> Self {
         let (tx, rx) = channel();
-        Completer { generation: Arc::new(AtomicU64::new(0)), tx, rx, lister, waker: None, pending: false }
+        let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute() && h != Path::new("/"));
+        Completer {
+            generation: Arc::new(AtomicU64::new(0)),
+            tx,
+            rx,
+            lister,
+            jumper: None,
+            home,
+            waker: None,
+            pending: false,
+        }
+    }
+
+    pub fn set_jumper(&mut self, j: Option<Jumper>) {
+        self.jumper = j;
     }
 
     pub fn set_waker(&mut self, w: Option<Waker>) {
@@ -127,6 +182,12 @@ impl Completer {
                 (false, None) => return,
             }
         };
+        // Una palabra suelta (sin `/`, `~` ni `.` al inicio) también busca en las recordadas.
+        let jumper = self
+            .jumper
+            .clone()
+            .filter(|_| base.is_empty() && !prefix.trim().is_empty() && !prefix.starts_with(['~', '.']));
+        let home = self.home.clone();
         let current = self.generation.clone();
         let tx = self.tx.clone();
         let lister = self.lister.clone();
@@ -153,7 +214,15 @@ impl Completer {
             }
             out.sort_by(|a, b| nido_core::sort::natural_cmp(a, b));
             out.truncate(MAX_SUGGESTIONS);
-            let list = out.into_iter().filter_map(|n| n.into_string().ok()).collect();
+            let mut list: Vec<String> = out.into_iter().filter_map(|n| n.into_string().ok()).collect();
+            if let Some(j) = jumper {
+                let here: Vec<PathBuf> = list.iter().map(|n| dir.join(n)).collect();
+                let jumps = j(&prefix);
+                if current.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                list.extend(jump_suggestions(&prefix, jumps, &dir, &here, home.as_deref()));
+            }
             if tx.send((generation, base, list)).is_ok()
                 && let Some(w) = waker
             {
@@ -263,6 +332,7 @@ impl PathBar {
 
     /// La carpeta que se muestra como una sola miga ("Carpeta personal"). Por defecto `$HOME`.
     pub fn with_home(mut self, home: Option<PathBuf>) -> Self {
+        self.completer.home = home.clone();
         self.home = home;
         self.crumbs.clear();
         self.location = None;
@@ -285,6 +355,11 @@ impl PathBar {
     /// Lo llama el hilo de autocompletado al terminar; el dueño responde con [`PathBar::poll`].
     pub fn set_waker(&mut self, w: Option<Waker>) {
         self.completer.set_waker(w);
+    }
+
+    /// Las carpetas recordadas para el autocompletado y para Enter con una palabra.
+    pub fn set_jumper(&mut self, j: Option<Jumper>) {
+        self.completer.set_jumper(j);
     }
 
     pub fn pane(&self) -> PaneId {
@@ -724,8 +799,19 @@ impl PathBar {
             e.original_path.clone()
         } else {
             let t = e.field.text().trim();
+            // Una palabra que no es una subcarpeta: la primera carpeta recordada (`z nido`).
+            let jump = (!t.contains('/') && !t.starts_with(['~', '.']) && !self.completer.is_pending())
+                .then(|| {
+                    if e.suggestions.iter().any(|s| s == t) {
+                        return None;
+                    }
+                    e.suggestions.iter().find(|s| s.contains('/')).map(|s| expand_home(s))
+                })
+                .flatten();
             if t.is_empty() {
                 None
+            } else if jump.is_some() {
+                jump
             } else {
                 let p = expand_home(t);
                 if p.is_absolute() { Some(p) } else { cwd.map(|c| c.join(p)) }
@@ -1169,6 +1255,76 @@ mod tests {
             got = c.poll();
         }
         assert!(got.unwrap().1.iter().all(|n| n.to_lowercase().starts_with('a')));
+    }
+
+    /// Espera la respuesta del hilo del autocompletado y la aplica.
+    fn wait_suggestions(p: &mut PathBar, kit: &mut Kit) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while p.completion_pending() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            p.poll(&mut kit.cx());
+        }
+        assert!(!p.completion_pending(), "el autocompletado no respondió");
+    }
+
+    #[test]
+    fn saltar_a_carpetas_recordadas() {
+        let mut kit = Kit::at("/home/usuario/Documents");
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let a = asked.clone();
+        let jumper: Jumper = Arc::new(move |q: &str| {
+            a.lock().unwrap().push(q.to_string());
+            // Como zoxide: ordenadas por uso, con una que no empieza con la palabra.
+            vec![
+                PathBuf::from("/home/usuario/Juegos/Contenido"),
+                PathBuf::from("/home/usuario/nido"),
+                PathBuf::from("/home/usuario/Documents"),
+                PathBuf::from("/srv/nido-web"),
+            ]
+        });
+        let mut p = bar(&mut kit, 600.0).with_lister(Arc::new(|_: &Path| Ok(vec![(OsString::from("nidos"), true)])));
+        p.set_jumper(Some(jumper));
+        p.begin_edit(&mut kit.cx());
+        for c in "nido".chars() {
+            p.event(&typed(&c.to_string()), B, &mut kit.cx());
+        }
+        wait_suggestions(&mut p, &mut kit);
+        // Primero la subcarpeta; después las recordadas que empiezan con la palabra, sin la
+        // carpeta actual, y al final la otra.
+        assert_eq!(p.suggestions(), &["nidos", "~/nido", "/srv/nido-web", "~/Juegos/Contenido"]);
+        // «nido» no es una subcarpeta (hay «nidos»): Enter salta a la primera recordada.
+        let r = p.event(&plain("return"), B, &mut kit.cx());
+        assert_eq!(r.actions[0].1.path("path"), Some(PathBuf::from("/home/usuario/nido")));
+
+        // Si lo escrito es una subcarpeta, Enter entra ahí y no salta.
+        p.begin_edit(&mut kit.cx());
+        for c in "nidos".chars() {
+            p.event(&typed(&c.to_string()), B, &mut kit.cx());
+        }
+        wait_suggestions(&mut p, &mut kit);
+        let r = p.event(&plain("return"), B, &mut kit.cx());
+        assert_eq!(r.actions[0].1.path("path"), Some(PathBuf::from("/home/usuario/Documents/nidos")));
+
+        // Tab sobre una recordada la pone completa en el campo, lista para seguir.
+        p.begin_edit(&mut kit.cx());
+        for c in "nido".chars() {
+            p.event(&typed(&c.to_string()), B, &mut kit.cx());
+        }
+        wait_suggestions(&mut p, &mut kit);
+        p.event(&plain("down"), B, &mut kit.cx());
+        p.event(&plain("down"), B, &mut kit.cx());
+        p.event(&plain("tab"), B, &mut kit.cx());
+        assert_eq!(p.field().unwrap().text(), "~/nido/");
+        p.event(&plain("escape"), B, &mut kit.cx());
+
+        // Una ruta (con `/` o `~`) no pregunta a zoxide.
+        let before = asked.lock().unwrap().len();
+        p.begin_edit(&mut kit.cx());
+        for c in "~/ni".chars() {
+            p.event(&typed(&c.to_string()), B, &mut kit.cx());
+        }
+        wait_suggestions(&mut p, &mut kit);
+        assert_eq!(asked.lock().unwrap().len(), before);
     }
 
     trait TapSort {

@@ -7,20 +7,29 @@
 //!   despacha `nav.edit_path { on }` para que el estado la siga;
 //! - al salir, el foco vuelve a la vista del panel.
 //!
+//! Con `general.zoxide`, la barra también sugiere las carpetas que recuerda zoxide (ver
+//! [`zoxide_query`]) y cada carpeta que termina de listarse se le avisa con `zoxide add`, en un
+//! hilo aparte. Si zoxide no está instalado no pasa nada.
+//!
 //! El autocompletado responde desde un hilo: el *waker* despierta al bucle y el binario llama
 //! a [`Chrome::poll`]. Las sugerencias van en un popup propio (`PathBar::popup_key`).
 
 use crate::hooks::{Hx, Module};
 use crate::widgets::Shared;
 use nido_core::action::{ActionArgs, ActionId};
+use nido_core::event::Event;
 use nido_core::ids::{PaneId, WindowId};
 use nido_core::input::UiEvent;
+use nido_core::location::Location;
 use nido_core::state::Panes;
 use nido_px::Canvas;
-use nido_ui::controls::pathbar::{PathBar, Waker};
+use nido_ui::controls::pathbar::{Jumper, PathBar, Waker};
 use nido_ui::controls::textfield::FieldSignal;
 use nido_ui::{PaneSlot, PlatformRequest, Response, Slot, Ui};
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Bar {
     pane: PaneId,
@@ -33,16 +42,66 @@ struct Bar {
 pub struct Chrome {
     bars: HashMap<WindowId, Bar>,
     waker: Option<Waker>,
+    /// `None` en los tests: nunca se llama al zoxide de verdad.
+    zoxide: Option<Zoxide>,
+}
+
+struct Zoxide {
+    /// `general.zoxide`, que puede cambiar al recargar la configuración.
+    on: Arc<AtomicBool>,
+    jumper: Jumper,
+    /// La última carpeta avisada por panel (una recarga de la misma no suma).
+    last: HashMap<PaneId, PathBuf>,
+}
+
+/// Las carpetas que zoxide recuerda para `words`, de la mejor a la peor. Vacío si zoxide no
+/// está o falla.
+pub fn zoxide_query(words: &str) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let out = std::process::Command::new("zoxide")
+        .args(["query", "--list", "--"])
+        .args(words.split_whitespace())
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    let Ok(out) = out else { return vec![] };
+    out.stdout
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| PathBuf::from(std::ffi::OsStr::from_bytes(l)))
+        .collect()
+}
+
+fn zoxide_add(dir: PathBuf) {
+    let _ = std::thread::Builder::new().name("nido-zoxide".into()).spawn(move || {
+        let _ = std::process::Command::new("zoxide")
+            .arg("add")
+            .arg("--")
+            .arg(&dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
 }
 
 impl Chrome {
-    pub fn new(waker: Option<Waker>) -> Self {
-        Chrome { bars: HashMap::new(), waker }
+    /// `zoxide`: usar el zoxide de verdad (falso en los tests).
+    pub fn new(waker: Option<Waker>, zoxide: bool) -> Self {
+        let zoxide = zoxide.then(|| {
+            let on = Arc::new(AtomicBool::new(true));
+            let flag = on.clone();
+            let jumper: Jumper =
+                Arc::new(move |q: &str| if flag.load(Ordering::Relaxed) { zoxide_query(q) } else { vec![] });
+            Zoxide { on, jumper, last: HashMap::new() }
+        });
+        Chrome { bars: HashMap::new(), waker, zoxide }
     }
 
     fn make(&self, pane: PaneId) -> Shared<PathBar> {
         let mut b = PathBar::new(pane);
         b.set_waker(self.waker.clone());
+        b.set_jumper(self.zoxide.as_ref().map(|z| z.jumper.clone()));
         Shared::new(b)
     }
 
@@ -128,6 +187,19 @@ impl Module for Chrome {
 
     fn sync(&mut self, ui: &mut Ui, hx: &mut Hx) -> Response {
         self.reconcile(ui, hx)
+    }
+
+    fn event(&mut self, ev: &Event, hx: &mut Hx) {
+        let Some(z) = self.zoxide.as_mut() else { return };
+        let on = hx.state.config.general.zoxide;
+        z.on.store(on, Ordering::Relaxed);
+        if let Event::ListChunk { pane, loc: Location::Local(dir), done: true, .. } = ev
+            && on
+            && z.last.get(pane) != Some(dir)
+        {
+            z.last.insert(*pane, dir.clone());
+            zoxide_add(dir.clone());
+        }
     }
 
     fn after_input(

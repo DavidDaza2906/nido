@@ -55,6 +55,7 @@ comentado** (no pisa los que ya existan); se descomenta solo lo que se quiere ca
 | `drag_same_fs` | `"move"` \| `"copy"` \| `"ask"` | `"move"` | qué hace arrastrar y soltar entre carpetas del **mismo disco** |
 | `drag_other_fs` | `"move"` \| `"copy"` \| `"ask"` | `"copy"` | lo mismo hacia **otro disco** |
 | `language` | texto | `""` | idioma de la interfaz (`es`, `en`); vacío = el del sistema. **Reservada: por ahora no tiene efecto**, la interfaz está solo en español |
+| `zoxide` | bool | `true` | si `zoxide` está instalado: en la barra de ruta, una palabra sin `/` sugiere las carpetas que recuerda (`nido` → `~/nido`) y Enter va a la primera, como `z nido`; cada carpeta que abres en nido se le avisa (`zoxide add`), así `cd` en la terminal también la conoce |
 
 ### `[general.sort]`
 
