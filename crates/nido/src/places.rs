@@ -169,9 +169,194 @@ impl Module for Places {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Guardar los lugares ocultos en `config.toml` (`sidebar.hide_place` → `nido`/`save_places`).
+// ---------------------------------------------------------------------------------------------
+
+/// ¿Es `línea` un encabezado de tabla (`[x]` o `[[x]]`)?
+fn es_encabezado(l: &str) -> bool {
+    l.trim_start().starts_with('[')
+}
+
+fn es_places(l: &str) -> bool {
+    l.trim_start()
+        .strip_prefix("[[")
+        .map(str::trim_start)
+        .is_some_and(|r| r.strip_prefix("places").map(str::trim_start).is_some_and(|r| r.starts_with("]]")))
+}
+
+fn es_hidden(l: &str) -> bool {
+    l.trim_start().strip_prefix("hidden").is_some_and(|r| r.trim_start().starts_with('='))
+}
+
+/// El texto de `config.toml` con `hidden` de cada lugar igual a `places`, tocando solo esas
+/// líneas (los comentarios y el resto quedan como estaban). Si el archivo no define lugares, se
+/// agrega la lista entera al final (definir uno reemplaza a los de fábrica). `None` si no se
+/// puede hacer sin riesgo: el archivo no es TOML válido, define los lugares de otra forma
+/// (`places = [...]`) o tiene otra cantidad que la configuración en uso.
+pub fn editar_config(texto: &str, places: &[nido_core::config::Place]) -> Option<String> {
+    let tabla: toml::Table = toml::from_str(texto).ok()?;
+    let mut out = String::with_capacity(texto.len() + 64);
+    match tabla.get("places") {
+        None => {
+            #[derive(serde::Serialize)]
+            struct Lista<'a> {
+                places: &'a [nido_core::config::Place],
+            }
+            out.push_str(texto);
+            if !texto.is_empty() && !texto.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str("\n# Lugares de la barra lateral (los escribió nido al ocultar uno).\n");
+            out.push_str(&toml::to_string(&Lista { places }).ok()?);
+        }
+        Some(toml::Value::Array(a)) if a.len() == places.len() => {
+            let lineas: Vec<&str> = texto.split_inclusive('\n').collect();
+            if lineas.iter().filter(|l| es_places(l)).count() != places.len() {
+                return None;
+            }
+            let mut k = 0; // lugar del bloque actual + 1 (0: fuera de un `[[places]]`)
+            let mut puesto = false;
+            for l in lineas {
+                if es_encabezado(l) {
+                    if k > 0 && !puesto && places[k - 1].hidden {
+                        out.push_str("hidden = true\n");
+                    }
+                    k = if es_places(l) { k + 1 } else { 0 };
+                    puesto = false;
+                    out.push_str(l);
+                    if !l.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    continue;
+                }
+                if k > 0 && es_hidden(l) {
+                    let sangria = &l[..l.len() - l.trim_start().len()];
+                    let fin = if l.ends_with('\n') { "\n" } else { "" };
+                    out.push_str(&format!("{sangria}hidden = {}{fin}", places[k - 1].hidden));
+                    puesto = true;
+                    continue;
+                }
+                out.push_str(l);
+            }
+            if k > 0 && !puesto && places[k - 1].hidden {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str("hidden = true\n");
+            }
+        }
+        Some(_) => return None,
+    }
+    // Comprobación: el resultado se lee y dice exactamente lo que se quería.
+    let nuevo: toml::Table = toml::from_str(&out).ok()?;
+    let ok = nuevo.get("places").and_then(toml::Value::as_array).is_some_and(|a| {
+        a.len() == places.len()
+            && a.iter().zip(places).all(|(v, p)| {
+                v.get("hidden").and_then(toml::Value::as_bool).unwrap_or(false) == p.hidden
+                    && v.get("path").and_then(toml::Value::as_str) == Some(p.path.as_str())
+            })
+    });
+    ok.then_some(out)
+}
+
+/// Escribe los lugares en `dir/config.toml` en un hilo (nunca en el de la UI). Si el archivo es
+/// un enlace (stow), se escribe el archivo real y el enlace queda. Los problemas salen como aviso.
+pub fn guardar_lugares(dir: PathBuf, places: Vec<nido_core::config::Place>, out: nido_core::EventSink) {
+    use nido_core::event::NoticeLevel;
+    let aviso = move |out: &nido_core::EventSink, text: String| {
+        out.send(Event::Notice { level: NoticeLevel::Warning, text });
+    };
+    let o2 = out.clone();
+    let r = std::thread::Builder::new().name("nido-places-save".into()).spawn(move || {
+        let enlace = dir.join("config.toml");
+        let real = std::fs::canonicalize(&enlace).unwrap_or(enlace);
+        let texto = match std::fs::read_to_string(&real) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return aviso(&out, format!("no se guardó la barra lateral: {}: {e}", real.display())),
+        };
+        let Some(nuevo) = editar_config(&texto, &places) else {
+            return aviso(&out, format!("no se guardó la barra lateral: edita «hidden» a mano en {}", real.display()));
+        };
+        if nuevo == texto {
+            return;
+        }
+        let tmp = real.with_extension("toml.nido-tmp");
+        let r = std::fs::create_dir_all(real.parent().unwrap_or(Path::new("/")))
+            .and_then(|()| std::fs::write(&tmp, &nuevo))
+            .and_then(|()| std::fs::rename(&tmp, &real));
+        if let Err(e) = r {
+            let _ = std::fs::remove_file(&tmp);
+            aviso(&out, format!("no se guardó la barra lateral: {}: {e}", real.display()));
+        }
+    });
+    if r.is_err() {
+        aviso(&o2, "no se guardó la barra lateral: no se pudo crear el hilo".into());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lugar(label: &str, path: &str, hidden: bool) -> nido_core::config::Place {
+        nido_core::config::Place { label: label.into(), path: path.into(), icon: None, hidden }
+    }
+
+    #[test]
+    fn ocultar_un_lugar_edita_solo_su_linea_y_conserva_los_comentarios() {
+        let texto = "# mi config\n[general]\nshow_hidden = true # sí\n\n[[places]]\n# casa\nlabel = \"Inicio\"\npath = \"~\"\n\n[[places]]\nlabel = \"Tmp\"\npath = \"/tmp\"\n  hidden = true # viejo\n[plugins]\ndisabled = []\n";
+        let places = [lugar("Inicio", "~", true), lugar("Tmp", "/tmp", false)];
+        let nuevo = editar_config(texto, &places).expect("se puede");
+        assert_eq!(
+            nuevo,
+            "# mi config\n[general]\nshow_hidden = true # sí\n\n[[places]]\n# casa\nlabel = \"Inicio\"\npath = \"~\"\n\nhidden = true\n[[places]]\nlabel = \"Tmp\"\npath = \"/tmp\"\n  hidden = false\n[plugins]\ndisabled = []\n"
+        );
+        // Lo escrito valida con nido-config.
+        let c: nido_core::config::Config = toml::from_str(&nuevo).expect("valida");
+        assert_eq!(c.places, places);
+        // Sin cambios, mismo texto.
+        assert_eq!(editar_config(&nuevo, &places).as_deref(), Some(nuevo.as_str()));
+    }
+
+    #[test]
+    fn sin_lugares_en_el_archivo_se_agrega_la_lista_y_lo_raro_no_se_toca() {
+        let places = [lugar("Inicio", "~", false), lugar("Música", "~/Música", true)];
+        let nuevo = editar_config("[general]\nshow_hidden = true\n", &places).expect("se puede");
+        assert!(nuevo.starts_with("[general]\nshow_hidden = true\n"));
+        let c: nido_core::config::Config = toml::from_str(&nuevo).expect("valida");
+        assert_eq!(c.places, places);
+        assert!(editar_config("", &places).is_some(), "sin archivo");
+        // Otra cantidad de lugares, otra forma de escribirlos o TOML roto: no se toca.
+        assert_eq!(editar_config("[[places]]\nlabel = \"a\"\npath = \"/a\"\n", &places), None);
+        assert_eq!(
+            editar_config("places = [{ label = \"a\", path = \"/a\" }, { label = \"b\", path = \"/b\" }]\n", &places),
+            None
+        );
+        assert_eq!(editar_config("[general\n", &places), None);
+    }
+
+    #[test]
+    fn guardar_lugares_escribe_el_archivo_real_detras_de_un_enlace() {
+        let base = std::env::temp_dir().join(format!("nido-places-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (cfg, dot) = (base.join("cfg"), base.join("dotfiles"));
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&dot).unwrap();
+        std::fs::write(dot.join("config.toml"), "# stow\n[[places]]\nlabel = \"Inicio\"\npath = \"~\"\n").unwrap();
+        std::os::unix::fs::symlink(dot.join("config.toml"), cfg.join("config.toml")).unwrap();
+        let (sink, got) = nido_core::EventSink::collecting();
+        guardar_lugares(cfg.clone(), vec![lugar("Inicio", "~", true)], sink);
+        let fin = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !std::fs::read_to_string(dot.join("config.toml")).unwrap().contains("hidden = true") {
+            assert!(std::time::Instant::now() < fin, "no se escribió: {:?}", got.lock().unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(std::fs::symlink_metadata(cfg.join("config.toml")).unwrap().file_type().is_symlink());
+        assert!(std::fs::read_to_string(dot.join("config.toml")).unwrap().starts_with("# stow\n"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
     use crate::app::{App, Msg, Services};
     use crate::shot::{headless, settle};
     use nido_core::command::Command;

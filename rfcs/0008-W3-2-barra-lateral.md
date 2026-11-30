@@ -65,6 +65,10 @@ estas acciones en lugar de cambiar su copia local.
   devuelve las acciones al hacer clic en un título (`sidebar.toggle_section`) o soltar un lugar
   arrastrado (`sidebar.move_place`); ya no guarda nada propio.
 - `defaults/menus.toml`, menú `sidebar`: ítem «Ocultar» (`sidebar.hide_place { on = true }`).
+- Integración de la ola 4: el binario atiende `nido`/`save_places` (`places::guardar_lugares`):
+  edita en un hilo solo las líneas `hidden` de cada `[[places]]` de `config.toml` (conserva
+  comentarios; si el archivo no define lugares, agrega la lista entera; detrás de un enlace de
+  stow escribe el archivo real), y si no puede hacerlo sin riesgo, avisa.
 
 ## Por qué no se hizo ahora (W3-2)
 

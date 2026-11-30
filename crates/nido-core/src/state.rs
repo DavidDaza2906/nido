@@ -1061,11 +1061,29 @@ impl State {
                 }
                 // El `Move` de un corte: solo si terminó bien se vacía el portapapeles (y se
                 // publica el vaciado); si no, lo cortado se conserva para reintentar.
+                // Si terminó a medias, solo queda lo que falló: lo que ya se movió no existe en su
+                // origen y otro ctrl+v (o la app que pegue del portapapeles del sistema) daría
+                // «no existe». Un fallo dentro de una carpeta cortada conserva la carpeta.
+                // Cancelado no dice qué alcanzó a moverse: se conserva todo.
                 if self.clipboard.moving == Some(*job) {
-                    if matches!(result, JobResult::Done { .. }) {
-                        self.clipboard.set_files(vec![], ClipMode::Copy);
-                    } else {
-                        self.clipboard.moving = None;
+                    match result {
+                        JobResult::Done { .. } => self.clipboard.set_files(vec![], ClipMode::Copy),
+                        JobResult::Partial { failed, .. } if !failed.is_empty() => {
+                            let quedan: Vec<PathBuf> = self
+                                .clipboard
+                                .paths
+                                .iter()
+                                .filter(|p| failed.iter().any(|(f, _)| f.starts_with(p)))
+                                .cloned()
+                                .collect();
+                            if quedan.len() == self.clipboard.paths.len() {
+                                self.clipboard.moving = None;
+                            } else {
+                                let mode = self.clipboard.mode;
+                                self.clipboard.set_files(quedan, mode);
+                            }
+                        }
+                        _ => self.clipboard.moving = None,
                     }
                     out.chrome = true;
                 }

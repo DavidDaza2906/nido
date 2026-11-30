@@ -299,6 +299,30 @@ mod tests_watch_lento {
         s.handle(Command::Unwatch { loc: Location::local(&sub) }, &sink);
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(s.watched_count(), 1, "solo queda la de la carpeta base");
+        // Ir y volver muchas veces a una carpeta que no contesta no apila hilos: el `Watch`
+        // siguiente reaprovecha el `inotify_add_watch` en curso, y al final queda vigilada.
+        let ida = base.join("ida-nido-fs-lento-w41");
+        std::fs::create_dir(&ida).unwrap();
+        let hilos = || {
+            std::fs::read_dir("/proc/self/task")
+                .map(|d| {
+                    d.flatten()
+                        .filter(|t| {
+                            std::fs::read_to_string(t.path().join("comm"))
+                                .is_ok_and(|c| c.starts_with("nido-fs-addwat"))
+                        })
+                        .count()
+                })
+                .unwrap_or(0)
+        };
+        for _ in 0..20 {
+            s.handle(Command::Watch { loc: Location::local(&ida) }, &sink);
+            s.handle(Command::Unwatch { loc: Location::local(&ida) }, &sink);
+        }
+        s.handle(Command::Watch { loc: Location::local(&ida) }, &sink);
+        assert!(hilos() <= 1, "se apilaron {} hilos de inotify_add_watch", hilos());
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(s.watched_count(), 2, "la base y la de ida");
         *watch::TEST_SLOW_ADD.lock().unwrap() = None;
         s.shutdown();
         let _ = std::fs::remove_dir_all(&base);

@@ -102,6 +102,8 @@ fn texturas_de_imagenes_muertas_se_sueltan() {
         c.finish();
     }
     assert!(c.texture_bytes() <= TEXTURE_BUDGET, "{} > {TEXTURE_BUDGET}", c.texture_bytes());
+    // Se suelta solo lo necesario (las más viejas), no todo lo que no se dibujó en el cuadro.
+    assert!(c.texture_bytes() > TEXTURE_BUDGET / 2, "se soltó de más: {}", c.texture_bytes());
     let ultima = c.upload(vivas.last().expect("hay"));
     let again = c.upload(vivas.last().expect("hay"));
     assert_eq!(ultima, again, "la última sigue subida");

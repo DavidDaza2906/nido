@@ -81,15 +81,23 @@ fn codes(t: &str) -> Vec<u8> {
 /// Los shells que reciben un programa como texto con `-c`.
 const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "fish", "busybox"];
 
-/// Si el argumento `i` es texto que va a interpretar un shell: lleva espacios (solo se llega a
-/// eso con comillas, y un `Exec=sh -c "echo %f"` es la forma habitual) o sigue al `-c` de un
-/// shell. Ahí un nombre como `$(rm -rf ~).txt` se ejecutaría: se le ponen comillas de shell.
+/// Si el argumento `i` es el texto de programa de un shell: el que sigue a un `-c` (o `-ec`,
+/// `-lc`…) de un shell que aparece antes en la línea, aunque vaya detrás de un lanzador
+/// (`env FOO=1 sh -c %f`, `nice bash -c …`, `busybox sh -c …`). Ahí un nombre como
+/// `$(rm -rf ~).txt` se ejecutaría: se le ponen comillas de shell. A cualquier otro programa
+/// el archivo le llega crudo, tenga o no espacios el argumento.
 fn shell_text(tokens: &[String], i: usize) -> bool {
-    let prog = tokens.first().and_then(|p| Path::new(p).file_name()).and_then(OsStr::to_str).unwrap_or("");
-    let after_c = i > 0
-        && SHELLS.contains(&prog)
-        && tokens[i - 1].strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains('c'));
-    after_c || tokens[i].chars().any(char::is_whitespace)
+    if i < 2 {
+        return false;
+    }
+    let es_shell = |t: &String| Path::new(t).file_name().and_then(OsStr::to_str).is_some_and(|n| SHELLS.contains(&n));
+    let es_c = |t: &String| t.strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains('c'));
+    let Some(sh) = tokens[..i].iter().position(es_shell) else {
+        return false;
+    };
+    // El primer `-c` tras el shell marca el texto de programa; lo que viene después son `$0`,
+    // `$1`… (argumentos, que el shell no interpreta).
+    tokens[sh + 1..i].iter().position(es_c).is_some_and(|k| sh + 1 + k + 1 == i)
 }
 
 /// `x` entre comillas simples de shell: `it's` → `'it'\''s'`.
@@ -356,6 +364,20 @@ mod tests {
                 assert!(!canario.exists(), "{exec} {h}: se ejecutó código del nombre: {argv:?}");
             }
         }
+        // Un shell detrás de un lanzador (`env`, `nice`) también recibe el nombre entre comillas.
+        for exec in ["env FOO=1 sh -c %f", "nice -n 5 bash -c \"printf %%s %f\"", "busybox sh -c %f"] {
+            let f = tmp.join("$(touch pwned)");
+            let argv = &expand(&app(exec), std::slice::from_ref(&f))[0];
+            let _ = Command::new(&argv[0]).args(&argv[1..]).current_dir(&tmp).output();
+            assert!(!canario.exists(), "{exec}: se ejecutó código del nombre: {argv:?}");
+        }
+        // Un programa que no es un shell recibe el nombre crudo aunque el argumento tenga
+        // espacios (antes le llegaban comillas literales y una ruta que no existe).
+        let r = s(expand(&app("visor \"--open=%f now\""), &[tmp.join("a b")]));
+        assert_eq!(r[0][1], format!("--open={} now", tmp.join("a b").display()));
+        // Después del texto de programa vienen `$0`, `$1`…: argumentos, no código, van crudos.
+        let r = s(expand(&app("sh -c \"cat \\\"$1\\\"\" sh %f"), &[tmp.join("it's")]));
+        assert_eq!(r[0].last().unwrap(), &tmp.join("it's").display().to_string());
         // Fuera de un shell, no se toca: un `--file=%f` sin espacios va crudo.
         let r = s(expand(&app("ed --file=%f"), &[tmp.join("it's")]));
         assert_eq!(r[0][1], format!("--file={}", tmp.join("it's").display()));

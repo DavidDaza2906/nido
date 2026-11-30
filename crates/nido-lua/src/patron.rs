@@ -328,7 +328,9 @@ impl<'s, 'p, 'c> Matcher<'s, 'p, 'c> {
             return Err(Stop::Bad("invalid capture index"));
         }
         let (start, len) = self.caps[l as usize];
-        let len = len.max(0) as usize;
+        // Una captura de posición (`()`) mide `CAP_POSITION`: en LuaJIT su largo sin signo es
+        // enorme y la referencia nunca empareja; aquí, igual.
+        let Ok(len) = usize::try_from(len) else { return Ok(None) };
         if self.src.len() - s >= len && self.src[start..start + len] == self.src[s..s + len] {
             Ok(Some(s + len))
         } else {
@@ -492,6 +494,8 @@ mod tests {
         assert_eq!(find("]", "[]]").map(|r| r.0), Some(1));
         assert_eq!(find("^", "[^^]"), None);
         assert_eq!(find("abab", "(ab)%1"), Some((1, 4, vec!["ab".into()])));
+        // Una referencia a una captura de posición no empareja nunca (como en LuaJIT).
+        assert_eq!(find("abc", "()%1"), None);
         assert_eq!(find("a b", "%g"), Some((1, 1, vec![])));
         assert_eq!(find("aaa", "^a-$"), Some((1, 3, vec![])));
         assert_eq!(find("abc", "x*"), Some((1, 0, vec![])));

@@ -20,7 +20,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -261,34 +261,40 @@ struct Registry {
     pending: Vec<(PathBuf, Arc<Pending>)>,
 }
 
-/// Una vigilancia que se está agregando. `Unwatch` mientras tanto la quita del registro y el
-/// hilo que la agrega la suelta al terminar.
+/// Una vigilancia que se está agregando. Queda en el registro hasta que su hilo termina, aun si
+/// llega un `Unwatch` (que solo la marca como cancelada): así un `Watch` nuevo de la misma ruta
+/// la reaprovecha en vez de lanzar otro hilo, y en un montaje colgado no se apilan hilos.
 pub struct Pending {
     gate: Gate,
+    cancelled: AtomicBool,
 }
 
 /// Compuerta de un solo uso: se abre cuando termina el `inotify_add_watch`.
 #[derive(Default)]
 pub struct Gate {
-    open: AtomicBool,
+    open: Mutex<bool>,
+    cv: Condvar,
 }
 
 impl Gate {
     fn open(&self) {
-        self.open.store(true, Ordering::Release);
+        *self.open.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.cv.notify_all();
     }
 
-    /// Espera hasta `max` a que se abra (sondeando cada 50 µs: en el hilo de la UI, un sueño de
-    /// 1 ms costaba ~1 ms por cada `Watch` en discos locales). Devuelve si está abierta.
+    /// Espera hasta `max` a que se abra, dormido (sin sondear). Devuelve si está abierta.
     #[inline(never)]
     pub fn wait(&self, max: Duration) -> bool {
-        let fin = Instant::now() + max;
-        while !self.open.load(Ordering::Acquire) && Instant::now() < fin {
-            std::thread::sleep(Duration::from_micros(50));
-        }
-        self.open.load(Ordering::Acquire)
+        let g = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let (g, _) = self.cv.wait_timeout_while(g, max, |abierta| !*abierta).unwrap_or_else(|e| e.into_inner());
+        *g
     }
 }
+
+/// Cuántos `inotify_add_watch` pueden estar en curso a la vez. Solo se llega cerca en un montaje
+/// de red colgado (cada uno se queda en el kernel); pasado el tope, la carpeta se lista sin
+/// vigilar y se avisa, en vez de seguir creando hilos que no terminan.
+const MAX_EN_CURSO: usize = 16;
 
 impl Pending {
     pub fn gate(&self) -> &Gate {
@@ -348,10 +354,20 @@ impl Watcher {
     pub fn watch(&mut self, dir: &Path) {
         let pend = {
             let mut reg = lock(&self.registry);
-            if reg.by_path.contains_key(dir) || reg.pending.iter().any(|(d, _)| d == dir) {
+            if reg.by_path.contains_key(dir) {
                 return;
             }
-            let p = Arc::new(Pending { gate: Gate::default() });
+            if let Some((_, p)) = reg.pending.iter().find(|(d, _)| d == dir) {
+                // Se está agregando (quizá cancelada por un `Unwatch`): vuelve a valer.
+                p.cancelled.store(false, Ordering::Relaxed);
+                return;
+            }
+            if reg.pending.len() >= MAX_EN_CURSO {
+                drop(reg);
+                demasiadas(&self.out, dir);
+                return;
+            }
+            let p = Arc::new(Pending { gate: Gate::default(), cancelled: AtomicBool::new(false) });
             reg.pending.push((dir.to_path_buf(), p.clone()));
             p
         };
@@ -371,15 +387,21 @@ impl Watcher {
 
     /// La vigilancia en curso de `dir`, si la hay (para esperar su compuerta).
     pub fn pending(&self, dir: &Path) -> Option<Arc<Pending>> {
-        lock(&self.registry).pending.iter().find(|(d, _)| d == dir).map(|(_, p)| p.clone())
+        lock(&self.registry)
+            .pending
+            .iter()
+            .find(|(d, p)| d == dir && !p.cancelled.load(Ordering::Relaxed))
+            .map(|(_, p)| p.clone())
     }
 
     /// Deja de vigilar `dir`. Si no se vigilaba, no hace nada.
     pub fn unwatch(&mut self, dir: &Path) {
         let mut reg = lock(&self.registry);
-        // Si todavía se está agregando, el hilo que la agrega ve que ya no es la vigente y la
-        // suelta al terminar.
-        reg.pending.retain(|(d, _)| d != dir);
+        // Si todavía se está agregando, se marca: el hilo que la agrega la suelta al terminar
+        // (salvo que antes llegue otro `Watch` de la misma ruta).
+        if let Some((_, p)) = reg.pending.iter().find(|(d, _)| d == dir) {
+            p.cancelled.store(true, Ordering::Relaxed);
+        }
         let Some(wd) = reg.by_path.remove(dir) else { return };
         let id = wd.get_watch_descriptor_id();
         let empty = match reg.paths.get_mut(&id) {
@@ -399,7 +421,7 @@ impl Watcher {
     /// Cuántas rutas se vigilan (para tests).
     pub fn watched_count(&self) -> usize {
         let reg = lock(&self.registry);
-        reg.by_path.len() + reg.pending.len()
+        reg.by_path.len() + reg.pending.iter().filter(|(_, p)| !p.cancelled.load(Ordering::Relaxed)).count()
     }
 
     /// Detiene el hilo y espera a que termine.
@@ -432,10 +454,8 @@ fn add_watch(mut watches: Watches, registry: Arc<Mutex<Registry>>, out: EventSin
     }
     let r = watches.add(&dir, MASK);
     let mut reg = lock(&registry);
-    let ours = reg.pending.iter().any(|(d, p)| *d == dir && Arc::ptr_eq(p, &pend));
-    if ours {
-        reg.pending.retain(|(d, _)| *d != dir);
-    }
+    reg.pending.retain(|(_, p)| !Arc::ptr_eq(p, &pend));
+    let ours = !pend.cancelled.load(Ordering::Relaxed);
     match r {
         Ok(wd) if ours => {
             reg.paths.entry(wd.get_watch_descriptor_id()).or_default().push(dir.clone());
@@ -443,9 +463,9 @@ fn add_watch(mut watches: Watches, registry: Arc<Mutex<Registry>>, out: EventSin
         }
         Ok(wd) => {
             // Cancelada con `Unwatch` mientras se agregaba: se suelta, salvo que el mismo inodo
-            // lo vigile otra ruta o que un `Watch` nuevo de la misma ruta esté en curso (su
-            // `inotify_add_watch` devuelve este mismo descriptor: soltarlo lo dejaría muerto).
-            if !reg.paths.contains_key(&wd.get_watch_descriptor_id()) && !reg.pending.iter().any(|(d, _)| *d == dir) {
+            // lo vigile otra ruta (inotify devuelve el mismo descriptor) o que haya en curso otra
+            // vigilancia de un enlace al mismo inodo.
+            if !reg.paths.contains_key(&wd.get_watch_descriptor_id()) && reg.pending.is_empty() {
                 let _ = watches.remove(wd);
             }
         }
@@ -463,6 +483,19 @@ fn add_watch(mut watches: Watches, registry: Arc<Mutex<Registry>>, out: EventSin
 fn no_vigila(out: &EventSink, dir: &Path, e: &io::Error) {
     let level = if e.raw_os_error() == Some(libc::ENOSPC) { NoticeLevel::Warning } else { NoticeLevel::Info };
     out.send(Event::Notice { level, text: format!("no se vigilan cambios en {}: {e}", dir.display()) });
+}
+
+/// Avisa de que se llegó a [`MAX_EN_CURSO`]: casi seguro, un montaje de red que no contesta.
+#[cold]
+#[inline(never)]
+fn demasiadas(out: &EventSink, dir: &Path) {
+    out.send(Event::Notice {
+        level: NoticeLevel::Warning,
+        text: format!(
+            "no se vigilan cambios en {}: hay {MAX_EN_CURSO} vigilancias sin respuesta del sistema (¿un montaje de red colgado?)",
+            dir.display()
+        ),
+    });
 }
 
 fn wake_up(fd: RawFd) {

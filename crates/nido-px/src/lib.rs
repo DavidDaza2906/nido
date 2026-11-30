@@ -359,17 +359,26 @@ impl Canvas {
     }
 
     /// Suelta las texturas cuya imagen ya nadie tiene (no se pueden volver a pedir) y, si se
-    /// pasa de [`TEXTURE_BUDGET`], todas las que no se dibujaron en este cuadro (son copias:
-    /// si vuelven a la vista se suben otra vez desde la imagen, que guarda su propia caché LRU).
+    /// pasa de [`TEXTURE_BUDGET`], las menos usadas recientemente hasta volver a entrar, nunca
+    /// una dibujada en este cuadro (son copias: si vuelven a la vista se suben otra vez desde la
+    /// imagen). Con repintados parciales (un hover) no se tira todo lo que no se repintó.
     fn trim_textures(&mut self) {
-        let (now, over) = (self.frame, self.tex_bytes > TEXTURE_BUDGET);
-        let gone: Vec<u64> = self
-            .images
-            .iter()
-            .filter(|(_, u)| u.last != now && (over || u.src.strong_count() == 0))
-            .map(|(id, _)| *id)
-            .collect();
-        for id in gone {
+        let now = self.frame;
+        let huerfanas: Vec<u64> =
+            self.images.iter().filter(|(_, u)| u.last != now && u.src.strong_count() == 0).map(|(id, _)| *id).collect();
+        for id in huerfanas {
+            self.drop_image(id);
+        }
+        if self.tex_bytes <= TEXTURE_BUDGET {
+            return;
+        }
+        let mut viejas: Vec<(u64, u64)> =
+            self.images.iter().filter(|(_, u)| u.last != now).map(|(id, u)| (u.last, *id)).collect();
+        viejas.sort_unstable();
+        for (_, id) in viejas {
+            if self.tex_bytes <= TEXTURE_BUDGET {
+                break;
+            }
             self.drop_image(id);
         }
     }

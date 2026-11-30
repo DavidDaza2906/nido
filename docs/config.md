@@ -622,7 +622,7 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 |---|---|---|
 | `sidebar.toggle_section` | plegar o desplegar una sección | `section`, `on` (booleano opcional: `true` pliega, `false` despliega; sin él alterna) |
 | `sidebar.move_place` | cambiar el orden de un lugar (se guarda en el estado de la sesión) | `place`, `before` (opcional; sin él va al final) |
-| `sidebar.hide_place` | ocultar o mostrar un lugar. Hoy solo dura la sesión: todavía no se escribe en `config.toml` | `place`, `on` (booleano opcional; sin él alterna) |
+| `sidebar.hide_place` | ocultar o mostrar un lugar; se guarda como `hidden` en `config.toml` sin tocar el resto del archivo (si no definías lugares, se escribe la lista entera). Para volver a mostrarlo, pon `hidden = false` | `place`, `on` (booleano opcional; sin él alterna) |
 
 ### Ventana
 

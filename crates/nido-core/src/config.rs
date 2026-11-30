@@ -494,11 +494,12 @@ impl<'de> Deserialize<'de> for Menus {
                 const CAMPOS: [&str; 7] = ["file", "dir", "empty", "sidebar", "tab", "trash", "header"];
                 let mut listas: [Option<Vec<MenuItem>>; 7] = Default::default();
                 while let Some(k) = m.next_key::<String>()? {
-                    let v: Vec<MenuItem> = m.next_value()?;
-                    match CAMPOS.iter().position(|c| *c == k) {
-                        Some(i) => listas[i] = Some(v),
-                        None => return Err(serde::de::Error::unknown_field(&k, &CAMPOS)),
-                    }
+                    // La clave se mira antes de leer el valor: un error de tipeo (`heder = "x"`)
+                    // debe decir «campo desconocido», no «se esperaba una lista».
+                    let Some(i) = CAMPOS.iter().position(|c| *c == k) else {
+                        return Err(serde::de::Error::unknown_field(&k, &CAMPOS));
+                    };
+                    listas[i] = Some(m.next_value()?);
                 }
                 // Lo que no se nombra queda con el menú por defecto. Si no falta nada no se toca
                 // `DEF_MENUS`: al leer `defaults/menus.toml` esa estática se está construyendo y
@@ -672,5 +673,13 @@ mod tests {
         let c: Config = toml::from_str("[general]\nzoom = 4").unwrap();
         assert_eq!(c.general.zoom, 4);
         assert!(!c.general.show_hidden);
+    }
+
+    #[test]
+    fn menus_con_clave_mal_escrita_dicen_campo_desconocido() {
+        for t in ["heder = \"x\"\n", "[fiel]\nlabel = \"a\"\n"] {
+            let e = toml::from_str::<Menus>(t).expect_err("debe fallar").to_string();
+            assert!(e.contains("unknown field"), "{t}: {e}");
+        }
     }
 }

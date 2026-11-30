@@ -106,7 +106,11 @@ pub(crate) fn free_name(dst: &Path, is_dir: bool) -> Result<PathBuf, FsError> {
         let suffix = format!(" ({n})");
         // Un componente mide como mucho 255 bytes: si no cabe, se recorta la raíz del nombre
         // (sin partir un carácter UTF-8) y, en el caso absurdo de una extensión enorme, ésta.
-        let ext = &ext[..ext.len().min(MAX_NAME - suffix.len().min(MAX_NAME))];
+        let mut corte = ext.len().min(MAX_NAME - suffix.len().min(MAX_NAME));
+        while corte > 0 && corte < ext.len() && (ext[corte] & 0xC0) == 0x80 {
+            corte -= 1;
+        }
+        let ext = &ext[..corte];
         let room = MAX_NAME.saturating_sub(suffix.len() + ext.len());
         let mut cut = base.len().min(room);
         while cut > 0 && cut < base.len() && (base[cut] & 0xC0) == 0x80 {
@@ -227,6 +231,11 @@ mod tests {
         // Multibyte: no se parte un carácter.
         let jp = "日".repeat(85);
         assert!(free_in(d, &jp, false).len() <= 255);
+        // Una extensión multibyte que no cabe se recorta sin partir un carácter.
+        let ext_jp = format!("x.{}", "日".repeat(84));
+        let p = free_name(&d.join(&ext_jp), false).unwrap();
+        let b = p.file_name().unwrap().as_bytes();
+        assert!(b.len() <= 255 && std::str::from_utf8(b).is_ok(), "{:?}", p);
     }
 
     #[test]

@@ -870,6 +870,22 @@ mod tests {
         assert!(h.s.clipboard.paths.is_empty());
         assert!(h.s.clipboard.serial > serial);
         assert!(!h.enabled("ops.paste", &none()));
+        // Parcial de verdad: de tres cortados, uno se movió, uno falló entero y uno falló por
+        // un archivo dentro. Quedan solo los dos que fallaron (se republica).
+        let mut k = fx();
+        k.s.clipboard.set_files(vec!["/x/a".into(), "/x/b".into(), "/x/c".into()], ClipMode::Cut);
+        k.ok("ops.paste", none());
+        let job = match &k.take()[0] {
+            Command::Job { id, .. } => *id,
+            otro => panic!("{otro:?}"),
+        };
+        let serial = k.s.clipboard.serial;
+        let failed = vec![("/x/b".into(), FsError::NoSpace), ("/x/c/dentro.txt".into(), FsError::NoSpace)];
+        k.s.apply(&done(job, JobResult::Partial { created: vec!["/d/a".into()], failed }));
+        assert_eq!(k.s.clipboard.paths, vec![PathBuf::from("/x/b"), PathBuf::from("/x/c")]);
+        assert_eq!(k.s.clipboard.mode, ClipMode::Cut);
+        assert!(k.s.clipboard.serial > serial, "se publica lo que queda");
+        assert!(k.enabled("ops.paste", &none()));
         // El fin de otro trabajo no toca lo cortado.
         let mut i = fx();
         lanzar(&mut i);
