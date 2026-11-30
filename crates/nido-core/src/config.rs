@@ -177,6 +177,8 @@ pub struct General {
     pub icon_style: IconStyle,
     /// Multiplica lo que avanza la rueda del mouse o el touchpad (0.25…5).
     pub scroll_speed: f32,
+    /// Opacidad de la barra lateral (0.3…1). Con menos de 1 el compositor la desenfoca.
+    pub sidebar_opacity: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +264,7 @@ impl Default for General {
             background_opacity: 1.0,
             icon_style: IconStyle::Nido,
             scroll_speed: 1.0,
+            sidebar_opacity: 0.88,
         }
     }
 }

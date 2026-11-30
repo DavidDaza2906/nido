@@ -116,7 +116,7 @@ pub const PREVIEW_MAX: f32 = 900.0;
 pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     // Como Finder: la barra lateral va de arriba a abajo y la cabecera y el estado quedan
     // solo sobre los archivos.
-    let mut t = Tree::new(Kind::Row, Props::named("ventana").fill(Fill::Bg));
+    let mut t = Tree::new(Kind::Row, Props::named("ventana"));
     let win_root = t.root();
     let sidebar_scroll = t.add(
         win_root,
@@ -143,7 +143,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         )),
         Props::named("separador-lateral"),
     );
-    let root = t.add(win_root, Kind::Column, Props::named("principal").grow(1.0));
+    let root = t.add(win_root, Kind::Column, Props::named("principal").grow(1.0).fill(Fill::Bg));
     let header =
         t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(8.0).gap(6.0).fill(Fill::Header));
     // Con la ruta abajo (como Finder), los botones y el título ocupan toda la cabecera.

@@ -596,7 +596,9 @@ impl Inner {
     pub(crate) fn paint(&mut self, surface: SurfaceId, canvas: &mut Canvas, cx: &mut Cx) -> Vec<(i32, i32, i32, i32)> {
         match surface {
             SurfaceId::Window(_) => {
-                let bg = cx.theme.colors.bg;
+                // Sin fondo de base: cada zona pinta el suyo, y la barra lateral puede ser
+                // translúcida (el compositor desenfoca lo de atrás).
+                let bg = cx.theme.colors.bg.with_alpha(0);
                 let tip = &self.tooltip;
                 self.main.paint(canvas, cx, bg, &mut |c, cx| tip.paint(c, cx))
             }

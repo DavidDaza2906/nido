@@ -288,7 +288,11 @@ impl App {
         thumbs.enabled = loaded.config.thumbnails.enabled && opts.services == Services::All;
         let previews = Previews::new(real.then(|| cmd.clone()), real.then(|| out.clone()));
         let mut res = Res::new(
-            loaded.theme.clone().with_background_opacity(loaded.config.general.background_opacity),
+            loaded
+                .theme
+                .clone()
+                .with_background_opacity(loaded.config.general.background_opacity)
+                .with_sidebar_opacity(loaded.config.general.sidebar_opacity),
             loaded.menus.clone(),
             loaded.keymap.combined(Default::default()),
             thumbs,
@@ -922,7 +926,11 @@ impl App {
             self.loaded.config.general.sort = s.clone();
         }
         let l = &self.loaded;
-        let theme = l.theme.clone().with_background_opacity(l.config.general.background_opacity);
+        let theme = l
+            .theme
+            .clone()
+            .with_background_opacity(l.config.general.background_opacity)
+            .with_sidebar_opacity(l.config.general.sidebar_opacity);
         let layout_changed = self.state.layout != l.layout || self.res.theme != theme;
         self.state.config = l.config.clone();
         self.state.layout = l.layout.clone();
