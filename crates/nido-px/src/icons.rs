@@ -433,6 +433,8 @@ pub(crate) struct IconsInner {
     limit: usize,
     /// Color con que se tiñen las carpetas (el del tema), o `None` para dejarlas como vienen.
     folder_tint: Option<[u8; 3]>,
+    /// Usar los iconos de interfaz incluidos (Lucide) en [`get_mono`](Self::get_mono).
+    builtin: bool,
 }
 
 /// Si la clave de la caché es un icono de carpeta (`folder`, `folder-download`, el MIME).
@@ -552,6 +554,7 @@ impl IconsInner {
             tick: 0,
             limit: DEFAULT_LIMIT,
             folder_tint: None,
+            builtin: true,
         }
     }
 
@@ -560,6 +563,13 @@ impl IconsInner {
     }
 
     /// Cambia el color de las carpetas: suelta de la caché las ya teñidas.
+    pub fn set_builtin(&mut self, on: bool) {
+        if self.builtin != on {
+            self.builtin = on;
+            self.cache.retain(|(k, _), _| !k.contains('#') && !k.starts_with("lucide:"));
+        }
+    }
+
     pub fn set_folder_tint(&mut self, c: Option<[u8; 3]>) {
         if self.folder_tint != c {
             self.folder_tint = c;
@@ -679,7 +689,10 @@ impl IconsInner {
     /// Como [`get`](Self::get), pero un icono monocromo (todo gris: los de lugares de la
     /// mayoría de los temas) sale pintado de `rgb`. Los de color quedan como vienen.
     pub fn get_mono(&mut self, name: &str, px: u32, rgb: [u8; 3]) -> Option<SharedImage> {
-        let base = self.get(name, px)?;
+        let base = match crate::builtin::svg(name).filter(|_| self.builtin) {
+            Some(svg) => self.cached(&format!("lucide:{name}"), px, |_| load_svg(svg.as_bytes(), px))?,
+            None => self.get(name, px)?,
+        };
         let key = format!("{name}#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
         self.cached(&key, px, |_| Some(mono(&base, rgb).map_or(base.clone(), Arc::new)))
     }

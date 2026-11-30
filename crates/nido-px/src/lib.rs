@@ -19,6 +19,7 @@
 //! **Contrato congelado (ola 0).** W1-6 implementa el cuerpo de cada función; las firmas no
 //! cambian sin RFC.
 
+mod builtin;
 mod icons;
 mod raster;
 mod text;
@@ -204,6 +205,11 @@ impl Icons {
     /// (`image-x-generic`, `text-x-generic`). Devuelve una imagen al tamaño físico pedido.
     pub fn get(&mut self, name: &str, size_px: u32) -> Option<SharedImage> {
         self.inner.get(name, size_px)
+    }
+
+    /// Iconos de interfaz: los incluidos en nido (Lucide, `true`) o los del tema.
+    pub fn set_builtin(&mut self, on: bool) {
+        self.inner.set_builtin(on);
     }
 
     /// Un icono gris pintado de `rgb` (los de color quedan como vienen).

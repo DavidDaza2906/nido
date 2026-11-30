@@ -567,7 +567,8 @@ impl Widget for ToolButton {
         let opacity = if enabled { 1.0 } else { 0.4 };
         let side = 18.0;
         let px = (side * canvas.scale()).round() as u32;
-        let icon = self.item.icon.as_deref().and_then(|n| cx.icons.get(n, px));
+        let c = if self.hover { k.fg } else { k.fg_dim };
+        let icon = self.item.icon.as_deref().and_then(|n| cx.icons.get_mono(n, px, [c.r, c.g, c.b]));
         if let Some(img) = icon {
             let h = canvas.upload(&img);
             let r = Rect::new(bounds.x + (bounds.w - side) / 2.0, bounds.y + (bounds.h - side) / 2.0, side, side);

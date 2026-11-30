@@ -357,6 +357,7 @@ impl Ui {
         self.inner.needs_paint(surface)
     }
 }
+pub mod fileicon;
 pub mod grid;
 
 pub mod scrollbar;

@@ -1,0 +1,57 @@
+//! Iconos de interfaz incluidos en nido: [Lucide](https://lucide.dev) (ISC, ver
+//! `icons/LICENSE-lucide`), de trazo fino como los de la maqueta. Se pintan del color que
+//! se pida ([`Icons::get_mono`](crate::Icons::get_mono)); los de archivos y carpetas siguen
+//! saliendo del tema de iconos.
+
+/// El SVG de Lucide para un nombre de icono de freedesktop que usa nido.
+pub(crate) fn svg(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "window-new" => include_str!("../icons/app-window.svg"),
+        "view-sort-descending" => include_str!("../icons/arrow-down-wide-narrow.svg"),
+        "go-jump" => include_str!("../icons/arrow-right.svg"),
+        "go-up" => include_str!("../icons/arrow-up.svg"),
+        "view-sort" => include_str!("../icons/arrow-up-down.svg"),
+        "go-previous" => include_str!("../icons/chevron-left.svg"),
+        "go-next" => include_str!("../icons/chevron-right.svg"),
+        "folder-download" => include_str!("../icons/circle-arrow-down.svg"),
+        "edit-paste" => include_str!("../icons/clipboard-paste.svg"),
+        "view-split-left-right" => include_str!("../icons/columns-2.svg"),
+        "edit-copy" => include_str!("../icons/copy.svg"),
+        "drive-optical" | "media-optical" => include_str!("../icons/disc.svg"),
+        "view-more-horizontal" => include_str!("../icons/ellipsis.svg"),
+        "view-visible" => include_str!("../icons/eye.svg"),
+        "view-hidden" => include_str!("../icons/eye-off.svg"),
+        "document-properties" => include_str!("../icons/file-cog.svg"),
+        "document-new" => include_str!("../icons/file-plus.svg"),
+        "folder-documents" | "text-x-generic" => include_str!("../icons/file-text.svg"),
+        "view-filter" => include_str!("../icons/filter.svg"),
+        "folder" => include_str!("../icons/folder.svg"),
+        "document-open" => include_str!("../icons/folder-open.svg"),
+        "folder-new" => include_str!("../icons/folder-plus.svg"),
+        "network-workgroup" => include_str!("../icons/globe.svg"),
+        "drive-harddisk" | "drive-harddisk-symbolic" | "media-mount" => include_str!("../icons/hard-drive.svg"),
+        "go-home" | "user-home" => include_str!("../icons/house.svg"),
+        "folder-pictures" | "image" => include_str!("../icons/image.svg"),
+        "view-grid" | "view-list-icons" => include_str!("../icons/layout-grid.svg"),
+        "view-list" | "view-list-details" => include_str!("../icons/list.svg"),
+        "user-desktop" => include_str!("../icons/monitor.svg"),
+        "folder-music" => include_str!("../icons/music.svg"),
+        "view-preview" => include_str!("../icons/panel-left.svg"),
+        "view-sidetree" => include_str!("../icons/panel-left-open.svg"),
+        "edit-rename" => include_str!("../icons/pencil.svg"),
+        "list-add" | "tab-new" => include_str!("../icons/plus.svg"),
+        "view-refresh" => include_str!("../icons/refresh-cw.svg"),
+        "edit-select-invert" => include_str!("../icons/repeat-2.svg"),
+        "edit-cut" => include_str!("../icons/scissors.svg"),
+        "edit-find" => include_str!("../icons/search.svg"),
+        "folder-remote" | "network-server" => include_str!("../icons/server.svg"),
+        "edit-select-all" => include_str!("../icons/square-check-big.svg"),
+        "edit-select-none" => include_str!("../icons/square-dashed.svg"),
+        "edit-delete" | "user-trash" | "user-trash-empty" | "user-trash-full" => include_str!("../icons/trash-2.svg"),
+        "document-revert" | "edit-undo" => include_str!("../icons/undo-2.svg"),
+        "drive-removable-media" | "drive-removable-media-usb" | "media-flash" => include_str!("../icons/usb.svg"),
+        "folder-videos" => include_str!("../icons/video.svg"),
+        "tab-close" | "window-close" => include_str!("../icons/x.svg"),
+        _ => return None,
+    })
+}

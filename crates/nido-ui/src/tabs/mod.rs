@@ -250,7 +250,8 @@ impl TabBar {
         let Some(info) = self.tabs.get(i) else { return };
         let side = 14.0;
         let ix = cell.x + 10.0;
-        if let Some(img) = cx.icons.get("folder", (side * s).round() as u32) {
+        let a = cx.theme.colors.accent;
+        if let Some(img) = cx.icons.get_mono("folder", (side * s).round() as u32, [a.r, a.g, a.b]) {
             let h = canvas.upload(&img);
             canvas.image(&h, Rect::new(ix, cell.y + (cell.h - side) / 2.0, side, side), Filter::Smooth, 1.0);
         }

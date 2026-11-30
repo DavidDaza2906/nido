@@ -639,7 +639,8 @@ impl Menu {
             let dim = if hot && enabled { c.selection_fg.with_alpha(200) } else { c.fg_dim };
             if let Some(name) = row.icon() {
                 let px = (ICON * scale).round() as u32;
-                if let Some(img) = cx.icons.get(name, px) {
+                let ic = if hot && enabled { c.selection_fg } else { c.fg_dim };
+                if let Some(img) = cx.icons.get_mono(name, px, [ic.r, ic.g, ic.b]) {
                     let hnd = canvas.upload(&img);
                     let ir = Rect::new(r.x + pad, y + (h - ICON) / 2.0, ICON, ICON);
                     canvas.image(&hnd, ir, Filter::Smooth, if enabled { 1.0 } else { 0.4 });

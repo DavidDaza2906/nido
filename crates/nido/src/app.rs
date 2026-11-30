@@ -294,6 +294,7 @@ impl App {
             thumbs,
             previews,
         );
+        res.icons.set_builtin(loaded.config.general.icon_style == nido_core::config::IconStyle::Nido);
 
         // Plugins: solo si existe la carpeta (LuaJIT no se carga si no hay nada que correr).
         if opts.plugins
@@ -927,6 +928,7 @@ impl App {
         self.state.layout = l.layout.clone();
         self.res.theme = theme;
         self.res.icons.set_folder_tint(folder_tint(self.state.folder_color.as_deref(), &l.theme));
+        self.res.icons.set_builtin(l.config.general.icon_style == nido_core::config::IconStyle::Nido);
         self.res.menus = l.menus.clone();
         let plugins = self.res.plugins.host.as_ref().map(|h| h.keybinds()).unwrap_or_default();
         self.res.keymap = l.keymap.combined(plugins);

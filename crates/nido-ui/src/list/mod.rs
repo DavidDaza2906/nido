@@ -722,7 +722,18 @@ impl ListView {
                 if Some(ci) == name_col {
                     let ir = Rect::new(tx, r.y + (rh - m.list_icon) / 2.0, m.list_icon, m.list_icon);
                     let thumb = if wants_thumb { cx.thumbs.get(&e.path, icon_px) } else { None };
-                    let img = thumb.or_else(|| self.icon(&icon_key, icon_px, cx));
+                    let drawn =
+                        thumb.is_none() && cx.state.config.general.icon_style == nido_core::config::IconStyle::Nido;
+                    if drawn {
+                        let op = if faded { 0.5 } else { 1.0 };
+                        if e.is_dir_like() {
+                            let c = crate::fileicon::folder_color(cx);
+                            crate::fileicon::paint_folder(canvas, ir, c, op);
+                        } else {
+                            crate::fileicon::paint_page(canvas, ir, e, op, cx);
+                        }
+                    }
+                    let img = if drawn { None } else { thumb.or_else(|| self.icon(&icon_key, icon_px, cx)) };
                     if let Some(img) = img {
                         let h = canvas.upload(&img);
                         canvas.image(&h, ir, ImgFilter::Smooth, if faded { 0.5 } else { 1.0 });
