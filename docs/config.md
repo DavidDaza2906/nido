@@ -56,6 +56,7 @@ comentado** (no pisa los que ya existan); se descomenta solo lo que se quiere ca
 | `drag_other_fs` | `"move"` \| `"copy"` \| `"ask"` | `"copy"` | lo mismo hacia **otro disco** |
 | `language` | texto | `""` | idioma de la interfaz (`es`, `en`); vacío = el del sistema. **Reservada: por ahora no tiene efecto**, la interfaz está solo en español |
 | `background_opacity` | número | `1.0` | opacidad del fondo de la ventana, 0.3…1, como `background_opacity` de kitty: menos de 1 deja ver lo de atrás; el texto y los iconos siguen opacos. Va aquí y no en `theme.toml` para que matugen no la pise al regenerar el tema |
+| `file_icons` | `"nido"` \| `"theme"` | `"nido"` | iconos de archivo en la cuadrícula: `nido` dibuja una hoja con la extensión en una etiqueta de color (como la maqueta); `theme` usa los del tema de iconos. Carpetas y miniaturas no cambian |
 | `zoxide` | bool | `true` | si `zoxide` está instalado: en la barra de ruta, una palabra sin `/` sugiere las carpetas que recuerda (`nido` → `~/nido`) y Enter va a la primera, como `z nido`; cada carpeta que abres en nido se le avisa (`zoxide add`), así `cd` en la terminal también la conoce |
 
 ### `[general.sort]`

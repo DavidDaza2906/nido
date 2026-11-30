@@ -291,6 +291,55 @@ pub fn thumb_px(icon: f32, scale: f32) -> u32 {
 }
 
 /// Si vale la pena pedir miniatura de esta entrada (imágenes, video, PDF).
+/// El icono de archivo de la maqueta: una hoja blanca con la extensión en una etiqueta de
+/// color abajo (el color sale de la extensión, siempre el mismo para la misma).
+fn paint_page(canvas: &mut Canvas, ibox: Rect, e: &Entry, opacity: f32, cx: &mut Cx) {
+    let s = ibox.w;
+    let page = Rect::new(ibox.x + s * 0.22, ibox.y + s * 0.06, s * 0.56, s * 0.8);
+    let a = |v: u8| (v as f32 * opacity) as u8;
+    canvas.fill_rounded(page.translate(0.0, 1.0), s * 0.06, Color::rgba(0, 0, 0, a(70)));
+    canvas.fill_rounded(page, s * 0.06, Color::rgba(255, 255, 255, a(255)));
+    let name = e.name.to_string_lossy();
+    let ext: String = match name.rsplit_once('.') {
+        Some((stem, x)) if !stem.is_empty() && !x.is_empty() => x.chars().take(4).collect::<String>().to_uppercase(),
+        _ => return,
+    };
+    let c = badge_color(&ext);
+    let mut st = TextStyle {
+        family: "".into(),
+        size: (s * 0.125).max(7.0),
+        weight: Weight::BOLD,
+        italic: false,
+        align: Align::Center,
+        overflow: Overflow::Clip,
+        max_lines: 1,
+    };
+    st.size = st.size.min(page.w * 0.3);
+    let bw = page.w - s * 0.1;
+    let l = cx.text.layout(&ext, &st, Some(bw), canvas.scale());
+    let badge = Rect::new(page.x + s * 0.05, page.bottom() - s * 0.1 - l.size.h, bw, l.size.h + 2.0);
+    canvas.fill_rounded(badge, 2.0, c.with_alpha(a(255)));
+    canvas.text(&l, Point::new(badge.x, badge.y + 1.0), Color::rgba(255, 255, 255, a(255)));
+}
+
+fn badge_color(ext: &str) -> Color {
+    let rgb = match ext {
+        "PDF" => 0xd9534f,
+        "MD" | "TXT" | "LOG" => 0x5b6b7a,
+        "XLS" | "XLSX" | "ODS" | "CSV" => 0x2e8b57,
+        "DOC" | "DOCX" | "ODT" => 0x3b6fc4,
+        "PPT" | "PPTX" | "ODP" => 0xd9773a,
+        "RS" | "PY" | "JS" | "TS" | "C" | "H" | "GO" | "LUA" | "SH" => 0xc06a2b,
+        "FLAC" | "MP3" | "OGG" | "WAV" | "OPUS" => 0x7b5cc4,
+        "ZIP" | "TAR" | "GZ" | "XZ" | "7Z" | "ZST" | "RAR" => 0x8a6d3b,
+        _ => {
+            let h = ext.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+            [0x5b6b7a, 0x3b8f8a, 0x8a5ba6, 0xb0695a, 0x4f7fb0][(h % 5) as usize]
+        }
+    };
+    Color::rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
+}
+
 fn thumbable(e: &Entry) -> bool {
     if matches!(e.kind, EntryKind::Dir | EntryKind::Other) || e.is_dir_like() {
         return false;
@@ -873,16 +922,24 @@ impl Widget for GridView {
                 1.0
             };
             let img = if thumbable(e) { any_thumb(cx, &e.path, thumb) } else { None };
+            let page = img.is_none()
+                && !e.is_dir_like()
+                && cx.state.config.general.file_icons == nido_core::config::FileIcons::Nido;
             let img = match img {
                 Some(t) => Some(t),
+                None if page => None,
                 None => guess_mime(e).and_then(|m| cx.icons.for_mime(m, icon_px)),
             };
+            if page {
+                paint_page(canvas, ibox, e, opacity, cx);
+            }
             match img {
                 Some(im) => {
                     let h = canvas.upload(&im);
                     canvas.image(&h, ibox, ImgFilter::Smooth, opacity);
                     self.drawn.push((e.id, im));
                 }
+                None if page => {}
                 None => {
                     // Sin tema de iconos: un bloque con el color del tipo.
                     let base = if e.is_dir_like() { accent } else { dim };

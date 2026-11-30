@@ -171,6 +171,17 @@ pub struct General {
     /// Opacidad del fondo de la ventana, 0.3…1 (como `background_opacity` de kitty). Menos de
     /// 1 deja ver lo de atrás; el texto y los iconos siguen opacos.
     pub background_opacity: f32,
+    /// Iconos de archivo en la cuadrícula: `nido` (hoja con la extensión en una etiqueta de
+    /// color, como la maqueta) o `theme` (los del tema de iconos). Carpetas, imágenes y videos
+    /// no cambian.
+    pub file_icons: FileIcons,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileIcons {
+    Nido,
+    Theme,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,6 +258,7 @@ impl Default for General {
             language: String::new(),
             zoxide: true,
             background_opacity: 1.0,
+            file_icons: FileIcons::Nido,
         }
     }
 }

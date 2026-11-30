@@ -17,6 +17,7 @@ drag_other_fs = "copy"       # move | copy | ask   (arrastrar a otro disco)
 language = ""                # vacío = el del sistema
 zoxide = true                # sugerir carpetas recordadas por zoxide y avisarle las que abres
 background_opacity = 1.0     # 0.3…1, como en kitty: menos de 1 deja ver lo de atrás
+file_icons = "nido"          # nido (hoja con la extensión en color) | theme (tema de iconos)
 
 [general.sort]
 key = "name"                 # name | size | mtime | kind | extension
