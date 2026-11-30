@@ -41,11 +41,11 @@ fn lift(t: &Theme, k: f32) -> nido_px::Color {
 }
 
 pub(crate) fn header_color(t: &Theme) -> nido_px::Color {
-    lift(t, 0.035)
+    lift(t, 0.02)
 }
 
 pub(crate) fn sidebar_color(t: &Theme) -> nido_px::Color {
-    lift(t, 0.07)
+    lift(t, 0.045)
 }
 
 fn touches(clip: &Rect, damage: &[Rect]) -> bool {
