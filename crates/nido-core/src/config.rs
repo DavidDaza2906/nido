@@ -168,6 +168,9 @@ pub struct General {
     /// Usar zoxide (si está instalado): la barra de ruta sugiere las carpetas que recuerda y
     /// las carpetas que se abren en nido se le avisan.
     pub zoxide: bool,
+    /// Opacidad del fondo de la ventana, 0.3…1 (como `background_opacity` de kitty). Menos de
+    /// 1 deja ver lo de atrás; el texto y los iconos siguen opacos.
+    pub background_opacity: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +246,7 @@ impl Default for General {
             drag_other_fs: DragDefault::Copy,
             language: String::new(),
             zoxide: true,
+            background_opacity: 1.0,
         }
     }
 }
@@ -263,7 +267,7 @@ impl Default for Thumbnails {
 
 field_defaults!(dl, DEF_LAYOUT: Layout {
     sidebar: bool, sidebar_width: f32, info_panel: bool, preview_panel: bool, preview_width: f32,
-    pathbar: PathbarMode, statusbar: bool, tabs: TabsMode, list_columns: Vec<ColumnSpec>, toolbar: Vec<ToolbarItem>,
+    pathbar: PathbarMode, pathbar_position: PathbarPosition, statusbar: bool, tabs: TabsMode, list_columns: Vec<ColumnSpec>, toolbar: Vec<ToolbarItem>,
 });
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -281,6 +285,9 @@ pub struct Layout {
     pub preview_width: f32,
     #[serde(default = "dl::pathbar")]
     pub pathbar: PathbarMode,
+    /// Dónde va la barra de ruta: abajo junto al estado (como Finder) o arriba.
+    #[serde(default = "dl::pathbar_position")]
+    pub pathbar_position: PathbarPosition,
     #[serde(default = "dl::statusbar")]
     pub statusbar: bool,
     #[serde(default = "dl::tabs")]
@@ -300,6 +307,15 @@ pub enum PathbarMode {
     Crumbs,
     /// Siempre como campo de texto.
     Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PathbarPosition {
+    /// En la cabecera, al lado de los botones.
+    Top,
+    /// Abajo, en la barra de estado; arriba queda el título de la carpeta.
+    Bottom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -647,7 +663,7 @@ mod tests {
         for a in m.actions() {
             assert!(known(a), "menus.toml usa una acción que no existe: {a}");
         }
-        for t in &l.toolbar {
+        for t in l.toolbar.iter().filter(|t| !matches!(t.action.as_str(), "ui.title" | "ui.spacer")) {
             assert!(known(&t.action), "layout.toml usa una acción que no existe: {}", t.action);
         }
     }

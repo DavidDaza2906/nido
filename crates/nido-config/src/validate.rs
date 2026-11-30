@@ -201,7 +201,8 @@ pub(crate) fn layout(src: &mut Source) -> Result<Layout, Vec<ConfigProblem>> {
         }
     }
     for t in &l.toolbar {
-        if !known_action(t.action.as_str()) {
+        // `ui.title` y `ui.spacer` no son acciones: el título de la carpeta y un hueco.
+        if !matches!(t.action.as_str(), "ui.title" | "ui.spacer") && !known_action(t.action.as_str()) {
             let q = format!("\"{}\"", t.action);
             errs.push(
                 src.problem(src.find(&q), format!("acción desconocida en la barra de herramientas: {}", t.action)),

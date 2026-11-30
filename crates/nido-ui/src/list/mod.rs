@@ -688,19 +688,20 @@ impl ListView {
             let r = self.row_rect_at(i, bounds);
             let selected = pane.selection.ids.contains(&e.id);
             let is_cursor = pane.cursor == Some(e.id);
-            if i % 2 == 1 {
-                canvas.fill_rect(r, stripe);
-            }
             let pill = Rect::new(r.x + 4.0, r.y + 1.0, (r.w - 8.0).max(0.0), r.h - 2.0);
+            if i % 2 == 1 {
+                canvas.fill_rounded(pill, m.radius_small, stripe);
+            }
+            // Como en Finder: la fila elegida va en una pastilla del acento.
             if selected {
-                canvas.fill_rounded(pill, m.radius_small, k.selection);
+                canvas.fill_rounded(pill, m.radius_small, k.accent);
             } else if self.hover == Some(i) {
                 canvas.fill_rounded(pill, m.radius_small, k.hover);
             }
-            if is_cursor {
+            if is_cursor && !selected {
                 canvas.stroke_rounded(pill, m.radius_small, m.border_width.max(1.0), k.accent);
             }
-            let (fg, dim) = if selected { (k.selection_fg, k.selection_fg) } else { (k.fg, k.fg_dim) };
+            let (fg, dim) = if selected { (k.accent_fg, k.accent_fg) } else { (k.fg, k.fg_dim) };
             let faded = cutting && clip.paths.contains(&e.path);
             let name_fg = if faded {
                 th.dimmed(fg)

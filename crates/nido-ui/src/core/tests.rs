@@ -844,3 +844,28 @@ fn la_previa_sigue_al_panel_con_foco() {
     let dmg = ui.pending_damage();
     assert!(dmg.iter().any(|r| r.intersects(&preview)), "la previa no se dañó: {dmg:?}");
 }
+
+#[test]
+fn ruta_abajo_con_el_estado_y_se_mueve_en_vivo() {
+    use nido_core::config::PathbarPosition;
+    let mut kit = Kit::new();
+    kit.state.layout.pathbar_position = PathbarPosition::Bottom;
+    let mut ui = new_ui(&mut kit, 1280.0, 800.0);
+    sync(&mut ui, &mut kit);
+    let path = ui.slot(Slot::PathBar);
+    let status = ui.slot(Slot::StatusBar);
+    let row = ui.slots().status_row;
+    assert_eq!(ui.tree().get(path).unwrap().parent(), Some(row));
+    let (p, s) = (bounds(&mut ui, &mut kit, path), bounds(&mut ui, &mut kit, status));
+    // La ruta a la izquierda ocupa lo que sobra; el estado, a la derecha, con alto de verdad.
+    assert!(p.y > 700.0 && p.h > 20.0 && p.w > 900.0, "{p:?}");
+    assert!(s.h > 20.0 && (s.right() - 1280.0).abs() < 4.0 && s.x > p.right(), "{s:?}");
+
+    // Arriba otra vez, sin reiniciar.
+    kit.state.layout.pathbar_position = PathbarPosition::Top;
+    sync(&mut ui, &mut kit);
+    assert_eq!(ui.tree().get(path).unwrap().parent(), Some(ui.slots().header));
+    let (p, s) = (bounds(&mut ui, &mut kit, path), bounds(&mut ui, &mut kit, status));
+    assert!(p.y < 45.0, "{p:?}");
+    assert!(rect_eq(s, Rect::new(0.0, 774.0, 1280.0, 26.0)), "{s:?}");
+}

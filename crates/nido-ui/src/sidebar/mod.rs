@@ -520,7 +520,9 @@ impl Sidebar {
     fn row_icon(cx: &mut Cx, canvas: &mut Canvas, names: &[&str], dst: Rect) {
         let s = canvas.scale();
         for n in names {
-            if let Some(img) = cx.icons.get(n, (ICON * s).round() as u32) {
+            // Los iconos de lugares toman el acento del tema (matugen), como en la maqueta.
+            let a = cx.theme.colors.accent;
+            if let Some(img) = cx.icons.get_mono(n, (ICON * s).round() as u32, [a.r, a.g, a.b]) {
                 let h = canvas.upload(&img);
                 canvas.image(&h, dst, Filter::Smooth, 1.0);
                 return;
@@ -579,7 +581,7 @@ impl Widget for Sidebar {
                     let selected = place_is_here(&p.path, &here);
                     let is_trash = p.path == "trash:" || p.path == "trash:///";
                     if selected {
-                        canvas.fill_rounded(r, radius, k.selection);
+                        canvas.fill_rounded(r, radius, k.accent.with_alpha(56));
                     } else if hovered && dragged.is_none() {
                         canvas.fill_rounded(r, radius, k.hover);
                     }
@@ -589,13 +591,7 @@ impl Widget for Sidebar {
                     let names: &[&str] = if is_trash { if full { &trash } else { &empty } } else { &icon };
                     Self::row_icon(cx, canvas, names, Rect::new(r.x + 8.0, r.y + (rh - ICON) / 2.0, ICON, ICON));
                     let is_dragged = dragged == Some(Target::Row(i));
-                    let color = if selected {
-                        k.selection_fg
-                    } else if is_dragged {
-                        k.fg_dim
-                    } else {
-                        k.fg
-                    };
+                    let color = if is_dragged { k.fg_dim } else { k.fg };
                     let l = cx.text.layout(&p.label, &normal, Some(r.w - 40.0), s);
                     canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), color);
                 }
@@ -603,7 +599,7 @@ impl Widget for Sidebar {
                     let Some(d) = cx.state.devices.iter().find(|d| d.id == id) else { continue };
                     let selected = device_is_here(d, &here);
                     if selected {
-                        canvas.fill_rounded(r, radius, k.selection);
+                        canvas.fill_rounded(r, radius, k.accent.with_alpha(56));
                     } else if hovered {
                         canvas.fill_rounded(r, radius, k.hover);
                     }
@@ -616,13 +612,7 @@ impl Widget for Sidebar {
                     let button = self.button_rect(i, b);
                     let tw = r.w - 40.0 - if button.is_some() { BUTTON + 4.0 } else { 0.0 };
                     let mounted = d.mount.is_some();
-                    let color = if selected {
-                        k.selection_fg
-                    } else if mounted {
-                        k.fg
-                    } else {
-                        k.fg_dim
-                    };
+                    let color = if selected || mounted { k.fg } else { k.fg_dim };
                     // Un servidor con nombre propio («Cambiar nombre») lo muestra en vez del suyo.
                     let label = d.url.as_ref().and_then(|u| cx.state.config.server_names.get(u)).unwrap_or(&d.label);
                     let l = cx.text.layout(label, &normal, Some(tw), s);
@@ -631,7 +621,7 @@ impl Widget for Sidebar {
                         canvas.text(&l, Point::new(r.x + 32.0, r.y + 5.0), color);
                         let txt = format!("{} libres", human_size(free));
                         let sl = cx.text.layout(&txt, &small, Some(tw), s);
-                        let dim = if selected { k.selection_fg } else { k.fg_dim };
+                        let dim = k.fg_dim;
                         canvas.text(&sl, Point::new(r.x + 32.0, r.y + 6.0 + l.size.h), dim);
                         let track = Rect::new(r.x + 32.0, r.bottom() - 8.0, (r.w - 40.0).max(0.0), 3.0);
                         canvas.fill_rounded(track, 1.5, k.border);

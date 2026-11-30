@@ -27,7 +27,7 @@ use super::tree::{
 };
 use crate::{Constraints, Cx, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId, ActionQuery, Query};
-use nido_core::config::{Layout, ToolbarItem};
+use nido_core::config::{Layout, PathbarPosition, ToolbarItem};
 use nido_core::geom::{Point, Rect, Size};
 use nido_core::ids::EntryId;
 use nido_core::input::{Button, HitTarget, PointerKind, UiEvent};
@@ -77,6 +77,8 @@ pub struct Slots {
     pub preview_splitter: NodeId,
     pub preview: NodeId,
     pub status_rule: NodeId,
+    /// La fila de abajo: la barra de estado y, con `pathbar_position = "bottom"`, la ruta.
+    pub status_row: NodeId,
     pub statusbar: NodeId,
 }
 
@@ -98,6 +100,12 @@ impl Slots {
 pub const HEADER_H: f32 = 44.0;
 pub const TABS_H: f32 = 34.0;
 pub const STATUS_H: f32 = 26.0;
+/// Alto de la fila de abajo cuando también lleva la barra de ruta.
+pub const STATUS_H_PATH: f32 = 34.0;
+/// Alto de la barra de ruta.
+const PATH_H: f32 = 28.0;
+/// Ancho del texto de estado cuando comparte la fila con la ruta.
+const STATUS_W: f32 = 260.0;
 pub const SIDEBAR_MIN: f32 = 120.0;
 pub const SIDEBAR_MAX: f32 = 480.0;
 pub const PREVIEW_MIN: f32 = 160.0;
@@ -110,12 +118,20 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     let root = t.root();
     let header =
         t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(6.0).gap(6.0).fill(Fill::Surface));
-    let toolbar = t.add(header, Kind::Row, Props::named("herramientas").gap(2.0).align(Align::Center));
-    let pathbar = t.leaf(
+    // Con la ruta abajo (como Finder), los botones y el título ocupan toda la cabecera.
+    let bottom = layout.pathbar_position == PathbarPosition::Bottom;
+    let toolbar = t.add(
         header,
-        Box::new(Placeholder::new(PlaceholderKind::PathBar)),
-        Props::named("ruta").grow(1.0).height(32.0).align(Align::Center).zone(HitTarget::PathBar).watch(Watch::Path),
+        Kind::Row,
+        Props::named("herramientas").gap(2.0).align(Align::Center).grow(if bottom { 1.0 } else { 0.0 }),
     );
+    let path_props =
+        Props::named("ruta").grow(1.0).height(PATH_H).align(Align::Center).zone(HitTarget::PathBar).watch(Watch::Path);
+    let mut pathbar = if bottom {
+        root
+    } else {
+        t.leaf(header, Box::new(Placeholder::new(PlaceholderKind::PathBar)), path_props.clone())
+    };
     let header_rule = t.leaf(root, Box::new(Rule), Props::named("raya-cabecera").height(1.0));
     let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0));
     let sidebar_scroll = t.add(
@@ -194,10 +210,23 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         Props::named("separador-previa"),
     );
     let status_rule = t.leaf(root, Box::new(Rule), Props::named("raya-estado").height(1.0));
-    let statusbar = t.leaf(
+    let status_row = t.add(
         root,
+        Kind::Row,
+        Props::named("estado-fila")
+            .height(if bottom { STATUS_H_PATH } else { STATUS_H })
+            .fill(Fill::Surface)
+            .padding(if bottom { 3.0 } else { 0.0 })
+            .gap(6.0),
+    );
+    if bottom {
+        pathbar = t.leaf(status_row, Box::new(Placeholder::new(PlaceholderKind::PathBar)), path_props);
+    }
+    let status_props = Props::named("estado").watch(Watch::Status).align(Align::Center);
+    let statusbar = t.leaf(
+        status_row,
         Box::new(Placeholder::new(PlaceholderKind::Status)),
-        Props::named("estado").height(STATUS_H).fill(Fill::Surface).watch(Watch::Status),
+        if bottom { status_props.width(STATUS_W).height(PATH_H) } else { status_props.grow(1.0).height(STATUS_H) },
     );
     let slots = Slots {
         header,
@@ -217,9 +246,33 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         preview_splitter,
         preview,
         status_rule,
+        status_row,
         statusbar,
     };
     (t, slots)
+}
+
+/// Pone la barra de ruta arriba (en la cabecera) o abajo (con el estado) y ajusta lo que
+/// cambia con eso. Devuelve si movió algo.
+pub(crate) fn place_pathbar(t: &mut Tree, s: &Slots, bottom: bool) -> bool {
+    let (parent, index) = if bottom { (s.status_row, 0) } else { (s.header, 1) };
+    if t.get(s.pathbar).and_then(|n| n.parent()) == Some(parent) {
+        return false;
+    }
+    t.move_to(s.pathbar, parent, index);
+    if let Some(p) = t.props_mut(s.toolbar) {
+        p.grow = if bottom { 1.0 } else { 0.0 };
+    }
+    if let Some(p) = t.props_mut(s.status_row) {
+        p.height = Some(if bottom { STATUS_H_PATH } else { STATUS_H });
+        p.padding = if bottom { 3.0 } else { 0.0 };
+    }
+    if let Some(p) = t.props_mut(s.statusbar) {
+        p.width = bottom.then_some(STATUS_W);
+        p.height = Some(if bottom { PATH_H } else { STATUS_H });
+        p.grow = if bottom { 0.0 } else { 1.0 };
+    }
+    true
 }
 
 /// Agrega un nodo a `parent` justo antes de `before`.
@@ -240,6 +293,17 @@ pub(crate) fn fill_toolbar(t: &mut Tree, toolbar: NodeId, items: &[ToolbarItem],
         t.remove(c);
     }
     for (i, it) in items.iter().enumerate() {
+        match it.action.as_str() {
+            "ui.title" => {
+                t.leaf(toolbar, Box::new(Title), Props::named("titulo").grow(1.0).height(32.0).watch(Watch::Path));
+                continue;
+            }
+            "ui.spacer" => {
+                t.leaf(toolbar, Box::new(Spacer), Props::named("hueco").grow(1.0));
+                continue;
+            }
+            _ => {}
+        }
         let title = actions
             .info(&it.action)
             .map(|a| a.title)
@@ -312,6 +376,42 @@ impl Widget for Rule {
     fn paint(&mut self, canvas: &mut Canvas, bounds: Rect, cx: &mut Cx) {
         canvas.fill_rect(bounds, cx.theme.colors.border);
     }
+
+    fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
+        Response::default()
+    }
+}
+
+/// El nombre de la carpeta actual, en negrita (`ui.title` en la barra de herramientas).
+pub struct Title;
+
+impl Widget for Title {
+    fn layout(&mut self, c: Constraints, _cx: &mut Cx) -> Size {
+        c.clamp(Size::new(c.max.w.min(1e6), 32.0))
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
+        let Some(win) = cx.state.window(cx.window) else { return };
+        let txt = short_label(&win.pane().location);
+        let st = text_style(cx.theme.font.size + 2.0, Weight::BOLD);
+        let l = cx.text.layout(&txt, &st, Some((b.w - 20.0).max(1.0)), canvas.scale());
+        canvas.text(&l, Point::new(b.x + 10.0, b.y + (b.h - l.size.h) / 2.0), cx.theme.colors.fg);
+    }
+
+    fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
+        Response::default()
+    }
+}
+
+/// Un hueco que ocupa lo que sobra (`ui.spacer`).
+pub struct Spacer;
+
+impl Widget for Spacer {
+    fn layout(&mut self, c: Constraints, _cx: &mut Cx) -> Size {
+        c.clamp(Size::new(c.max.w.min(1e6), 1.0))
+    }
+
+    fn paint(&mut self, _canvas: &mut Canvas, _bounds: Rect, _cx: &mut Cx) {}
 
     fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
         Response::default()
@@ -606,9 +706,19 @@ impl Widget for Placeholder {
                 if sel > 0 {
                     txt.push_str(&format!(" · {sel} seleccionados"));
                 }
+                let jobs = cx.state.jobs.len();
+                if cx.state.layout.pathbar_position == PathbarPosition::Bottom {
+                    // Comparte la fila con la ruta: todo junto, pegado a la derecha.
+                    if jobs > 0 {
+                        txt.push_str(&format!(" · {jobs} trabajos"));
+                    }
+                    let l = cx.text.layout(&txt, &small, Some(b.w - 12.0), s);
+                    let c = if jobs > 0 { k.accent } else { k.fg_dim };
+                    canvas.text(&l, Point::new(b.right() - l.size.w - 8.0, b.y + (b.h - l.size.h) / 2.0), c);
+                    return;
+                }
                 let l = cx.text.layout(&txt, &small, Some(b.w - 24.0), s);
                 canvas.text(&l, Point::new(b.x + 12.0, b.y + (b.h - l.size.h) / 2.0), k.fg_dim);
-                let jobs = cx.state.jobs.len();
                 if jobs > 0 {
                     let t = format!("{jobs} trabajos en curso");
                     let l = cx.text.layout(&t, &small, Some(200.0), s);

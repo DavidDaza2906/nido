@@ -156,7 +156,7 @@ mod tests {
             assert!(existe(a), "menus.toml usa una acción sin registrar: {a}");
         }
         let layout = nido_core::config::Layout::default();
-        for t in &layout.toolbar {
+        for t in layout.toolbar.iter().filter(|t| !matches!(t.action.as_str(), "ui.title" | "ui.spacer")) {
             assert!(existe(&t.action), "layout.toml usa una acción sin registrar: {}", t.action);
         }
     }

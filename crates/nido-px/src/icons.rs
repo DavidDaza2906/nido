@@ -482,6 +482,22 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
 /// Tiñe un icono de carpeta con `tint`: las partes de color toman el tono del tema y se corren
 /// en saturación y luz lo mismo que su color medio (las sombras y brillos se conservan); lo
 /// gris o blanco (los símbolos de Descargas, Música…) queda igual.
+/// Pinta de `rgb` un icono gris conservando su alfa. `None` si tiene color propio.
+pub(crate) fn mono(img: &nido_core::image::Rgba, rgb: [u8; 3]) -> Option<nido_core::image::Rgba> {
+    let colored = img.data.chunks_exact(4).any(|p| {
+        let (_, s, _) = rgb_to_hsl(p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0);
+        p[3] > 64 && s > 0.2
+    });
+    if colored {
+        return None;
+    }
+    let mut data = img.data.clone();
+    for p in data.chunks_exact_mut(4) {
+        p[..3].copy_from_slice(&rgb);
+    }
+    nido_core::image::Rgba::new(img.width, img.height, data)
+}
+
 pub(crate) fn tint(img: &nido_core::image::Rgba, tint: [u8; 3]) -> Option<nido_core::image::Rgba> {
     let (th, ts, tl) = rgb_to_hsl(tint[0] as f32 / 255.0, tint[1] as f32 / 255.0, tint[2] as f32 / 255.0);
     let (mut ss, mut sl, mut n) = (0.0f32, 0.0f32, 0.0f32);
@@ -658,6 +674,14 @@ impl IconsInner {
         }
         self.cache.insert((Box::from(key), px), (img.clone(), tick));
         img
+    }
+
+    /// Como [`get`](Self::get), pero un icono monocromo (todo gris: los de lugares de la
+    /// mayoría de los temas) sale pintado de `rgb`. Los de color quedan como vienen.
+    pub fn get_mono(&mut self, name: &str, px: u32, rgb: [u8; 3]) -> Option<SharedImage> {
+        let base = self.get(name, px)?;
+        let key = format!("{name}#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+        self.cached(&key, px, |_| Some(mono(&base, rgb).map_or(base.clone(), Arc::new)))
     }
 
     pub fn get(&mut self, name: &str, px: u32) -> Option<SharedImage> {

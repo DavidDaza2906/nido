@@ -424,6 +424,24 @@ impl Tree {
         self.add(parent, Kind::Leaf(w), props)
     }
 
+    /// Cuelga `id` (con todo lo suyo) de `parent`, en la posición `index` entre sus hijos.
+    pub fn move_to(&mut self, id: NodeId, parent: NodeId, index: usize) {
+        if id == self.root || self.get(parent).is_none() {
+            return;
+        }
+        let Some(old) = self.get(id).map(|n| n.parent) else { return };
+        if let Some(p) = old.and_then(|p| self.get_mut(p)) {
+            p.children.retain(|c| *c != id);
+        }
+        if let Some(n) = self.get_mut(id) {
+            n.parent = Some(parent);
+        }
+        if let Some(p) = self.get_mut(parent) {
+            let i = index.min(p.children.len());
+            p.children.insert(i, id);
+        }
+    }
+
     /// Quita un nodo y todo lo que cuelga de él. La raíz no se puede quitar.
     pub fn remove(&mut self, id: NodeId) {
         if id == self.root {

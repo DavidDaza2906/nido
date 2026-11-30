@@ -247,6 +247,23 @@ impl Theme {
         Ok(toml::from_str(s)?)
     }
 
+    /// El tema con los fondos (`bg`, `surface`, `surface_alt`) a esta opacidad (0.3…1).
+    ///
+    /// Cada zona de la ventana es fondo sobre fondo tres veces (la raíz, el contenedor y el
+    /// widget), así que cada capa lleva `1 - (1 - o)^(1/3)`: las tres juntas dan `o`.
+    pub fn with_background_opacity(mut self, o: f32) -> Theme {
+        let o = if o.is_finite() { o.clamp(0.3, 1.0) } else { 1.0 };
+        if o >= 1.0 {
+            return self;
+        }
+        let layer = 1.0 - (1.0 - o).cbrt();
+        let c = &mut self.colors;
+        for col in [&mut c.bg, &mut c.surface, &mut c.surface_alt] {
+            *col = col.with_alpha((col.a as f32 * layer).round() as u8);
+        }
+        self
+    }
+
     /// Lado del icono de la cuadrícula para un zoom (se recorta a 0…4).
     pub fn grid_icon(&self, zoom: u8) -> f32 {
         self.metrics.grid_icon[(zoom as usize).min(4)]

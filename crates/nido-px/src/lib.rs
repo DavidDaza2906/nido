@@ -105,6 +105,14 @@ impl TextLayout {
         self.inner.downcast_ref::<text::LayoutData>().map_or(0.0, |d| d.x_for_index(byte))
     }
 
+    /// La caja que ocupan las letras (x0, y0, x1, y1) en coordenadas lógicas relativas al
+    /// layout, con un poco de aire a los lados. `None` si no hay glifos.
+    pub fn ink(&self) -> Option<(f32, f32, f32, f32)> {
+        let d = self.inner.downcast_ref::<text::LayoutData>()?;
+        let (x0, y0, x1, y1) = d.ink;
+        (x1 > x0).then(|| (x0 / d.scale, y0 / d.scale, x1 / d.scale, y1 / d.scale))
+    }
+
     /// Lo inverso: x lógico → índice de byte más cercano.
     pub fn index_for_x(&self, x: f32) -> usize {
         self.inner.downcast_ref::<text::LayoutData>().map_or(0, |d| d.index_for_x(x))
@@ -196,6 +204,11 @@ impl Icons {
     /// (`image-x-generic`, `text-x-generic`). Devuelve una imagen al tamaño físico pedido.
     pub fn get(&mut self, name: &str, size_px: u32) -> Option<SharedImage> {
         self.inner.get(name, size_px)
+    }
+
+    /// Un icono gris pintado de `rgb` (los de color quedan como vienen).
+    pub fn get_mono(&mut self, name: &str, size_px: u32, rgb: [u8; 3]) -> Option<SharedImage> {
+        self.inner.get_mono(name, size_px, rgb)
     }
 
     /// Tiñe los iconos de carpeta con este color (el del tema), o los deja como vienen (`None`).

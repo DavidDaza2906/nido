@@ -104,7 +104,18 @@ pub fn fill(p: &mut Pane, base: u64) {
 impl Kit {
     pub fn new() -> Kit {
         let theme = Theme::default();
-        let mut state = State::new(Location::local("/home/nido"), Config::default(), Layout::default());
+        // Las pruebas del esqueleto miden la disposición clásica: ruta arriba y cinco botones.
+        let mut layout = Layout { pathbar_position: nido_core::config::PathbarPosition::Top, ..Layout::default() };
+        layout.toolbar = ["nav.back", "nav.forward", "nav.up", "view.toggle_mode", "pane.toggle_split"]
+            .into_iter()
+            .map(|a| nido_core::config::ToolbarItem {
+                action: nido_core::action::ActionId::owned(a),
+                args: Default::default(),
+                icon: None,
+                label: None,
+            })
+            .collect();
+        let mut state = State::new(Location::local("/home/nido"), Config::default(), layout);
         fill(state.windows[0].pane_mut(), 1);
         let f: KeymapFile = toml::from_str(nido_core::config::DEFAULT_KEYMAP).expect("keymap por defecto");
         let (keymap, errs) = Keymap::resolve(&f);

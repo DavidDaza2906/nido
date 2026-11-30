@@ -20,8 +20,8 @@ success = "#9fd49b"
 shadow = "#00000066"
 
 [metrics]
-radius = 8.0                # bordes redondeados de paneles y botones
-radius_small = 4.0          # elementos de lista
+radius = 10.0               # bordes redondeados de paneles y botones
+radius_small = 6.0          # elementos de lista
 padding = 8.0
 gap = 6.0
 row_height = 28.0           # vista de lista
@@ -32,7 +32,7 @@ list_icon = 20.0
 border_width = 1.0
 
 [font]
-family = "sans-serif"       # cualquier familia de fontconfig
+family = "Noto Sans"         # cualquier familia de fontconfig
 size = 13.0
 size_small = 11.0
 monospace = "monospace"

@@ -838,9 +838,9 @@ impl Widget for GridView {
 
         canvas.clip_push(bounds, 0.0);
         let col = &cx.theme.colors;
-        let (sel_bg, sel_fg, fg, hover_bg, accent, dim) =
-            (col.selection, col.selection_fg, col.fg, col.hover, col.accent, col.fg_dim);
+        let (sel_bg, fg, hover_bg, accent, dim) = (col.selection, col.fg, col.hover, col.accent, col.fg_dim);
         let radius = cx.theme.metrics.radius;
+        let (radius_small, accent_fg) = (cx.theme.metrics.radius_small, col.accent_fg);
         self.drawn.clear();
         let clip = &state.clipboard;
         let cutting = clip.mode == nido_core::state::ClipMode::Cut && !clip.paths.is_empty();
@@ -849,18 +849,19 @@ impl Widget for GridView {
             let cell = g.cell(i).translate(bounds.x, bounds.y - scroll);
             let selected = pane.selection.ids.contains(&e.id);
             let is_cursor = pane.cursor == Some(e.id);
-            let inner = cell.inset(1.0);
-            if selected {
-                canvas.fill_rounded(inner, radius, sel_bg);
-            } else if self.hover == Some(i) {
-                canvas.fill_rounded(inner, radius, hover_bg);
-            }
-            if is_cursor {
-                canvas.stroke_rounded(inner, radius, 1.5, accent);
-            }
-
             // Icono o miniatura.
             let ibox = Rect::new(cell.x + (cell.w - g.icon) / 2.0, cell.y + CELL_PAD, g.icon, g.icon);
+            // Como en Finder: lo seleccionado lleva un halo suave tras el icono y el nombre en
+            // una pastilla del acento; el hover, solo el halo.
+            let halo = ibox.inset(-CELL_PAD * 0.75);
+            if selected {
+                canvas.fill_rounded(halo, radius, sel_bg.with_alpha(sel_bg.a / 2));
+            } else if self.hover == Some(i) {
+                canvas.fill_rounded(halo, radius, hover_bg);
+            }
+            if is_cursor && !selected {
+                canvas.stroke_rounded(halo, radius, 1.5, accent);
+            }
             // Lo cortado (ctrl+x) se ve atenuado hasta que se pega.
             let cut = cutting && clip.paths.contains(&e.path);
             let opacity = if cut {
@@ -900,7 +901,11 @@ impl Widget for GridView {
             let t = self.text_for(e, &style, text_w, scale, cx);
             let tx = cell.x + (cell.w - text_w) / 2.0;
             let ty = ibox.bottom() + ICON_GAP;
-            let c: Color = if selected { sel_fg } else { fg };
+            if selected && let Some((x0, _, x1, _)) = t.ink() {
+                let pill = Rect::new(tx + x0, ty - 1.0, x1 - x0, t.size.h + 2.0);
+                canvas.fill_rounded(pill, radius_small.min(pill.h / 2.0), accent);
+            }
+            let c: Color = if selected { accent_fg } else { fg };
             let c = if cut { cx.theme.dimmed(c) } else { c };
             canvas.text(&t, Point::new(tx, ty), c);
         }

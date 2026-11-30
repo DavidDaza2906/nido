@@ -413,6 +413,8 @@ impl Inner {
         let mut changed = false;
         {
             let t = &mut self.main.tree;
+            changed |=
+                skeleton::place_pathbar(t, &s, lay.pathbar_position == nido_core::config::PathbarPosition::Bottom);
             let mut hide = |t: &mut Tree, id: NodeId, h: bool| {
                 if let Some(p) = t.props_mut(id)
                     && p.hidden != h
@@ -434,6 +436,9 @@ impl Inner {
             hide(t, s.pane_splitter, !split);
             hide(t, s.preview, !lay.preview_panel);
             hide(t, s.preview_splitter, !lay.preview_panel);
+            // Con la ruta abajo, sin barra de estado queda la fila solo con la ruta.
+            let path_below = lay.pathbar_position == nido_core::config::PathbarPosition::Bottom;
+            hide(t, s.status_row, !lay.statusbar && !path_below);
             hide(t, s.statusbar, !lay.statusbar);
             hide(t, s.status_rule, !lay.statusbar);
             hide(t, s.toolbar, lay.toolbar.is_empty());

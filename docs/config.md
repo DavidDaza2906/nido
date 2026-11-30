@@ -55,6 +55,7 @@ comentado** (no pisa los que ya existan); se descomenta solo lo que se quiere ca
 | `drag_same_fs` | `"move"` \| `"copy"` \| `"ask"` | `"move"` | qué hace arrastrar y soltar entre carpetas del **mismo disco** |
 | `drag_other_fs` | `"move"` \| `"copy"` \| `"ask"` | `"copy"` | lo mismo hacia **otro disco** |
 | `language` | texto | `""` | idioma de la interfaz (`es`, `en`); vacío = el del sistema. **Reservada: por ahora no tiene efecto**, la interfaz está solo en español |
+| `background_opacity` | número | `1.0` | opacidad del fondo de la ventana, 0.3…1, como `background_opacity` de kitty: menos de 1 deja ver lo de atrás; el texto y los iconos siguen opacos. Va aquí y no en `theme.toml` para que matugen no la pise al regenerar el tema |
 | `zoxide` | bool | `true` | si `zoxide` está instalado: en la barra de ruta, una palabra sin `/` sugiere las carpetas que recuerda (`nido` → `~/nido`) y Enter va a la primera, como `z nido`; cada carpeta que abres en nido se le avisa (`zoxide add`), así `cd` en la terminal también la conoce |
 
 ### `[general.sort]`
@@ -317,17 +318,21 @@ mouse.
 | `preview_panel` | booleano | `false` | panel de vista previa |
 | `preview_width` | número > 0 | `320.0` | ancho del panel de vista previa (se limita a 160…900) |
 | `pathbar` | `"crumbs"` \| `"text"` | `"crumbs"` | barra de ruta: migas clicables, o siempre un campo de texto |
-| `statusbar` | booleano | `true` | barra de estado |
+| `pathbar_position` | `"bottom"` \| `"top"` | `"bottom"` | dónde va la barra de ruta: abajo junto al estado, como Finder (arriba queda el título de la carpeta), o arriba en la cabecera |
+| `statusbar` | booleano | `true` | barra de estado (con la ruta abajo, sin ella queda la fila solo con la ruta) |
 | `tabs` | `"auto"` \| `"always"` \| `"never"` | `"auto"` | mostrar las pestañas solo si hay más de una, siempre o nunca |
 | `list_columns` | lista de `{ id, width }` | nombre, tamaño, fecha, tipo | columnas de la vista de lista, en orden. Necesita al menos una |
-| `toolbar` | lista de `{ action, args?, icon?, label? }` | atrás, adelante, subir, vista, dividir | botones de la barra de herramientas. `[]` = sin barra |
+| `toolbar` | lista de `{ action, args?, icon?, label? }` | atrás, adelante, título, vista, dividir, buscar | botones de la barra de herramientas. `[]` = sin barra |
 
 **Columnas.** `id` es una de las integradas, `name`, `size`, `mtime`, `kind` y `perms`, o una de
 un plugin, `"plugin:<plugin>.<columna>"`. `width` es el ancho en píxeles lógicos; `0` ocupa lo
 que sobra. No se puede repetir una columna ni poner un ancho negativo.
 
 **Barra de herramientas.** Cada botón dispara una acción (con `args` si hace falta). `icon` es
-un nombre de icono del tema; `label` reemplaza al título de la acción.
+un nombre de icono del tema; `label` reemplaza al título de la acción. Dos elementos especiales
+no son botones: `{ action = "ui.title" }` muestra el nombre de la carpeta actual en negrita y
+ocupa lo que sobra (los botones que van después quedan a la derecha), y `{ action = "ui.spacer" }`
+es un hueco que también ocupa lo que sobra.
 
 ### Ejemplo
 
@@ -449,8 +454,8 @@ recarga en vivo al cambiar. Todas las claves son opcionales. Los colores son `"#
 
 | Clave | Tipo | Por defecto | Para qué |
 |---|---|---|---|
-| `radius` | número | `8.0` | bordes redondeados de paneles y botones |
-| `radius_small` | número | `4.0` | elementos de lista |
+| `radius` | número | `10.0` | bordes redondeados de paneles y botones |
+| `radius_small` | número | `6.0` | elementos de lista |
 | `padding` | número | `8.0` | relleno |
 | `gap` | número | `6.0` | separación entre elementos |
 | `row_height` | número > 0 | `28.0` | alto de fila de la vista de lista |
@@ -463,7 +468,7 @@ recarga en vivo al cambiar. Todas las claves son opcionales. Los colores son `"#
 
 | Clave | Tipo | Por defecto | Para qué |
 |---|---|---|---|
-| `family` | texto | `"sans-serif"` | cualquier familia de fontconfig |
+| `family` | texto | `"Noto Sans"` | cualquier familia de fontconfig |
 | `size` | número > 0 | `13.0` | tamaño normal |
 | `size_small` | número > 0 | `11.0` | tamaño pequeño |
 | `monospace` | texto | `"monospace"` | fuente de ancho fijo (vista previa de código) |

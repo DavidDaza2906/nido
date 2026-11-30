@@ -11,6 +11,7 @@ info_panel = false
 preview_panel = false
 preview_width = 320.0        # 160…900
 pathbar = "crumbs"           # crumbs | text
+pathbar_position = "bottom"  # bottom (con el estado, como Finder) | top (en la cabecera)
 statusbar = true
 tabs = "auto"                # auto | always | never
 
@@ -24,12 +25,14 @@ list_columns = [
 ]
 
 # Barra de herramientas. Vacía = sin barra.
+# `ui.title` es el nombre de la carpeta actual (ocupa lo que sobra); `ui.spacer`, un hueco.
 # `icon` es un nombre del tema de iconos; si el tema no lo tiene, el botón muestra `label`
 # (un símbolo corto que cabe en el botón de 32 px). El tooltip es el título de la acción.
 toolbar = [
   { action = "nav.back", icon = "go-previous", label = "←" },
   { action = "nav.forward", icon = "go-next", label = "→" },
-  { action = "nav.up", icon = "go-up", label = "↑" },
+  { action = "ui.title" },
   { action = "view.toggle_mode", icon = "view-grid", label = "▦" },
   { action = "pane.toggle_split", icon = "view-split-left-right", label = "◫" },
+  { action = "nav.search", icon = "edit-find", label = "⌕" },
 ]
