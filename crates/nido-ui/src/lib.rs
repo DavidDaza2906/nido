@@ -357,6 +357,12 @@ impl Ui {
         self.inner.needs_paint(surface)
     }
 }
+/// El multiplicador de desplazamiento de `config.toml`, acotado.
+pub(crate) fn scroll_speed(cx: &Cx) -> f32 {
+    let v = cx.state.config.general.scroll_speed;
+    if v.is_finite() { v.clamp(0.25, 5.0) } else { 1.0 }
+}
+
 pub mod fileicon;
 pub mod grid;
 

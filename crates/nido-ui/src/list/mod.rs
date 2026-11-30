@@ -45,7 +45,9 @@ const GRAB: f32 = 4.0;
 /// Filas de la caché antes de soltar las que quedan lejos de la vista.
 const ROW_CACHE_MAX: usize = 8192;
 /// Pasos de rueda: un paso (120) mueve tantas filas.
-const WHEEL_ROWS: f32 = 3.0;
+const WHEEL_ROWS: f32 = 4.0;
+/// El touchpad avanza un poco más que el dedo (1:1 se sentía lento).
+const TOUCH_FACTOR: f32 = 1.6;
 
 /// Una columna como la ve la lista, antes de repartir el ancho.
 #[derive(Clone, Debug, PartialEq)]
@@ -924,7 +926,14 @@ impl ListView {
                 if mods.contains(Mods::CTRL) || !bounds.contains(pos) {
                     return Response::default();
                 }
-                let dy = if dy != 0.0 { dy } else { discrete_y as f32 / 120.0 * WHEEL_ROWS * self.row_h };
+                // Con rueda manda el paso (el `dy` que acompaña es chico, ~15 px por paso); con
+                // touchpad, el desplazamiento continuo.
+                let speed = crate::scroll_speed(cx);
+                let dy = if discrete_y != 0 {
+                    discrete_y as f32 / 120.0 * WHEEL_ROWS * self.row_h
+                } else {
+                    dy * TOUCH_FACTOR
+                } * speed;
                 let before = self.scroll;
                 self.scroll += dy;
                 self.clamp_scroll();

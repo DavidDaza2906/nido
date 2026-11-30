@@ -55,7 +55,9 @@ const REBUILD_COST_FACTOR: u32 = 6;
 /// Layouts de texto en caché antes de soltar los que no se usaron en el último cuadro.
 const TEXT_CACHE_MAX: usize = 1500;
 /// Píxeles que baja un paso de rueda discreto (120 = un paso) si el evento no trae `dy`.
-const WHEEL_STEP: f32 = 64.0;
+const WHEEL_STEP: f32 = 120.0;
+/// El touchpad avanza un poco más que el dedo (1:1 se sentía lento).
+const TOUCH_FACTOR: f32 = 1.6;
 /// Margen interno de una celda.
 const CELL_PAD: f32 = 6.0;
 /// Espacio entre el icono y el nombre.
@@ -1079,7 +1081,9 @@ impl Widget for GridView {
                     return self.zoom_wheel(*dy, *discrete_y, cx);
                 }
                 let Some(g) = self.geo_for(bounds.w) else { return Response::default() };
-                let delta = if *dy != 0.0 { *dy } else { *discrete_y as f32 / 120.0 * WHEEL_STEP };
+                // Con rueda manda el paso; con touchpad, el desplazamiento continuo.
+                let delta = if *discrete_y != 0 { *discrete_y as f32 / 120.0 * WHEEL_STEP } else { *dy * TOUCH_FACTOR }
+                    * crate::scroll_speed(cx);
                 let cur = p.scroll.clamp(0.0, g.max_scroll(bounds.h));
                 let to = (cur + delta).clamp(0.0, g.max_scroll(bounds.h));
                 let step = to - p.scroll;

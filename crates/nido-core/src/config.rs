@@ -175,6 +175,8 @@ pub struct General {
     /// teñidos, carpetas dibujadas y hojas con la extensión en una etiqueta de color) o `theme`
     /// (todo del tema de iconos). Las miniaturas no cambian.
     pub icon_style: IconStyle,
+    /// Multiplica lo que avanza la rueda del mouse o el touchpad (0.25…5).
+    pub scroll_speed: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +261,7 @@ impl Default for General {
             zoxide: true,
             background_opacity: 1.0,
             icon_style: IconStyle::Nido,
+            scroll_speed: 1.0,
         }
     }
 }

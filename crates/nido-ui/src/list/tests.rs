@@ -372,20 +372,20 @@ fn rueda_desplaza_y_avisa_al_estado() {
     let mut v = fx.view(B);
     let r = fx.wheel(&mut v, 1, B);
     assert_eq!(action_names(&r), ["view.scroll"]);
-    assert_eq!(r.actions[0].1.float("dy"), Some(84.0));
+    assert_eq!(r.actions[0].1.float("dy"), Some(112.0));
     assert_eq!(r.actions[0].1.pane(), Some(pane));
-    assert_eq!(v.scroll(), 84.0);
+    assert_eq!(v.scroll(), 112.0);
     // Dos pasos más antes de que el estado se entere: cada dy es relativo a lo ya pedido.
     let r = fx.wheel(&mut v, 2, B);
-    assert_eq!(r.actions[0].1.float("dy"), Some(168.0));
-    assert_eq!(v.scroll(), 252.0);
+    assert_eq!(r.actions[0].1.float("dy"), Some(224.0));
+    assert_eq!(v.scroll(), 336.0);
     // Llega el estado con lo pedido: no salta.
-    fx.pane_mut().scroll = 84.0;
+    fx.pane_mut().scroll = 112.0;
     fx.sync(&mut v);
-    assert_eq!(v.scroll(), 252.0, "valor intermedio propio: se ignora");
-    fx.pane_mut().scroll = 252.0;
+    assert_eq!(v.scroll(), 336.0, "valor intermedio propio: se ignora");
+    fx.pane_mut().scroll = 336.0;
     fx.sync(&mut v);
-    assert_eq!(v.scroll(), 252.0);
+    assert_eq!(v.scroll(), 336.0);
     assert_eq!(v.scroll_action(), None);
     // Un cambio ajeno (otra acción view.scroll) sí se adopta.
     fx.pane_mut().scroll = 1000.0;

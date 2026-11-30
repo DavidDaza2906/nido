@@ -323,7 +323,8 @@ fn rueda_devuelve_view_scroll_recortado() {
     assert!(r.consumed);
     let (id, args) = &r.actions[0];
     assert_eq!(id.as_str(), "view.scroll");
-    assert_eq!(args.float("dy"), Some(80.0));
+    // El touchpad avanza 1,6 veces lo que mueve el dedo.
+    assert_eq!(args.float("dy"), Some(128.0));
     assert_eq!(args.pane(), Some(pid));
 
     // Arriba del todo no hay nada que hacer.
