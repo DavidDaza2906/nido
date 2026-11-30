@@ -74,3 +74,16 @@ matugen -c /tmp/nido-mt.toml color hex "#6750a4" -m dark
 
 El test `crates/nido-theme/tests/plantilla.rs` hace esto mismo (en un directorio temporal) para
 42 combinaciones de semilla, modo y esquema, si matugen está instalado.
+
+## Carpetas del color del tema (opcional)
+
+El plugin de ejemplo `examples/plugins/carpetas-color` tiñe los iconos de carpeta con el color
+`accent` del tema: con esta plantilla, las carpetas cambian de color junto con el fondo de
+pantalla. Para usarlo:
+
+```sh
+mkdir -p ~/.config/nido/plugins
+cp -r ~/nido/examples/plugins/carpetas-color ~/.config/nido/plugins/
+```
+
+Sin el plugin, las carpetas quedan del color del tema de iconos.

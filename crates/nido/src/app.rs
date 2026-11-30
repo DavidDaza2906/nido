@@ -202,6 +202,8 @@ pub struct App {
     loaded: nido_config::Loaded,
     /// El orden guardado en `orden.toml` (el último que se eligió).
     saved_sort: Option<nido_core::sort::Sort>,
+    /// El `State::folder_color` ya aplicado a los iconos.
+    applied_folder_color: Option<String>,
     t0: Instant,
     dirty: bool,
     /// Trabajos que avisaron `UndoPushed` (su dueño en el `Router` se recuerda para `Undo`).
@@ -287,7 +289,6 @@ impl App {
             thumbs,
             previews,
         );
-        res.icons.set_folder_tint(folder_tint(&loaded.config, &loaded.theme));
 
         // Plugins: solo si existe la carpeta (LuaJIT no se carga si no hay nada que correr).
         if opts.plugins
@@ -340,6 +341,7 @@ impl App {
             opts,
             loaded,
             saved_sort,
+            applied_folder_color: None,
             t0,
             dirty: true,
             undoable: HashSet::new(),
@@ -910,7 +912,7 @@ impl App {
         self.state.config = l.config.clone();
         self.state.layout = l.layout.clone();
         self.res.theme = l.theme.clone();
-        self.res.icons.set_folder_tint(folder_tint(&l.config, &l.theme));
+        self.res.icons.set_folder_tint(folder_tint(self.state.folder_color.as_deref(), &l.theme));
         self.res.menus = l.menus.clone();
         let plugins = self.res.plugins.host.as_ref().map(|h| h.keybinds()).unwrap_or_default();
         self.res.keymap = l.keymap.combined(plugins);
@@ -1020,6 +1022,12 @@ impl App {
             }
         }
         self.save_sort();
+        if self.state.folder_color != self.applied_folder_color {
+            self.applied_folder_color = self.state.folder_color.clone();
+            let t = folder_tint(self.state.folder_color.as_deref(), &self.res.theme);
+            self.res.icons.set_folder_tint(t);
+            self.damage_all_panes();
+        }
         self.render();
         // Lo que se pidió al pintar (miniaturas, MIME de lo visible, previews).
         self.route_commands();
@@ -1422,10 +1430,13 @@ pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// El color de las carpetas: el acento del tema, si está activado.
-fn folder_tint(c: &nido_core::config::Config, t: &nido_theme::Theme) -> Option<[u8; 3]> {
-    let a = t.colors.accent;
-    c.general.folder_color.then_some([a.r, a.g, a.b])
+/// El color de las carpetas que pidió `view.folder_color`: `"accent"` es el del tema.
+fn folder_tint(spec: Option<&str>, t: &nido_theme::Theme) -> Option<[u8; 3]> {
+    let c = match spec? {
+        "accent" => t.colors.accent,
+        hex => nido_theme::Color::parse(hex)?,
+    };
+    Some([c.r, c.g, c.b])
 }
 
 #[cfg(test)]

@@ -16,7 +16,6 @@ drag_same_fs = "move"        # move | copy | ask   (arrastrar dentro del mismo d
 drag_other_fs = "copy"       # move | copy | ask   (arrastrar a otro disco)
 language = ""                # vacío = el del sistema
 zoxide = true                # sugerir carpetas recordadas por zoxide y avisarle las que abres
-folder_color = true          # carpetas del color de acento del tema (sigue a matugen)
 
 [general.sort]
 key = "name"                 # name | size | mtime | kind | extension

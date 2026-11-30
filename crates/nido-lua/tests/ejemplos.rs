@@ -18,7 +18,7 @@ fn los_ejemplos_cargan_sin_errores() {
     eprintln!("Host::load de los ejemplos: {:?}", t0.elapsed());
     let infos = h.host.plugins();
     let names: Vec<&str> = infos.iter().map(|p| p.id.0.as_str()).collect();
-    assert_eq!(names, ["copiar-nombre", "fondo", "lineas", "preview-md"]);
+    assert_eq!(names, ["carpetas-color", "copiar-nombre", "fondo", "lineas", "preview-md"]);
     for p in &infos {
         assert!(p.enabled, "{} quedó desactivado: {:?}", p.id.0, p.error);
         assert_eq!(p.error, None);
@@ -231,4 +231,17 @@ fn lineas_medida_con_y_sin_cache() {
         caliente / 500
     );
     assert!(caliente < frio);
+}
+
+// ---------------------------------------------------------------- carpetas-color
+
+#[test]
+fn carpetas_color_pide_el_acento_al_arrancar() {
+    let mut h = load(&examples_dir(), 200);
+    let state =
+        nido_core::State::new(nido_core::location::Location::local("/"), Default::default(), Default::default());
+    h.host.emit(&nido_lua::HostEvent::Startup, &state);
+    let q = h.host.drain_actions();
+    let pedido = q.iter().find(|(_, id, _)| id.as_str() == "view.folder_color").expect("pidió el color");
+    assert_eq!(pedido.2.str("color"), Some("accent"));
 }

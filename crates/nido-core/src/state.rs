@@ -40,6 +40,10 @@ pub struct State {
     pub layout: Layout,
     /// Avisos no bloqueantes, del más viejo al más nuevo. La UI los muestra un rato.
     pub notices: Vec<Notice>,
+    /// Color de los iconos de carpeta (`view.folder_color`): `"#rrggbb"`, `"accent"` (el del
+    /// tema, y lo sigue si cambia) o `None` para dejarlos como vienen del tema de iconos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_color: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -923,6 +927,7 @@ impl State {
             config,
             layout,
             notices: vec![],
+            folder_color: None,
         }
     }
 

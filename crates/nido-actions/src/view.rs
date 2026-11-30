@@ -25,6 +25,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act("view.toggle_sidebar", "Barra lateral", "view-sidetree", toggle_sidebar));
     r.replace(act("view.toggle_preview", "Panel de vista previa", "view-preview", toggle_preview));
     r.replace(act("view.filter", "Filtrar por nombre", "view-filter", filter).hidden_from_palette());
+    r.replace(act("view.folder_color", "Color de las carpetas", "", folder_color).hidden_from_palette());
     r.replace(act("view.scroll", "Desplazar", "", scroll).hidden_from_palette());
     r.replace(act("view.column_width", "Ancho de columna", "", column_width).hidden_from_palette());
     r.replace(
@@ -211,6 +212,19 @@ fn toggle_sidebar(ctx: &mut Ctx, _args: &ActionArgs) -> R {
 
 fn toggle_preview(ctx: &mut Ctx, _args: &ActionArgs) -> R {
     ctx.state.layout.preview_panel = !ctx.state.layout.preview_panel;
+    Ok(())
+}
+
+/// `color`: `"#rrggbb"`, `"accent"` (el del tema) o vacío / sin dar (el del tema de iconos).
+fn folder_color(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let c = args.str("color").map(str::trim).unwrap_or("");
+    let ok = c.is_empty()
+        || c == "accent"
+        || (c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit()));
+    if !ok {
+        return Err(bad("view.folder_color", "color", "debe ser \"#rrggbb\", \"accent\" o vacío"));
+    }
+    ctx.state.folder_color = (!c.is_empty()).then(|| c.to_string());
     Ok(())
 }
 
@@ -461,6 +475,18 @@ mod tests {
         assert!(f.pane().sort.folders_first);
         f.ok("view.toggle_folders_first", none());
         assert!(!f.pane().sort.folders_first);
+    }
+
+    #[test]
+    fn color_de_las_carpetas() {
+        let mut f = fx();
+        f.ok("view.folder_color", ActionArgs::new().with("color", "accent"));
+        assert_eq!(f.s.folder_color.as_deref(), Some("accent"));
+        f.ok("view.folder_color", ActionArgs::new().with("color", "#a1b2c3"));
+        assert_eq!(f.s.folder_color.as_deref(), Some("#a1b2c3"));
+        assert!(f.run("view.folder_color", ActionArgs::new().with("color", "rojo")).is_err());
+        f.ok("view.folder_color", none());
+        assert_eq!(f.s.folder_color, None);
     }
 
     #[test]

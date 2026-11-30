@@ -168,8 +168,6 @@ pub struct General {
     /// Usar zoxide (si está instalado): la barra de ruta sugiere las carpetas que recuerda y
     /// las carpetas que se abren en nido se le avisan.
     pub zoxide: bool,
-    /// Teñir los iconos de carpeta con el color de acento del tema (el de matugen).
-    pub folder_color: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,7 +243,6 @@ impl Default for General {
             drag_other_fs: DragDefault::Copy,
             language: String::new(),
             zoxide: true,
-            folder_color: true,
         }
     }
 }

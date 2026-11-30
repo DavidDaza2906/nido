@@ -56,7 +56,6 @@ comentado** (no pisa los que ya existan); se descomenta solo lo que se quiere ca
 | `drag_other_fs` | `"move"` \| `"copy"` \| `"ask"` | `"copy"` | lo mismo hacia **otro disco** |
 | `language` | texto | `""` | idioma de la interfaz (`es`, `en`); vacío = el del sistema. **Reservada: por ahora no tiene efecto**, la interfaz está solo en español |
 | `zoxide` | bool | `true` | si `zoxide` está instalado: en la barra de ruta, una palabra sin `/` sugiere las carpetas que recuerda (`nido` → `~/nido`) y Enter va a la primera, como `z nido`; cada carpeta que abres en nido se le avisa (`zoxide add`), así `cd` en la terminal también la conoce |
-| `folder_color` | bool | `true` | teñir los iconos de carpeta con el color `accent` del tema; con la plantilla de matugen, las carpetas cambian de color con el fondo de pantalla |
 
 ### `[general.sort]`
 
@@ -592,6 +591,7 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `view.zoom_in`, `view.zoom_out` | acercar / alejar la cuadrícula: un nivel (`grid_icon`) y, pasado el 4, 192 y 256 px | |
 | `view.zoom_reset` | zoom normal | |
 | `view.set_icon_size` | lado del icono de la cuadrícula, continuo (lo manda ctrl+rueda sobre la cuadrícula, con una animación corta) | `size` (px, 24…256), `zoom` (nivel 0…4 que le toca, para la letra) |
+| `view.folder_color` | color de los iconos de carpeta (lo usa el plugin de ejemplo `carpetas-color`) | `color`: `"#rrggbb"`, `"accent"` (el del tema; lo sigue si cambia) o vacío (el del tema de iconos) |
 | `view.toggle_hidden` | mostrar u ocultar los archivos ocultos | |
 | `view.sort` | ordenar | `key` (obligatorio: `name`, `size`, `mtime`, `kind`, `extension` o el id de una columna de plugin), `desc` (booleano; sin él, repetir la misma clave invierte el sentido) |
 | `view.sort_desc` | alternar el orden descendente | `on` (booleano, opcional) |

@@ -497,6 +497,7 @@ pub const BUILTIN: &[&str] = &[
     "view.grid",
     "view.list",
     "view.toggle_mode",
+    "view.folder_color",
     "view.zoom_in",
     "view.zoom_out",
     "view.zoom_reset",
