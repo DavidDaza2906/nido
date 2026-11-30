@@ -292,7 +292,8 @@ impl App {
                 .theme
                 .clone()
                 .with_background_opacity(loaded.config.general.background_opacity)
-                .with_sidebar_opacity(loaded.config.general.sidebar_opacity),
+                .with_sidebar_opacity(loaded.config.general.sidebar_opacity)
+                .with_inner_radius(crate::corners::inner_radius(loaded.config.general.inner_radius)),
             loaded.menus.clone(),
             loaded.keymap.combined(Default::default()),
             thumbs,
@@ -930,7 +931,8 @@ impl App {
             .theme
             .clone()
             .with_background_opacity(l.config.general.background_opacity)
-            .with_sidebar_opacity(l.config.general.sidebar_opacity);
+            .with_sidebar_opacity(l.config.general.sidebar_opacity)
+            .with_inner_radius(crate::corners::inner_radius(l.config.general.inner_radius));
         let layout_changed = self.state.layout != l.layout || self.res.theme != theme;
         self.state.config = l.config.clone();
         self.state.layout = l.layout.clone();

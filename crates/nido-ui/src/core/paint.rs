@@ -113,7 +113,8 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
         }
         Some(_) => {
             let round = tree.get(id).and_then(|n| n.props.round);
-            if let Some((r, top, bottom)) = round {
+            if let Some((top, bottom)) = round {
+                let r = cx.theme.inner_radius;
                 // Lo que asoma en las esquinas: arriba el color de la cabecera, abajo el del
                 // estado; lo de adentro se recorta redondeado.
                 let (half_t, half_b) =

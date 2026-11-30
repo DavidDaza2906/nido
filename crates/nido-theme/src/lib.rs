@@ -161,6 +161,13 @@ pub struct Theme {
     /// el compositor desenfoca lo que hay detrás si tiene blur.
     #[serde(skip, default = "uno")]
     pub sidebar_opacity: f32,
+    /// Radio de las esquinas del área de archivos, ya resuelto (de `config.toml`).
+    #[serde(skip, default = "diez")]
+    pub inner_radius: f32,
+}
+
+fn diez() -> f32 {
+    10.0
 }
 
 fn uno() -> f32 {
@@ -275,6 +282,11 @@ impl Theme {
     /// El tema con la barra lateral a esta opacidad (0.3…1).
     pub fn with_sidebar_opacity(mut self, o: f32) -> Theme {
         self.sidebar_opacity = if o.is_finite() { o.clamp(0.3, 1.0) } else { 1.0 };
+        self
+    }
+
+    pub fn with_inner_radius(mut self, r: f32) -> Theme {
+        self.inner_radius = if r.is_finite() { r.clamp(0.0, 40.0) } else { 10.0 };
         self
     }
 

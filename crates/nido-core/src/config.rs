@@ -179,6 +179,29 @@ pub struct General {
     pub scroll_speed: f32,
     /// Opacidad de la barra lateral (0.3…1). Con menos de 1 el compositor la desenfoca.
     pub sidebar_opacity: f32,
+    /// Radio de las esquinas del área de archivos.
+    pub inner_radius: InnerRadius,
+}
+
+/// Radio de las esquinas internas: `"auto"` (el de Hyprland si corre en él, si no 10) o un
+/// número en px.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum InnerRadius {
+    Px(f32),
+    Word(AutoWord),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoWord {
+    Auto,
+}
+
+impl Default for InnerRadius {
+    fn default() -> Self {
+        InnerRadius::Word(AutoWord::Auto)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +288,7 @@ impl Default for General {
             icon_style: IconStyle::Nido,
             scroll_speed: 1.0,
             sidebar_opacity: 0.93,
+            inner_radius: InnerRadius::default(),
         }
     }
 }

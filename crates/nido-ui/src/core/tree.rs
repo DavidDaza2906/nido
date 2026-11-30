@@ -109,7 +109,7 @@ pub struct Props {
     pub tooltip: Option<String>,
     pub watch: Watch,
     /// Esquinas redondeadas para lo de adentro: radio y el color que asoma arriba y abajo.
-    pub round: Option<(f32, Fill, Fill)>,
+    pub round: Option<(Fill, Fill)>,
     /// Oculto: no ocupa lugar, no se pinta ni recibe eventos.
     pub hidden: bool,
     /// Nombre para depurar y para los tests.
@@ -185,8 +185,9 @@ impl Props {
         self
     }
 
-    pub fn round(mut self, radius: f32, top: Fill, bottom: Fill) -> Self {
-        self.round = Some((radius, top, bottom));
+    /// Recorta lo de adentro con el radio del tema (`inner_radius`).
+    pub fn round(mut self, top: Fill, bottom: Fill) -> Self {
+        self.round = Some((top, bottom));
         self
     }
 

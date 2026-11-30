@@ -162,7 +162,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     };
     // Sin raya visible: del color de la cabecera (como la barra lateral, sin bordes).
     let header_rule = t.leaf(root, Box::new(Seam(Fill::Header)), Props::named("raya-cabecera").height(1.0));
-    let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0).round(10.0, Fill::Header, Fill::Surface));
+    let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0).round(Fill::Header, Fill::Surface));
     let center = t.add(body, Kind::Column, Props::named("centro").grow(1.0));
     let tabs = t.leaf(
         center,
