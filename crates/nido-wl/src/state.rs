@@ -1498,7 +1498,13 @@ impl SeatHandler for WlState {
         self.seat = Some(SeatObjs { seat, keyboard: None, pointer: None, data_device, primary_device, text_input });
     }
 
-    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, cap: Capability) {
+    fn new_capability(&mut self, conn: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, cap: Capability) {
+        // SCTK solo llama a `new_seat` con los asientos que aparecen *después* de arrancar; el que
+        // ya estaba (el de siempre) se enlaza en `SeatState::new` y lo primero que se oye de él son
+        // sus capacidades. Sin esto no había ni puntero ni teclado ni portapapeles.
+        if self.seat.is_none() {
+            self.new_seat(conn, qh, seat.clone());
+        }
         let Some(objs) = self.seat.as_mut().filter(|s| s.seat == seat) else { return };
         match cap {
             Capability::Keyboard if objs.keyboard.is_none() => match self.seat_state.get_keyboard(qh, &seat, None) {
