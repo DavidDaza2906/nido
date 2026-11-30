@@ -45,9 +45,10 @@ pub(crate) fn header_color(t: &Theme) -> nido_px::Color {
 }
 
 pub(crate) fn sidebar_color(t: &Theme) -> nido_px::Color {
-    let c = lift(t, 0.045);
     let o = t.sidebar_opacity;
     let o = if o.is_finite() { o.clamp(0.3, 1.0) } else { 1.0 };
+    // Translúcida, lo de atrás ya la aclara: se parte de un tono más oscuro.
+    let c = lift(t, if o < 1.0 { 0.015 } else { 0.045 });
     c.with_alpha((c.a as f32 * o).round() as u8)
 }
 

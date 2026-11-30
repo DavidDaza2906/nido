@@ -17,7 +17,7 @@ drag_other_fs = "copy"       # move | copy | ask   (arrastrar a otro disco)
 language = ""                # vacío = el del sistema
 zoxide = true                # sugerir carpetas recordadas por zoxide y avisarle las que abres
 background_opacity = 1.0     # 0.3…1, como en kitty: menos de 1 deja ver lo de atrás
-sidebar_opacity = 0.88       # 0.3…1: barra lateral translúcida; el blur lo pone el compositor (1 = opaca)
+sidebar_opacity = 0.93       # 0.3…1: barra lateral translúcida; el blur lo pone el compositor (1 = opaca)
 scroll_speed = 1.0           # 0.25…5: cuánto avanza la rueda o el touchpad (2 = el doble)
 icon_style = "nido"          # nido (los de la maqueta: Lucide, carpetas y hojas dibujadas) | theme (tema de iconos)
 

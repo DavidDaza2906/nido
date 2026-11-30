@@ -61,6 +61,8 @@ mod tests;
 const HEADER_H: f32 = 26.0;
 /// Alto extra de un dispositivo montado con tamaño conocido (texto y barra de espacio libre).
 const DEVICE_EXTRA: f32 = 6.0;
+/// Entre la base del nombre de un disco y su barra de uso.
+const GAP_BAR: f32 = 6.0;
 const TOP: f32 = 12.0;
 const SECTION_GAP: f32 = 10.0;
 const BOTTOM: f32 = 8.0;
@@ -561,11 +563,22 @@ impl Widget for Sidebar {
         let dragged = self.press.filter(|p| p.dragging).map(|p| p.target);
         let rh = self.row_h;
         let full = self.trash_full.load(Ordering::Relaxed);
+        // El centro óptico de la letra: entre lo alto de las mayúsculas y la base (sin contar
+        // lo que baja de la «p» o la «g»), igual para todas las filas.
+        let cap_mid = {
+            let h = cx.text.layout("H", &normal, None, s);
+            h.ink().map_or(h.size.h / 2.0, |(_, y0, _, y1)| (y0 + y1) / 2.0)
+        };
+        let cap_h = {
+            let h = cx.text.layout("H", &normal, None, s);
+            h.ink().map_or(h.size.h * 0.7, |(_, y0, _, y1)| y1 - y0)
+        };
 
         for i in 0..self.rows.len() {
             let row = self.rows[i];
             let r = self.row_rect(i, b);
             let hovered = self.hover == Some(Target::Row(i)) || self.hover == Some(Target::Button(i));
+            let mid = r.y + rh / 2.0;
             match row.kind {
                 Kind::Header(sec) => {
                     // Como Finder: el título en gris pequeño y la flechita de plegar solo con el
@@ -602,11 +615,11 @@ impl Widget for Sidebar {
                     let trash = ["user-trash-full", "user-trash", "folder"];
                     let empty = ["user-trash", "user-trash-empty", "folder"];
                     let names: &[&str] = if is_trash { if full { &trash } else { &empty } } else { &icon };
-                    Self::row_icon(cx, canvas, names, Rect::new(r.x + 8.0, r.y + (rh - ICON) / 2.0, ICON, ICON));
+                    Self::row_icon(cx, canvas, names, Rect::new(r.x + 8.0, mid - ICON / 2.0, ICON, ICON));
                     let is_dragged = dragged == Some(Target::Row(i));
                     let color = if is_dragged { k.fg_dim } else { k.fg };
                     let l = cx.text.layout(&p.label, &normal, Some(r.w - 40.0), s);
-                    canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), color);
+                    canvas.text(&l, Point::new(r.x + 32.0, mid - cap_mid), color);
                 }
                 Kind::Device(id) => {
                     let Some(d) = cx.state.devices.iter().find(|d| d.id == id) else { continue };
@@ -620,7 +633,7 @@ impl Widget for Sidebar {
                         cx,
                         canvas,
                         &device_icons(d),
-                        Rect::new(r.x + 8.0, r.y + (rh - ICON) / 2.0, ICON, ICON),
+                        Rect::new(r.x + 8.0, r.y + (r.h - ICON) / 2.0, ICON, ICON),
                     );
                     let button = self.button_rect(i, b);
                     let tw = r.w - 40.0 - if button.is_some() { BUTTON + 4.0 } else { 0.0 };
@@ -629,12 +642,21 @@ impl Widget for Sidebar {
                     // Un servidor con nombre propio («Cambiar nombre») lo muestra en vez del suyo.
                     let label = d.url.as_ref().and_then(|u| cx.state.config.server_names.get(u)).unwrap_or(&d.label);
                     let l = cx.text.layout(label, &normal, Some(tw), s);
+                    // Con barra de uso: el nombre y la barra juntos quedan al centro de la fila,
+                    // y el icono también.
+                    let (mid, bar_y) = if two_lines(d) {
+                        let block = cap_h + GAP_BAR + 4.0;
+                        let top = r.y + (r.h - block) / 2.0;
+                        (top + cap_h / 2.0, top + cap_h + GAP_BAR)
+                    } else {
+                        (mid, 0.0)
+                    };
                     if two_lines(d) {
                         let (size, free) = (d.size.unwrap_or(0), d.free.unwrap_or(0).min(d.size.unwrap_or(0)));
                         // Como la maqueta: el nombre y debajo solo la barra de uso (el espacio
                         // libre va en la barra de estado).
-                        canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), color);
-                        let track = Rect::new(r.x + 32.0, r.bottom() - 7.0, (r.w - 40.0).max(0.0), 4.0);
+                        canvas.text(&l, Point::new(r.x + 32.0, mid - cap_mid), color);
+                        let track = Rect::new(r.x + 32.0, bar_y, (r.w - 40.0).max(0.0), 4.0);
                         canvas.fill_rounded(track, 2.0, k.border);
                         if size > 0 {
                             let used = 1.0 - free as f32 / size as f32;
@@ -642,7 +664,7 @@ impl Widget for Sidebar {
                             canvas.fill_rounded(fill, 2.0, if used > 0.9 { k.danger } else { k.accent });
                         }
                     } else {
-                        canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), color);
+                        canvas.text(&l, Point::new(r.x + 32.0, mid - cap_mid), color);
                     }
                     if let Some(br) = button {
                         let over = self.hover == Some(Target::Button(i));
@@ -667,10 +689,10 @@ impl Widget for Sidebar {
                         cx,
                         canvas,
                         &["network-server", "folder-remote", "network-workgroup"],
-                        Rect::new(r.x + 8.0, r.y + (rh - ICON) / 2.0, ICON, ICON),
+                        Rect::new(r.x + 8.0, mid - ICON / 2.0, ICON, ICON),
                     );
                     let l = cx.text.layout("Conectar a un servidor…", &normal, Some(r.w - 40.0), s);
-                    canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), k.fg_dim);
+                    canvas.text(&l, Point::new(r.x + 32.0, mid - cap_mid), k.fg_dim);
                 }
             }
         }

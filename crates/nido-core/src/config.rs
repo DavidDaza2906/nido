@@ -264,7 +264,7 @@ impl Default for General {
             background_opacity: 1.0,
             icon_style: IconStyle::Nido,
             scroll_speed: 1.0,
-            sidebar_opacity: 0.88,
+            sidebar_opacity: 0.93,
         }
     }
 }
