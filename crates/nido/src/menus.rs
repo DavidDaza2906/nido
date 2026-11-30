@@ -556,6 +556,28 @@ mod tests {
         snapshot(&mut app, w, "menu-vacio");
     }
 
+    /// Un clic derecho de verdad (por el keymap, no despachando la acción a mano) abre el menú
+    /// donde está el puntero, no en la esquina.
+    #[test]
+    fn clic_derecho_abre_el_menu_donde_esta_el_puntero() {
+        use nido_core::geom::Point;
+        use nido_core::input::{Button, PointerKind};
+        let tmp = Tmp::new("clic");
+        let (mut app, w) = app_with(&tmp, Location::local(tmp.0.join("d")), false, files());
+        let p = Point::new(520.0, 400.0);
+        for kind in [PointerKind::Move, PointerKind::Down(Button::Right), PointerKind::Up(Button::Right)] {
+            app.input(SurfaceId::Window(w), UiEvent::Pointer { kind, pos: p, mods: Mods::NONE, time_ms: 10 });
+        }
+        app.flush();
+        assert!(app.state.window(w).unwrap().menu.is_some(), "se abrió un menú");
+        let anchor = app.plat.calls().iter().rev().find_map(|c| match c {
+            Call::OpenPopup { parent: None, anchor, .. } => Some(*anchor),
+            _ => None,
+        });
+        let a = anchor.expect("se abrió un popup");
+        assert!((a.x - p.x).abs() < 2.0 && (a.y - p.y).abs() < 12.0, "el menú se abrió en {a:?}, el clic fue en {p:?}");
+    }
+
     #[test]
     fn abrir_con_trae_las_apps_con_la_predeterminada_primero_y_el_submenu_es_un_popup_hijo() {
         let tmp = Tmp::new("abrir-con");

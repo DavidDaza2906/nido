@@ -239,7 +239,11 @@ impl Surface {
         let chord = keys::chord(key, *mods);
         if let Some(b) = cx.keymap.lookup_key(&chord, ctx) {
             let pane = focused.and_then(|f| self.tree.pane_of(f));
-            let args = keys::with_target(&b.args, pane, &Default::default());
+            let mut args = keys::with_target(&b.args, pane, &Default::default());
+            // Un atajo de teclado (la tecla menú) abre lo que pida donde está el puntero.
+            if let Some(p) = self.pointer {
+                args = args.with_default("x", p.x as f64).with_default("y", p.y as f64);
+            }
             return Response::action(b.action.clone(), args);
         }
         let mut out = Response::default();
@@ -315,7 +319,10 @@ impl Surface {
                 let count = self.clicks.press(b, pos, time_ms);
                 let target = hit.target.unwrap_or(nido_core::input::HitTarget::Any);
                 if let Some(bind) = cx.keymap.lookup_mouse(mods, MouseTrigger::Click { button: b, count }, target) {
-                    let args = keys::with_target(&bind.args, hit.pane, &hit.args);
+                    // Dónde fue el clic (para que un menú contextual se abra ahí).
+                    let args = keys::with_target(&bind.args, hit.pane, &hit.args)
+                        .with_default("x", pos.x as f64)
+                        .with_default("y", pos.y as f64);
                     self.swallow_up = Some(b);
                     return (Response::action(bind.action.clone(), args), h);
                 }
