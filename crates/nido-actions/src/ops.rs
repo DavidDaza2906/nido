@@ -16,7 +16,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act_if("ops.copy", "Copiar", "edit-copy", copy, has_items_ok));
     r.replace(act_if("ops.cut", "Cortar", "edit-cut", cut, cut_ok));
     r.replace(act_if("ops.paste", "Pegar", "edit-paste", paste, paste_ok));
-    r.replace(act_if("ops.paste_link", "Pegar como enlace", "insert-link", paste_link, paste_ok));
+    r.replace(act_if("ops.paste_link", "Pegar como enlace", "insert-link", paste_link, paste_link_ok));
     r.replace(act_if("ops.copy_path", "Copiar la ruta", "edit-copy", copy_path, copy_path_ok));
     r.replace(act_if("ops.trash", "Mover a la papelera", "user-trash", trash, trash_ok));
     r.replace(act_if("ops.delete", "Borrar para siempre", "edit-delete", delete, trash_ok));
@@ -74,9 +74,14 @@ fn paste_dest(p: &Pane, args: &ActionArgs) -> Option<PathBuf> {
 
 fn paste_ok(q: &Query) -> bool {
     // Mientras el `Move` de un corte sigue en marcha no se vuelve a pegar lo mismo.
-    !q.state.clipboard.paths.is_empty()
+    (!q.state.clipboard.paths.is_empty() || q.state.clipboard.image.is_some())
         && q.state.clipboard.moving.is_none()
         && q.target_pane().is_some_and(|p| paste_dest(p, q.args).is_some())
+}
+
+/// Un enlace necesita archivos (una imagen copiada no es uno).
+fn paste_link_ok(q: &Query) -> bool {
+    paste_ok(q) && !q.state.clipboard.paths.is_empty()
 }
 
 fn copy_path_ok(q: &Query) -> bool {
@@ -178,6 +183,11 @@ fn paste(ctx: &mut Ctx, args: &ActionArgs) -> R {
     };
     let sources = ctx.state.clipboard.paths.clone();
     if sources.is_empty() {
+        // Una imagen copiada en otra app: se guarda como archivo (si el nombre está tomado,
+        // el trabajo elige otro).
+        if let Some((bytes, ext)) = ctx.state.clipboard.image.clone() {
+            send_job(ctx, JobSpec::WriteData { bytes, name: format!("Imagen pegada.{ext}"), dest });
+        }
         return Ok(());
     }
     match ctx.state.clipboard.mode {
@@ -805,6 +815,24 @@ mod tests {
         assert_eq!(job_spec(&cmds[0]), &JobSpec::Copy { sources: vec!["/x/y".into()], dest: "/p".into() });
         assert!(matches!(&cmds[0], Command::Job { origin: Some(w), .. } if *w == f.win));
         assert_eq!(f.s.clipboard.paths.len(), 1);
+    }
+
+    #[test]
+    fn pegar_una_imagen_copiada_en_otra_app_la_guarda() {
+        let mut f = fx();
+        let bytes: std::sync::Arc<[u8]> = vec![1u8, 2, 3].into();
+        f.s.apply(&nido_core::event::Event::ClipboardImage { bytes: bytes.clone(), ext: "png".into() });
+        assert!(f.enabled("ops.paste", &none()));
+        assert!(!f.enabled("ops.paste_link", &none()));
+        f.ok("ops.paste", none());
+        let cmds = f.take();
+        assert_eq!(
+            job_spec(&cmds[0]),
+            &JobSpec::WriteData { bytes, name: "Imagen pegada.png".into(), dest: "/p".into() }
+        );
+        // Copiar otra cosa sin archivos la quita.
+        f.s.apply(&nido_core::event::Event::ClipboardExternal { paths: vec![], cut: false });
+        assert!(!f.enabled("ops.paste", &none()));
     }
 
     #[test]

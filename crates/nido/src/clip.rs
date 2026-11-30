@@ -77,6 +77,12 @@ impl Clip {
         self.has_files = !paths.is_empty();
         Some(Event::ClipboardExternal { paths, cut })
     }
+
+    /// Otra app copió una imagen. Cuenta como contenido: lo próximo sin archivos la vacía.
+    pub fn external_image(&mut self, bytes: std::sync::Arc<[u8]>, ext: String) -> Event {
+        self.has_files = true;
+        Event::ClipboardImage { bytes, ext }
+    }
 }
 
 impl Module for Clip {
@@ -412,7 +418,13 @@ mod tests {
         let tipos = tipos.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
         let previo = if tipos.trim().is_empty() {
             None
-        } else if tipos.lines().all(|l| l.starts_with("text/") || l == "UTF8_STRING" || l == "STRING" || l == "TEXT") {
+        } else if tipos.lines().all(|l| {
+            l.starts_with("text/")
+                || l.starts_with("application/x-nido-propio")
+                || l == "UTF8_STRING"
+                || l == "STRING"
+                || l == "TEXT"
+        }) {
             Command::new("wl-paste").args(["--no-newline", "-t", "text/plain"]).output().ok().map(|o| o.stdout)
         } else {
             eprintln!("el portapapeles tiene algo que no es texto ({tipos:?}): no se toca");
@@ -489,6 +501,31 @@ mod tests {
         matar(&mut wc);
         if ext != Some((vec![PathBuf::from("/tmp/nido prueba/a%b")], true)) {
             errores.push(format!("externo: {ext:?}"));
+        }
+
+        // sistema -> nido: una imagen (como «Copiar imagen» del navegador).
+        t.events.clear();
+        let png = b"\x89PNG\r\n\x1a\nnido";
+        let mut wc = Command::new("wl-copy")
+            .args(["--foreground", "-t", "image/png"])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("wl-copy");
+        if let Some(mut si) = wc.stdin.take() {
+            let _ = si.write_all(png);
+        }
+        dispatch_for(&mut lp, &mut t, Duration::from_secs(5), |t| {
+            t.events.iter().any(|e| matches!(e, WlEvent::ClipboardImage { .. }))
+        });
+        let img = t.events.iter().find_map(|e| match e {
+            WlEvent::ClipboardImage { bytes, ext } => Some((bytes.to_vec(), ext.clone())),
+            _ => None,
+        });
+        eprintln!("imagen: {:?}", img.as_ref().map(|(b, e)| (b.len(), e)));
+        matar(&mut wc);
+        if img != Some((png.to_vec(), "png".into())) {
+            errores.push(format!("imagen: {img:?}"));
         }
 
         // Restaurar lo que había.

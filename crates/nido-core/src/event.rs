@@ -114,6 +114,12 @@ pub enum Event {
         paths: Vec<PathBuf>,
         cut: bool,
     },
+    /// Otra app copió una imagen (no un archivo, p. ej. «Copiar imagen» del navegador):
+    /// pegar la guarda como archivo nuevo con extensión `ext`.
+    ClipboardImage {
+        bytes: Arc<[u8]>,
+        ext: String,
+    },
 
     // ---- general ----
     SpawnDone {

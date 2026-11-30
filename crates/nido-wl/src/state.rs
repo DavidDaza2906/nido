@@ -81,7 +81,14 @@ pub(crate) enum Internal {
     /// Datos de un soltar (el MIME ya se sabe en `dropping`).
     DropData(u64, io::Result<Vec<u8>>),
     /// Contenido del portapapeles de otra app (generación, gnome, uri-list, kde).
-    Selection { generation: u64, gnome: Option<Vec<u8>>, uris: Option<Vec<u8>>, kde: Option<Vec<u8>> },
+    Selection {
+        generation: u64,
+        gnome: Option<Vec<u8>>,
+        uris: Option<Vec<u8>>,
+        kde: Option<Vec<u8>>,
+        /// Una imagen sin archivos (bytes y extensión).
+        image: Option<(Vec<u8>, String)>,
+    },
     /// Texto del portapapeles pedido con `request_paste` (RFC 0003).
     Paste { surface: SurfaceId, primary: bool, data: Option<Vec<u8>> },
 }
@@ -1224,8 +1231,14 @@ impl WlState {
     pub fn on_internal(&mut self, m: Internal) {
         match m {
             Internal::DropData(serial, data) => self.finish_drop(serial, data),
-            Internal::Selection { generation, gnome, uris, kde } => {
+            Internal::Selection { generation, gnome, uris, kde, image } => {
                 if generation != self.selection_gen {
+                    return;
+                }
+                if let Some((bytes, ext)) = image.filter(|(b, _)| !b.is_empty()) {
+                    // Lo próximo sin archivos tiene que vaciarla aunque se repita.
+                    self.last_external = None;
+                    self.out.push(WlEvent::ClipboardImage { bytes: bytes.into(), ext });
                     return;
                 }
                 let host = self.host.clone();
@@ -1790,7 +1803,18 @@ impl DataDeviceHandler for WlState {
         let gnome = if has(uri::GNOME_COPIED) { open(uri::GNOME_COPIED) } else { None };
         let uris = if gnome.is_none() && has(uri::URI_LIST) { open(uri::URI_LIST) } else { None };
         let kde = if uris.is_some() && has(uri::KDE_CUT) { open(uri::KDE_CUT) } else { None };
-        if gnome.is_none() && uris.is_none() {
+        // Sin archivos, una imagen (PNG si la ofrecen: la convierten las apps sin perder nada).
+        let image_mime = if gnome.is_none() && uris.is_none() {
+            if has("image/png") {
+                Some("image/png".to_string())
+            } else {
+                mimes.iter().find(|m| m.starts_with("image/")).cloned()
+            }
+        } else {
+            None
+        };
+        let image = image_mime.as_deref().and_then(|m| open(m).map(|fd| (fd, image_ext(m))));
+        if gnome.is_none() && uris.is_none() && image.is_none() {
             self.on_external_selection(Vec::new(), false);
             return;
         }
@@ -1798,7 +1822,8 @@ impl DataDeviceHandler for WlState {
         let spawned = std::thread::Builder::new().name("nido-wl-portapapeles".into()).spawn(move || {
             let read = |fd: Option<OwnedFd>| fd.and_then(|f| pipe::read_all(f, pipe::TIMEOUT, pipe::MAX_BYTES).ok());
             let (gnome, uris, kde) = (read(gnome), read(uris), read(kde));
-            let _ = tx.send(Internal::Selection { generation, gnome, uris, kde });
+            let image = image.and_then(|(fd, ext)| read(Some(fd)).map(|b| (b, ext)));
+            let _ = tx.send(Internal::Selection { generation, gnome, uris, kde, image });
         });
         if let Err(e) = spawned {
             log::warn!("no se pudo leer el portapapeles: {e}");
@@ -1956,5 +1981,30 @@ mod tests {
         rgba_to_shm(&src, &mut dst);
         assert_eq!(&dst[..4], &[0, 0, 128, 128]);
         assert_eq!(&dst[4..], &[30, 20, 10, 255]);
+    }
+}
+
+/// La extensión de archivo para una imagen `image/<tipo>`.
+fn image_ext(mime: &str) -> String {
+    let sub = mime.strip_prefix("image/").unwrap_or("png");
+    let sub = sub.split(';').next().unwrap_or("png").trim();
+    match sub {
+        "jpeg" | "pjpeg" => "jpg".into(),
+        "svg+xml" => "svg".into(),
+        "x-icon" | "vnd.microsoft.icon" => "ico".into(),
+        s if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric()) => s.to_ascii_lowercase(),
+        _ => "png".into(),
+    }
+}
+
+#[cfg(test)]
+mod imagen {
+    #[test]
+    fn extension_de_la_imagen() {
+        assert_eq!(super::image_ext("image/png"), "png");
+        assert_eq!(super::image_ext("image/jpeg"), "jpg");
+        assert_eq!(super::image_ext("image/webp"), "webp");
+        assert_eq!(super::image_ext("image/svg+xml"), "svg");
+        assert_eq!(super::image_ext("image/../x"), "png");
     }
 }

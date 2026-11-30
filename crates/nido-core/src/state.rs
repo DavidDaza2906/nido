@@ -236,12 +236,15 @@ pub struct Clip {
     /// que pegar quedaría bloqueado.
     #[serde(skip)]
     pub moving: Option<JobId>,
+    /// Una imagen copiada en otra app (bytes y extensión); pegar la guarda como archivo.
+    #[serde(skip)]
+    pub image: Option<(std::sync::Arc<[u8]>, String)>,
 }
 
 impl Clip {
     /// Cambio hecho por nido (lo publica el binario).
     pub fn set_files(&mut self, paths: Vec<PathBuf>, mode: ClipMode) {
-        *self = Clip { paths, mode, text: None, external: false, serial: self.serial + 1, moving: None };
+        *self = Clip { paths, mode, text: None, external: false, serial: self.serial + 1, moving: None, image: None };
     }
 
     pub fn set_text(&mut self, text: String) {
@@ -252,6 +255,7 @@ impl Clip {
             external: false,
             serial: self.serial + 1,
             moving: None,
+            image: None,
         };
     }
 }
@@ -1197,6 +1201,19 @@ impl State {
                     external: true,
                     serial: self.clipboard.serial + 1,
                     moving: None,
+                    image: None,
+                };
+                out.chrome = true;
+            }
+            Event::ClipboardImage { bytes, ext } => {
+                self.clipboard = Clip {
+                    paths: vec![],
+                    mode: ClipMode::Copy,
+                    text: None,
+                    external: true,
+                    serial: self.clipboard.serial + 1,
+                    moving: None,
+                    image: Some((bytes.clone(), ext.clone())),
                 };
                 out.chrome = true;
             }

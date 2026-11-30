@@ -523,6 +523,10 @@ impl App {
                     self.on_event(e);
                 }
             }
+            WlEvent::ClipboardImage { bytes, ext } => {
+                let e = self.mods.clip.external_image(bytes, ext);
+                self.on_event(e);
+            }
             WlEvent::Wake(w) => self.wake(w),
         }
     }

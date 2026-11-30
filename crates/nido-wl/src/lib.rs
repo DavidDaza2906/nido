@@ -67,6 +67,8 @@ pub enum WlEvent {
     /// Otra app puso o quitó archivos en el portapapeles. El binario lo convierte en
     /// `Event::ClipboardExternal` y lo aplica al estado. No llega por cambios hechos por nido.
     ClipboardFiles { paths: Vec<PathBuf>, cut: bool },
+    /// Otra app copió una imagen sin archivo (bytes y extensión: `png`, `jpg`…).
+    ClipboardImage { bytes: std::sync::Arc<[u8]>, ext: String },
     /// Venció un `wake_in`.
     Wake(WindowId),
 }
