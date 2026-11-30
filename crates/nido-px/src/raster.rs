@@ -211,7 +211,7 @@ impl TextBitmaps {
         Vello::glyphs(ctx, &mut self.res, d, t);
         ctx.flush();
         let mut pm = vello_cpu::Pixmap::new(w, h);
-        ctx.render(&mut pm, &mut self.res);
+        ctx.render_with(vello_cpu::PixmapMut::from(&mut pm), &mut self.res, Default::default());
         let bytes = w as usize * h as usize * 4;
         Some(Bitmap {
             src: Arc::downgrade(d),
@@ -224,32 +224,41 @@ impl TextBitmaps {
         })
     }
 
-    /// Si se pasa del presupuesto, suelta lo más viejo que no se usó en este cuadro.
+    /// Suelta los textos cuyo layout ya no existe (no se van a volver a pedir) y, si se pasa
+    /// del presupuesto, los menos usados (LRU) que no se dibujaron en este cuadro hasta quedar
+    /// en 3/4 del presupuesto.
     pub fn trim(&mut self) {
-        // Los textos cuyo layout ya no existe no se van a volver a pedir.
+        let (frame, mut vivos) = (self.frame, 0);
+        // `last` con los KiB en los 24 bits de abajo (hacia abajo, al menos 1): ordenado da el
+        // cuadro de corte, sin otro `sort` genérico en el binario.
+        let mut v: Vec<u64> = Vec::new();
+        for b in self.map.values().filter(|b| b.src.strong_count() > 0) {
+            vivos += b.bytes;
+            if b.last < frame {
+                v.push((b.last << 24) | (b.bytes as u64 >> 10).clamp(1, 0xFF_FFFF));
+            }
+        }
+        let mut cut = None;
+        if vivos > self.budget {
+            v.sort_unstable();
+            let mut sobra = vivos - self.budget * 3 / 4;
+            for x in v {
+                if sobra == 0 {
+                    break;
+                }
+                cut = Some(x >> 24);
+                sobra = sobra.saturating_sub(((x & 0xFF_FFFF) as usize) << 10);
+            }
+        }
         let mut freed = 0;
         self.map.retain(|_, b| {
-            let alive = b.src.strong_count() > 0;
-            if !alive {
+            let keep = b.src.strong_count() > 0 && !cut.is_some_and(|c| b.last <= c);
+            if !keep {
                 freed += b.bytes;
             }
-            alive
+            keep
         });
         self.bytes -= freed;
-        if self.bytes <= self.budget {
-            return;
-        }
-        let mut v: Vec<((usize, u32, u64), u64)> =
-            self.map.iter().filter(|(_, b)| b.last < self.frame).map(|(k, b)| (*k, b.last)).collect();
-        v.sort_by_key(|e| e.1);
-        for (k, _) in v {
-            if self.bytes <= self.budget * 3 / 4 {
-                break;
-            }
-            if let Some(b) = self.map.remove(&k) {
-                self.bytes -= b.bytes;
-            }
-        }
     }
 }
 
@@ -257,18 +266,13 @@ impl TextBitmaps {
 pub(crate) struct Vello {
     ctx: vello_cpu::RenderContext,
     res: vello_cpu::Resources,
-    tmp: vello_cpu::Pixmap,
 }
 
 impl Vello {
     pub fn new() -> Self {
         // Un hilo: el lienzo vive en el hilo de la UI (y vello_cpu viene sin `multithreading`).
         let settings = vello_cpu::RenderSettings { num_threads: 0, ..Default::default() };
-        Vello {
-            ctx: vello_cpu::RenderContext::new_with(1, 1, settings),
-            res: vello_cpu::Resources::new(),
-            tmp: vello_cpu::Pixmap::new(1, 1),
-        }
+        Vello { ctx: vello_cpu::RenderContext::new_with(1, 1, settings), res: vello_cpu::Resources::new() }
     }
 
     /// Dibuja un texto en el contexto actual (con su transformación ya puesta por fuera).
@@ -288,11 +292,11 @@ impl Vello {
         }
     }
 
-    /// Rasteriza `items` dentro de `region` y deja el resultado (RGBA premultiplicado) en
-    /// `self.tmp`.
-    pub fn render(&mut self, items: &[Item], region: IRect, bm: &mut TextBitmaps) -> &vello_cpu::Pixmap {
+    /// Anota en el contexto las operaciones de `items` que tocan `region` (sin rasterizar
+    /// todavía). Devuelve el tamaño de la región.
+    fn encode(&mut self, items: &[Item], region: IRect, bm: &mut TextBitmaps) -> (u16, u16) {
         let (w, h) = (region.w().clamp(1, u16::MAX as i32) as u16, region.h().clamp(1, u16::MAX as i32) as u16);
-        let Vello { ctx, res, tmp } = self;
+        let Vello { ctx, .. } = self;
         ctx.reset_and_resize(w, h);
         let base = Affine::translate((-region.x0 as f64, -region.y0 as f64));
         let mut clips = 0usize;
@@ -377,9 +381,7 @@ impl Vello {
             ctx.pop_clip();
         }
         ctx.flush();
-        tmp.resize(w, h);
-        ctx.render(&mut *tmp, res);
-        tmp
+        (w, h)
     }
 }
 
@@ -544,31 +546,91 @@ pub(crate) struct Raster {
     pub backend: Backend,
     vello: Option<Vello>,
     skia: Option<Skia>,
+    /// tiny-skia se elige al construir: con `Backend::Vello` constante (el binario), el
+    /// compilador ve que nunca se usa y lo deja fuera del ejecutable.
+    skia_draw: SkiaDraw,
     pub text: TextBitmaps,
 }
 
+type SkiaDraw = fn(&mut Raster, &[Item], IRect, &mut [u8], usize);
+
 impl Raster {
+    #[inline]
     pub fn new(backend: Backend) -> Self {
-        Raster { backend, vello: None, skia: None, text: TextBitmaps::new() }
+        let skia_draw: SkiaDraw = match backend {
+            Backend::TinySkia => Raster::draw_skia,
+            Backend::Vello => |_, _, _, _, _| {},
+        };
+        Raster { backend, vello: None, skia: None, skia_draw, text: TextBitmaps::new() }
     }
 
-    /// Dibuja `region` y la copia a `out` (de `stride_px` píxeles por fila).
+    fn draw_skia(&mut self, items: &[Item], region: IRect, out: &mut [u8], stride_px: usize) {
+        if let Some(p) = self.skia.get_or_insert_with(Skia::new).render(items, region, &mut self.text) {
+            copy_rgba_to_argb(
+                p.data(),
+                region.w() as usize,
+                region.h() as usize,
+                out,
+                stride_px,
+                region.x0 as usize,
+                region.y0 as usize,
+            );
+        }
+    }
+
+    /// Dibuja `region` en `out` (ARGB8888 de `stride_px` píxeles por fila).
+    ///
+    /// Con vello_cpu no hay buffer intermedio: rasteriza **directo** en las filas de la región
+    /// dentro de `out` (con `offset` en x) y después reordena los canales ahí mismo. Si la
+    /// región no ocupa todo el ancho, primero la deja transparente y compone encima (`SrcOver`
+    /// sobre transparente da los mismos bytes que limpiar), para no tocar lo de los costados.
+    // Se llama desde varios lugares: una sola copia en el binario (PLAN §1, presupuesto).
+    #[inline(never)]
     pub fn draw(&mut self, items: &[Item], region: IRect, out: &mut [u8], stride_px: usize) {
-        if region.is_empty() {
+        if region.is_empty() || region.x0 < 0 || region.y0 < 0 {
             return;
         }
-        let rw = region.w() as usize;
-        let rh = region.h() as usize;
-        let src: &[u8] = match self.backend {
+        let (rw, rh) = (region.w() as usize, region.h() as usize);
+        let (x0, y0) = (region.x0 as usize, region.y0 as usize);
+        match self.backend {
             Backend::Vello => {
-                self.vello.get_or_insert_with(Vello::new).render(items, region, &mut self.text).data_as_u8_slice()
+                let full = x0 == 0 && rw == stride_px;
+                let Some(rows) = out.get_mut(y0 * stride_px * 4..(y0 + rh) * stride_px * 4) else { return };
+                let each_row = |rows: &mut [u8], f: fn(&mut [u8])| {
+                    for row in rows.chunks_exact_mut(stride_px * 4) {
+                        if let Some(px) = row.get_mut(x0 * 4..(x0 + rw) * 4) {
+                            f(px);
+                        }
+                    }
+                };
+                if !full {
+                    each_row(rows, |px| px.fill(0));
+                }
+                let v = self.vello.get_or_insert_with(Vello::new);
+                v.encode(items, region, &mut self.text);
+                let (Ok(w), Ok(h)) = (u16::try_from(stride_px), u16::try_from(rh)) else { return };
+                let Some(pm) = vello_cpu::PixmapMut::new(w, h, rows) else { return };
+                let settings = vello_cpu::RasterizerSettings {
+                    target_init: if full {
+                        vello_cpu::TargetInit::Clear(vello_cpu::color::AlphaColor::TRANSPARENT)
+                    } else {
+                        vello_cpu::TargetInit::SrcOver
+                    },
+                    offset: (region.x0, 0),
+                    ..Default::default()
+                };
+                v.ctx.render_with(pm, &mut v.res, settings);
+                each_row(rows, rgba_to_argb_in_place);
             }
-            Backend::TinySkia => match self.skia.get_or_insert_with(Skia::new).render(items, region, &mut self.text) {
-                Some(p) => p.data(),
-                None => return,
-            },
-        };
-        copy_rgba_to_argb(src, rw, rh, out, stride_px, region.x0 as usize, region.y0 as usize);
+            Backend::TinySkia => (self.skia_draw)(self, items, region, out, stride_px),
+        }
+    }
+}
+
+/// RGBA premultiplicado → ARGB8888 little-endian (B, G, R, A) sobre el mismo buffer.
+fn rgba_to_argb_in_place(buf: &mut [u8]) {
+    for p in buf.chunks_exact_mut(4) {
+        p.swap(0, 2);
     }
 }
 

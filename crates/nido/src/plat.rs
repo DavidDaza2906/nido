@@ -11,7 +11,7 @@ use nido_ui::PopupPlacement;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-pub use nido_wl::WindowOptions;
+pub use nido_wl::{Paint, Presented, WindowOptions};
 
 /// Lo que la app necesita de la plataforma. Ningún método bloquea.
 pub trait Plat {
@@ -24,6 +24,15 @@ pub trait Plat {
     fn buffer_size(&self, s: SurfaceId) -> (u32, u32, f32);
     /// Presenta un cuadro (ARGB8888 premultiplicado) y pide el próximo `Frame` si `more`.
     fn present(&mut self, s: SurfaceId, pixels: &[u8], damage: &[(i32, i32, i32, i32)], more: bool);
+    /// Presenta pintando **directo** en el buffer de la plataforma (W4-3: una sola copia del
+    /// cuadro). `paint` recibe sus bytes (ARGB8888 premultiplicado, del tamaño de
+    /// [`Plat::buffer_size`], ya con el cuadro anterior), pinta lo dañado y devuelve ese daño;
+    /// `None` si no pudo. Sin compositor no hay buffer: [`Presented::Busy`].
+    fn present_with(&mut self, _s: SurfaceId, _more: bool, _paint: &mut Paint<'_>) -> Presented {
+        Presented::Busy
+    }
+    /// La superficie quedó quieta: la plataforma puede soltar los buffers de repuesto.
+    fn release_spare(&mut self, _s: SurfaceId) {}
     fn request_frame(&mut self, s: SurfaceId);
     /// Abre un popup. Con `parent`, `anchor` es relativo a ese popup (RFC 0003).
     fn open_popup(
@@ -73,6 +82,12 @@ impl Plat for WlPlat {
     }
     fn present(&mut self, s: SurfaceId, pixels: &[u8], damage: &[(i32, i32, i32, i32)], more: bool) {
         self.0.present(s, pixels, damage, more)
+    }
+    fn present_with(&mut self, s: SurfaceId, more: bool, paint: &mut Paint<'_>) -> Presented {
+        self.0.present_with(s, more, paint)
+    }
+    fn release_spare(&mut self, s: SurfaceId) {
+        self.0.release_spare(s)
     }
     fn request_frame(&mut self, s: SurfaceId) {
         self.0.request_frame(s)

@@ -2,8 +2,13 @@
 //!
 //! **Doble buffer con daño.** El compositor puede estar leyendo el buffer A mientras nido
 //! escribe el B. Cuando le toca otra vez al A, le faltan los cambios que se hicieron en el B.
-//! Por eso cada buffer guarda lo que tiene "viejo" ([`Stale`]): al escribir en él se copia el
-//! daño de este cuadro **más** lo que le quedó pendiente, y nunca la pantalla entera a ciegas.
+//! Por eso cada buffer guarda lo que tiene "viejo" ([`Stale`]): antes de pintar en él se copia
+//! eso **del último buffer presentado** ([`copy_rects`]) y después la UI pinta solo el daño
+//! de este cuadro directo ahí. No hay una copia privada del cuadro fuera de los buffers shm.
+//!
+//! **En reposo, un solo buffer.** Cuando la superficie está quieta, los buffers que el
+//! compositor ya soltó (todos menos el último) devuelven sus páginas ([`release_pages`]) y
+//! quedan "viejos enteros": el próximo cuadro los rehace copiando del último.
 
 /// Un rectángulo en píxeles físicos: `(x, y, ancho, alto)`.
 pub type R = (i32, i32, i32, i32);
@@ -48,6 +53,25 @@ pub fn copy_rects(dst: &mut [u8], src: &[u8], w: u32, h: u32, rects: Option<&[R]
     }
 }
 
+/// Devuelve al sistema las páginas enteras de `data` (memoria compartida de un buffer que nadie
+/// está leyendo): `madvise(MADV_REMOVE)` las saca del memfd y después se leen como ceros.
+pub fn release_pages(data: &mut [u8]) {
+    // SAFETY: `sysconf` no tiene precondiciones.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as usize;
+    let start = data.as_mut_ptr() as usize;
+    let a = start.div_ceil(page) * page;
+    let b = (start + data.len()) / page * page;
+    if b > a {
+        // SAFETY: `[a, b)` son páginas enteras dentro de `data` (redondeadas hacia adentro, sin
+        // tocar las vecinas de otro buffer); el buffer no lo usa nadie y quien lo vuelva a usar
+        // lo marca viejo entero y lo copia completo antes de mostrarlo.
+        let r = unsafe { libc::madvise(a as *mut libc::c_void, b - a, libc::MADV_REMOVE) };
+        if r != 0 {
+            log::debug!("madvise(MADV_REMOVE): {}", std::io::Error::last_os_error());
+        }
+    }
+}
+
 /// Más de esto y se copia el buffer entero: sale más barato que recorrer tantos pedazos.
 const MAX_RECTS: usize = 32;
 
@@ -75,6 +99,12 @@ impl Stale {
                 v.extend_from_slice(damage);
             }
         }
+    }
+
+    /// Lo que le falta a este buffer (`None` = todo) para estar al día con el último cuadro.
+    /// Lo deja marcado como limpio.
+    pub fn take(&mut self) -> Option<Vec<R>> {
+        std::mem::replace(self, Stale::clean()).0
     }
 
     /// Lo que hay que copiar para dejar este buffer al día con `damage` aplicado (`None` =
@@ -127,6 +157,30 @@ mod tests {
         assert_eq!(px(&dst, 1, 0), 0);
         copy_rects(&mut dst, &src, w, h, None);
         assert!(dst.iter().all(|&b| b == 9));
+    }
+
+    #[test]
+    fn soltar_paginas_deja_ceros_y_no_toca_las_vecinas() {
+        // Memoria compartida de verdad (un memfd, como el pool de SCTK).
+        let len = 6 * 4096;
+        // SAFETY: llamadas al sistema sobre un fd y un mapeo propios del test.
+        unsafe {
+            let fd = libc::memfd_create(c"nido-wl-test".as_ptr(), 0);
+            assert!(fd >= 0);
+            assert_eq!(libc::ftruncate(fd, len as libc::off_t), 0);
+            let p = libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0);
+            assert_ne!(p, libc::MAP_FAILED);
+            let all = std::slice::from_raw_parts_mut(p as *mut u8, len);
+            all.fill(7);
+            // Un "buffer" que empieza y termina a mitad de página.
+            release_pages(&mut all[100..5 * 4096 + 10]);
+            assert_eq!(all[99], 7, "la página del vecino de antes no se toca");
+            assert_eq!(all[4095], 7, "la primera página es compartida: se conserva");
+            assert!(all[4096..5 * 4096].iter().all(|&b| b == 0), "las páginas enteras se soltaron");
+            assert_eq!(all[5 * 4096 + 20], 7, "la última página es compartida: se conserva");
+            libc::munmap(p, len);
+            libc::close(fd);
+        }
     }
 
     #[test]

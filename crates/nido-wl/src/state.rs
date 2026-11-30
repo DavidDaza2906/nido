@@ -10,6 +10,7 @@ use crate::buffer::{self, R, SCALE_ONE, Stale};
 use crate::keys;
 use crate::pipe;
 use crate::uri::{self, Payload};
+use crate::{Paint, Presented};
 use nido_core::geom::{Point, Rect, Size};
 use nido_core::ids::{SurfaceId, WindowId};
 use nido_core::image::SharedImage;
@@ -164,6 +165,8 @@ enum Role {
 struct Buf {
     buf: Buffer,
     stale: Stale,
+    /// Sus páginas están en memoria (`false` después de [`WlState::release_spare`]).
+    resident: bool,
 }
 
 /// Una superficie dibujable (ventana o popup).
@@ -178,6 +181,10 @@ struct Surf {
     viewport: Option<WpViewport>,
     frac: Option<WpFractionalScaleV1>,
     bufs: Vec<Buf>,
+    /// El último buffer presentado (el único al día con todos los cuadros).
+    last: Option<usize>,
+    /// Reintentos de [`WlState::release_spare`] desde el último cuadro presentado.
+    spare_tries: u8,
     buf_size: (u32, u32),
     configured: bool,
     frame_pending: bool,
@@ -546,6 +553,8 @@ impl WlState {
             viewport,
             frac,
             bufs: Vec::new(),
+            last: None,
+            spare_tries: 0,
             buf_size: (0, 0),
             configured: false,
             frame_pending: false,
@@ -557,8 +566,8 @@ impl WlState {
 
     pub fn close_window(&mut self, id: WindowId) {
         // Primero los popups, después la ventana: un popup no puede sobrevivir a su padre.
-        self.surfaces.retain(|s| !matches!(s.id, SurfaceId::Popup { window, .. } if window == id));
-        self.surfaces.retain(|s| s.id != SurfaceId::Window(id));
+        self.drop_surfaces(&|s| matches!(s, SurfaceId::Popup { window, .. } if *window == id));
+        self.drop_surfaces(&|s| *s == SurfaceId::Window(id));
         if let Some((_, t)) = self.wakes.remove(&id)
             && let Some(lp) = &self.lp
         {
@@ -643,43 +652,63 @@ impl WlState {
         }
     }
 
+    /// Presenta un cuadro ya pintado en `pixels` (todo el buffer): copia solo el daño a un
+    /// buffer libre. Si no hay ninguno libre, lo guarda y lo presenta en el próximo cuadro.
     pub fn present(&mut self, sid: SurfaceId, pixels: &[u8], damage: &[R], more: bool) {
         let Some(i) = self.idx(sid) else { return };
-        if !self.surfaces[i].configured {
-            log::debug!("present antes del primer configure: se ignora");
-            return;
-        }
         let (w, h) = self.surfaces[i].physical();
-        let len = w as usize * h as usize * 4;
-        if pixels.len() != len {
+        if pixels.len() != w as usize * h as usize * 4 {
             // Cambió el tamaño o la escala entre `buffer_size` y `present`: que la UI redibuje.
-            log::debug!("present con {} bytes, se esperaban {len} ({w}×{h}): se pide otro cuadro", pixels.len());
+            log::debug!("present con {} bytes ({w}×{h}): se pide otro cuadro", pixels.len());
             self.out.push(WlEvent::Frame(sid));
             return;
         }
+        // Si quedó guardado un cuadro sin presentar, este lo reemplaza pero hereda su daño.
+        let damage: Option<Vec<R>> = match self.surfaces[i].held.take() {
+            Some((_, None)) => None,
+            _ if damage.is_empty() => None,
+            Some((_, Some(old))) => Some(old.into_iter().chain(damage.iter().copied()).collect()),
+            None => Some(damage.to_vec()),
+        };
+        let r = self.present_with(sid, more, &mut |buf| {
+            buffer::copy_rects(buf, pixels, w, h, damage.as_deref());
+            Some(damage.clone().unwrap_or_else(|| vec![(0, 0, w as i32, h as i32)]))
+        });
+        if r == Presented::Busy
+            && let Some(i) = self.idx(sid)
+        {
+            self.surfaces[i].held = Some((pixels.to_vec(), damage));
+        }
+    }
+
+    /// Presenta pintando **directo** en un buffer shm libre: `paint` recibe sus bytes (ARGB8888,
+    /// `ancho × alto × 4`, ya al día con el cuadro anterior) y devuelve el daño que pintó, o
+    /// `None` si no pudo (tamaño distinto: se pide otro cuadro). Lo que el buffer tenía viejo se
+    /// copia antes del último buffer presentado, así nunca hay una copia privada del cuadro.
+    // Se llama desde varios lugares: una sola copia en el binario (PLAN §1, presupuesto).
+    #[inline(never)]
+    pub fn present_with(&mut self, sid: SurfaceId, more: bool, paint: &mut Paint<'_>) -> Presented {
+        let Some(i) = self.idx(sid) else { return Presented::Busy };
+        if !self.surfaces[i].configured {
+            log::debug!("present antes del primer configure: se ignora");
+            return Presented::Busy;
+        }
+        let (w, h) = self.surfaces[i].physical();
+        let len = w as usize * h as usize * 4;
         if self.pool.is_none() {
             match SlotPool::new(len * 2, &self.shm) {
                 Ok(p) => self.pool = Some(p),
                 Err(e) => {
                     log::error!("no se pudo crear la memoria compartida: {e}");
-                    return;
+                    return Presented::Busy;
                 }
             }
         }
-        let Some(pool) = self.pool.as_mut() else { return };
+        let Some(pool) = self.pool.as_mut() else { return Presented::Busy };
         let s = &mut self.surfaces[i];
-        // Si quedó guardado un cuadro sin presentar, este lo reemplaza pero hereda su daño.
-        let merged: Vec<R>;
-        let damage: &[R] = match s.held.take() {
-            Some((_, None)) => &[],
-            Some((_, Some(old))) if !damage.is_empty() => {
-                merged = old.into_iter().chain(damage.iter().copied()).collect();
-                &merged
-            }
-            _ => damage,
-        };
         if s.buf_size != (w, h) {
-            s.bufs.clear();
+            free_bufs(pool, &mut s.bufs);
+            s.last = None;
             s.buf_size = (w, h);
         }
         // Un buffer que el compositor ya soltó; si no hay, uno nuevo (hasta tres).
@@ -687,40 +716,69 @@ impl WlState {
         if pick.is_none() {
             if s.bufs.len() >= 3 {
                 log::debug!("los tres buffers están ocupados: se presenta en el próximo cuadro");
-                // `damage` ya incluye el de un cuadro guardado antes que tampoco salió.
-                s.held = Some((pixels.to_vec(), (!damage.is_empty()).then(|| damage.to_vec())));
                 if !s.frame_pending {
                     self.ask_frame(i);
                     self.surfaces[i].wl().commit();
                 }
-                return;
+                return Presented::Busy;
             }
             match pool.create_buffer(w as i32, h as i32, w as i32 * 4, wl_shm::Format::Argb8888) {
                 Ok((buf, _)) => {
-                    s.bufs.push(Buf { buf, stale: Stale::full() });
+                    s.bufs.push(Buf { buf, stale: Stale::full(), resident: true });
                     pick = Some(s.bufs.len() - 1);
                 }
                 Err(e) => {
                     log::error!("no se pudo crear un buffer de {w}×{h}: {e}");
-                    return;
+                    return Presented::Busy;
                 }
             }
         }
-        let Some(b) = pick else { return };
-        let regions = s.bufs[b].stale.take_with(damage);
-        match s.bufs[b].buf.canvas(pool) {
-            Some(canvas) => buffer::copy_rects(canvas, pixels, w, h, regions.as_deref()),
-            None => return,
+        let Some(b) = pick else { return Presented::Busy };
+        // Ponerlo al día: lo que se pintó en los otros desde la última vez que se usó este.
+        let mut complete = true;
+        match (s.bufs[b].stale.take(), s.last) {
+            (Some(v), _) if v.is_empty() => {}
+            (need, Some(src)) if src != b && src < s.bufs.len() => {
+                let from = pool.raw_data_mut(&s.bufs[src].buf.slot());
+                let (fp, fl) = (from.as_ptr(), from.len());
+                let to = pool.raw_data_mut(&s.bufs[b].buf.slot());
+                if fl >= len && to.len() >= len {
+                    // SAFETY: `fp` apunta a `fl` bytes del mmap del pool, que sigue vivo; son los
+                    // de otro slot (`src != b`), así que no se solapan con `to`.
+                    let from = unsafe { std::slice::from_raw_parts(fp, len) };
+                    buffer::copy_rects(&mut to[..len], from, w, h, need.as_deref());
+                }
+            }
+            _ => complete = false,
+        }
+        s.bufs[b].resident = true;
+        let Some(canvas) = s.bufs[b].buf.canvas(pool) else { return Presented::Busy };
+        let Some(damage) = paint(canvas) else {
+            if !complete {
+                s.bufs[b].stale = Stale::full();
+            }
+            self.out.push(WlEvent::Frame(sid));
+            return Presented::Busy;
+        };
+        // Un daño que cubre todo el buffer lo deja al día aunque no tuviera cuadro anterior.
+        complete |= damage.iter().any(|&(x, y, rw, rh)| x <= 0 && y <= 0 && x + rw >= w as i32 && y + rh >= h as i32);
+        if !complete {
+            log::debug!("buffer nuevo sin cuadro anterior y daño parcial: se pide repintar todo");
+        }
+        if damage.is_empty() {
+            return Presented::Done;
         }
         for (j, other) in s.bufs.iter_mut().enumerate() {
             if j != b {
-                other.stale.add(damage);
+                other.stale.add(&damage);
             }
         }
+        s.last = Some(b);
+        s.spare_tries = 0;
         let wl = s.wl().clone();
         if let Err(e) = s.bufs[b].buf.attach_to(&wl) {
             log::error!("no se pudo adjuntar el buffer: {e:?}");
-            return;
+            return Presented::Busy;
         }
         if let Some(vp) = &s.viewport {
             wl.set_buffer_scale(1);
@@ -728,21 +786,74 @@ impl WlState {
         } else {
             wl.set_buffer_scale((s.scale120 / SCALE_ONE).max(1) as i32);
         }
-        if damage.is_empty() {
-            wl.damage_buffer(0, 0, w as i32, h as i32);
-        } else {
-            for r in damage {
-                if let Some((x, y, rw, rh)) = buffer::clip(*r, w, h) {
-                    wl.damage_buffer(x, y, rw, rh);
-                }
+        for r in &damage {
+            if let Some((x, y, rw, rh)) = buffer::clip(*r, w, h) {
+                wl.damage_buffer(x, y, rw, rh);
             }
         }
         if more {
             self.ask_frame(i);
         }
         wl.commit();
+        if complete { Presented::Done } else { Presented::Repaint }
     }
 
+    /// Cierra las superficies que cumplen `f`, devolviendo antes las páginas de sus buffers.
+    fn drop_surfaces(&mut self, f: &dyn Fn(&SurfaceId) -> bool) {
+        for s in self.surfaces.iter_mut().filter(|s| f(&s.id)) {
+            if let Some(pool) = self.pool.as_mut() {
+                free_bufs(pool, &mut s.bufs);
+            }
+        }
+        self.surfaces.retain(|s| !f(&s.id));
+    }
+
+    /// La superficie está quieta: devuelve al sistema las páginas de los buffers que no son el
+    /// último presentado y que el compositor ya soltó. En reposo queda **un** buffer con el
+    /// cuadro; el próximo cuadro rehace el otro copiando del último (unos ms, una vez).
+    pub fn release_spare(&mut self, sid: SurfaceId) {
+        let (Some(i), Some(pool)) = (self.idx(sid), self.pool.as_mut()) else { return };
+        let s = &mut self.surfaces[i];
+        if s.frame_pending {
+            return;
+        }
+        let mut busy = false;
+        for (j, b) in s.bufs.iter_mut().enumerate() {
+            if Some(j) == s.last || !b.resident {
+                continue;
+            }
+            if b.buf.canvas(pool).is_none() {
+                busy = true;
+                continue;
+            }
+            let slot = b.buf.slot();
+            buffer::release_pages(pool.raw_data_mut(&slot));
+            b.resident = false;
+            b.stale = Stale::full();
+        }
+        // El compositor todavía no soltó alguno (lo suelta al mostrar el último): se reintenta
+        // en el próximo `Frame`, a lo sumo dos veces por reposo (no es un timer).
+        if busy && s.spare_tries < 2 {
+            s.spare_tries += 1;
+            self.ask_frame(i);
+            self.surfaces[i].wl().commit();
+        }
+    }
+}
+
+/// Suelta `bufs` devolviendo antes sus páginas (las que el compositor no está leyendo): el pool
+/// reutiliza el espacio de un buffer suelto, pero sus páginas quedarían residentes.
+fn free_bufs(pool: &mut SlotPool, bufs: &mut Vec<Buf>) {
+    for b in bufs.iter_mut() {
+        if b.resident && b.buf.canvas(pool).is_some() {
+            let slot = b.buf.slot();
+            buffer::release_pages(pool.raw_data_mut(&slot));
+        }
+    }
+    bufs.clear();
+}
+
+impl WlState {
     fn on_configure(&mut self, i: usize, size: (u32, u32)) {
         let s = &mut self.surfaces[i];
         let first = !s.configured;
@@ -854,6 +965,8 @@ impl WlState {
             viewport,
             frac,
             bufs: Vec::new(),
+            last: None,
+            spare_tries: 0,
             buf_size: (0, 0),
             configured: false,
             frame_pending: false,
@@ -865,7 +978,7 @@ impl WlState {
 
     pub fn close_popup(&mut self, sid: SurfaceId) {
         if matches!(sid, SurfaceId::Popup { .. }) {
-            self.surfaces.retain(|s| s.id != sid);
+            self.drop_surfaces(&|s| *s == sid);
         }
     }
 
@@ -1361,7 +1474,7 @@ impl PopupHandler for WlState {
 
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
         if let Some(sid) = self.sid_of(popup.wl_surface()) {
-            self.surfaces.retain(|s| s.id != sid);
+            self.drop_surfaces(&|s| *s == sid);
             self.out.push(WlEvent::PopupClosed(sid));
         }
     }

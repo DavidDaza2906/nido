@@ -90,6 +90,12 @@ impl Previews {
         }
     }
 
+    /// Tamaño de lo guardado: `(previews, pedidos sin terminar, respuestas esperadas)`. Las
+    /// tres tienen tope aunque un plugin conteste `Pending` y nunca termine (W4-3).
+    pub fn stats(&self) -> (usize, usize, usize) {
+        (self.got.len(), self.asked.borrow().len(), self.by_reply.len())
+    }
+
     /// ¿Ya hay (o ya se pidió) el preview de esta versión del archivo?
     pub fn is_known(&self, path: &Path, mtime: Option<SystemTime>) -> bool {
         self.got.get(path).is_some_and(|c| c.mtime == mtime)

@@ -10,6 +10,12 @@
 //! 2. [`App::flush`]: acciones de plugins, ventanas que abrir o cerrar, `Ui::sync` + los
 //!    `sync` de los módulos, `Watch`/`Unwatch`, comandos al `Router`, y al final pintar lo
 //!    dañado de cada superficie que no esté esperando su `Frame`.
+//!
+//! Memoria (W4-3): en la sesión real el lienzo no tiene píxeles propios; anota el cuadro y lo
+//! rasteriza directo en el buffer shm de `nido-wl` ([`Plat::present_with`]), así hay **una**
+//! copia del cuadro. Cuando una superficie queda quieta, `nido-wl` devuelve las páginas del
+//! buffer de repuesto ([`Plat::release_spare`]). Las miniaturas viven en una LRU que protege lo
+//! dibujado en el último cuadro (`nido_thumbs::Memoria`).
 
 use crate::chrome::Chrome;
 use crate::clip::Clip;
@@ -18,7 +24,7 @@ use crate::dnd::Dnd;
 use crate::hooks::{Hx, Module};
 use crate::menus::Menus;
 use crate::places::Places;
-use crate::plat::{Plat, WindowOptions};
+use crate::plat::{Plat, Presented, WindowOptions};
 use crate::preview::{PreviewPanel, Previews};
 use crate::res::{self, Res};
 use crate::sources::{Plugins, Thumbs};
@@ -1201,6 +1207,7 @@ impl App {
     pub fn render(&mut self) {
         let real = self.plat.is_real();
         let now = self.now();
+        let mut painted = false;
         for i in 0..self.wins.len() {
             let id = self.wins[i].id;
             let mut surfaces = vec![SurfaceId::Window(id)];
@@ -1219,8 +1226,14 @@ impl App {
                     continue;
                 }
                 let win = &mut self.wins[i];
-                let entry =
-                    win.canvases.entry(s).or_insert_with(|| (Canvas::new(Backend::Vello, pw, ph, scale), (0, 0, 0.0)));
+                // En la sesión real el lienzo no tiene píxeles propios: anota el cuadro y lo
+                // rasteriza directo en el buffer shm de `nido-wl` (una sola copia del cuadro).
+                // Sin compositor (`shot`, tests) pinta en memoria propia.
+                let entry = win.canvases.entry(s).or_insert_with(|| {
+                    let mut c = Canvas::new(Backend::Vello, 0, 0, scale);
+                    c.set_deferred(real);
+                    (c, (0, 0, 0.0))
+                });
                 let fresh = entry.1 != (pw, ph, scale);
                 if fresh {
                     entry.0.resize(pw, ph, scale);
@@ -1230,42 +1243,62 @@ impl App {
                     }
                 }
                 let canvas = &mut entry.0;
-                let damage = match s {
+                let t = Instant::now();
+                let needs = match s {
                     SurfaceId::Popup { key, .. } if win.mod_popups.contains_key(&key) => {
-                        let Some(p) = win.mod_popups.get_mut(&key) else { continue };
-                        if !p.dirty && !fresh {
-                            continue;
-                        }
-                        p.dirty = false;
-                        let owner = p.owner;
-                        let full = Rect::new(0.0, 0.0, pw as f32 / scale, ph as f32 / scale);
-                        canvas.begin(&[]);
-                        canvas.fill_rect(full, self.res.theme.colors.surface);
-                        let mut hx = hx!(self, id, s, now);
-                        self.mods.list()[owner].popup_paint(key, canvas, &mut hx);
-                        canvas.finish()
+                        win.mod_popups.get(&key).is_some_and(|p| p.dirty) || fresh
                     }
-                    _ => {
-                        if !win.ui.needs_paint(s) && !fresh {
-                            continue;
-                        }
-                        let mut cx = res::cx(&self.state, &self.registry, &mut self.res, id, now);
-                        let t = Instant::now();
-                        let d = win.ui.paint(s, canvas, &mut cx);
-                        if self.opts.timings && self.first_frame.is_none() {
-                            eprintln!("nido: pintar el primer cuadro {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
-                        }
-                        d
-                    }
+                    _ => win.ui.needs_paint(s) || fresh,
                 };
-                if damage.is_empty() {
-                    continue;
+                let mut damage = Vec::new();
+                if needs {
+                    // Las miniaturas que se dibujen desde ahora cuentan como visibles.
+                    if !painted {
+                        painted = true;
+                        self.res.thumbs.nuevo_cuadro();
+                    }
+                    damage = match s {
+                        SurfaceId::Popup { key, .. } if win.mod_popups.contains_key(&key) => {
+                            let Some(p) = win.mod_popups.get_mut(&key) else { continue };
+                            p.dirty = false;
+                            let owner = p.owner;
+                            let full = Rect::new(0.0, 0.0, pw as f32 / scale, ph as f32 / scale);
+                            canvas.begin(&[]);
+                            canvas.fill_rect(full, self.res.theme.colors.surface);
+                            let mut hx = hx!(self, id, s, now);
+                            self.mods.list()[owner].popup_paint(key, canvas, &mut hx);
+                            canvas.finish()
+                        }
+                        _ => {
+                            let mut cx = res::cx(&self.state, &self.registry, &mut self.res, id, now);
+                            win.ui.paint(s, canvas, &mut cx)
+                        }
+                    };
                 }
                 if real {
-                    self.plat.present(s, canvas.pixels(), &damage, true);
+                    // Lo pintado (o lo que quedó esperando un buffer libre) va directo al shm.
+                    if !canvas.has_pending() {
+                        if !needs {
+                            self.plat.release_spare(s);
+                        }
+                        continue;
+                    }
+                    let r = self.plat.present_with(s, true, &mut |buf| canvas.render_into(buf));
                     win.frames.insert(s);
+                    if r == Presented::Repaint {
+                        // El buffer no tenía el cuadro anterior: el próximo se pinta entero.
+                        entry.1 = (0, 0, 0.0);
+                    }
+                    if r == Presented::Busy || damage.is_empty() {
+                        continue;
+                    }
+                } else if damage.is_empty() {
+                    continue;
                 } else {
                     self.plat.present(s, &[], &damage, false);
+                }
+                if self.opts.timings && self.first_frame.is_none() {
+                    eprintln!("nido: pintar el primer cuadro {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
                 }
                 if self.first_listed.is_none()
                     && s == SurfaceId::Window(id)
@@ -1288,6 +1321,10 @@ impl App {
                     }
                 }
             }
+        }
+        if painted {
+            // Si las miniaturas pasan del tope, sale lo que no se dibujó en este cuadro.
+            self.res.thumbs.fin_cuadro();
         }
     }
 

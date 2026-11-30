@@ -9,6 +9,10 @@
 //!   de Wayland), listo para copiar a la superficie.
 //! - Daño: [`Canvas::begin`] recibe las regiones sucias; todo lo que se dibuja fuera se
 //!   descarta, y [`Canvas::finish`] devuelve lo que hay que reportar con `wl_surface.damage`.
+//! - **Una sola copia del cuadro** ([`Canvas::set_deferred`]): en la sesión real el lienzo no
+//!   tiene píxeles propios; [`Canvas::finish`] solo anota el cuadro y [`Canvas::render_into`] lo
+//!   rasteriza directo en el buffer compartido de la plataforma. `nido shot` y los tests usan
+//!   el modo normal, con memoria propia ([`Canvas::pixels`]).
 //! - Texto: [`TextEngine::layout`] da forma una vez y devuelve un [`TextLayout`] que se guarda
 //!   en caché; dibujarlo después no vuelve a dar forma (PLAN.md §2.1).
 //!
@@ -209,6 +213,17 @@ struct Uploaded {
     src: Weak<Rgba>,
     tex: Arc<Texture>,
     last: u64,
+    bytes: usize,
+}
+
+/// Presupuesto de las texturas subidas con [`Canvas::upload`] cuya imagen sigue viva en otra
+/// caché (iconos, miniaturas). Las de imágenes que ya nadie tiene se sueltan en cada cuadro.
+pub const TEXTURE_BUDGET: usize = 8 << 20;
+
+/// Un cuadro terminado en modo diferido que espera su buffer: las operaciones y sus regiones.
+struct Pending {
+    items: Vec<Item>,
+    regions: Vec<IRect>,
 }
 
 /// El lienzo. Uno por superficie (ventana o popup).
@@ -217,8 +232,13 @@ pub struct Canvas {
     width: u32,
     height: u32,
     scale: f32,
-    /// ARGB8888 premultiplicado, little-endian.
+    /// ARGB8888 premultiplicado, little-endian. Vacío en modo diferido.
     buf: Vec<u8>,
+    /// Modo diferido: sin `buf`; los cuadros esperan en `pending` hasta `render_into`.
+    deferred: bool,
+    pending: Vec<Pending>,
+    /// Bytes de las texturas en `images`.
+    tex_bytes: usize,
     /// Daño del cuadro actual, en físicos, sin solapes grandes.
     damage: Vec<IRect>,
     /// Unión de `damage` (para descartar rápido).
@@ -234,6 +254,7 @@ pub struct Canvas {
 
 impl Canvas {
     /// `width`/`height` en píxeles **físicos**; `scale` es la escala fraccional del monitor.
+    #[inline]
     pub fn new(backend: Backend, width: u32, height: u32, scale: f32) -> Self {
         let mut c = Canvas {
             raster: Raster::new(backend),
@@ -241,6 +262,9 @@ impl Canvas {
             height: 0,
             scale: 1.0,
             buf: Vec::new(),
+            deferred: false,
+            pending: Vec::new(),
+            tex_bytes: 0,
             damage: Vec::new(),
             damage_all: IRect::EMPTY,
             items: Vec::new(),
@@ -267,8 +291,9 @@ impl Canvas {
         if width != self.width || height != self.height {
             self.width = width;
             self.height = height;
-            self.buf = vec![0; width as usize * height as usize * 4];
+            self.buf = if self.deferred { Vec::new() } else { vec![0; width as usize * height as usize * 4] };
         }
+        self.pending.clear();
         self.items.clear();
         self.clips.clear();
         self.damage.clear();
@@ -277,6 +302,91 @@ impl Canvas {
 
     pub fn scale(&self) -> f32 {
         self.scale
+    }
+
+    /// Modo diferido: el lienzo suelta sus píxeles y no vuelve a reservarlos. [`Canvas::finish`]
+    /// anota el cuadro sin rasterizarlo y [`Canvas::render_into`] lo dibuja directo en el buffer
+    /// que preste la plataforma (que ya tiene el cuadro anterior). Así hay una sola copia del
+    /// cuadro en memoria. Al cambiar de modo se descarta lo anotado y lo dibujado.
+    pub fn set_deferred(&mut self, on: bool) {
+        if self.deferred != on {
+            self.deferred = on;
+            let (w, h) = (self.width, self.height);
+            self.width = 0;
+            self.resize(w, h, self.scale);
+        }
+    }
+
+    pub fn is_deferred(&self) -> bool {
+        self.deferred
+    }
+
+    /// Hay cuadros terminados que esperan [`Canvas::render_into`].
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Olvida los cuadros que esperaban (la plataforma pidió repintar todo).
+    pub fn discard_pending(&mut self) {
+        self.pending.clear();
+    }
+
+    /// Rasteriza los cuadros anotados (en orden) directo en `out`: ARGB8888 premultiplicado de
+    /// `ancho × alto × 4` bytes sin relleno, que ya debe tener el cuadro anterior (solo se tocan
+    /// las regiones dañadas). Devuelve el daño físico de todos ellos, `(x, y, w, h)`.
+    ///
+    /// `None` (y se conservan) si `out` no tiene el tamaño del lienzo.
+    pub fn render_into(&mut self, out: &mut [u8]) -> Option<Vec<(i32, i32, i32, i32)>> {
+        if out.len() != self.width as usize * self.height as usize * 4 {
+            return None;
+        }
+        let stride = self.width as usize;
+        let mut dmg = Vec::new();
+        for p in std::mem::take(&mut self.pending) {
+            for r in &p.regions {
+                self.raster.draw(&p.items, *r, out, stride);
+                dmg.push((r.x0, r.y0, r.w(), r.h()));
+            }
+        }
+        self.after_frame();
+        Some(dmg)
+    }
+
+    /// Después de rasterizar: suelta textos y texturas que ya no hacen falta.
+    fn after_frame(&mut self) {
+        self.raster.text.trim();
+        self.trim_textures();
+    }
+
+    /// Suelta las texturas cuya imagen ya nadie tiene (no se pueden volver a pedir) y, si se
+    /// pasa de [`TEXTURE_BUDGET`], todas las que no se dibujaron en este cuadro (son copias:
+    /// si vuelven a la vista se suben otra vez desde la imagen, que guarda su propia caché LRU).
+    fn trim_textures(&mut self) {
+        let (now, over) = (self.frame, self.tex_bytes > TEXTURE_BUDGET);
+        let gone: Vec<u64> = self
+            .images
+            .iter()
+            .filter(|(_, u)| u.last != now && (over || u.src.strong_count() == 0))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            self.drop_image(id);
+        }
+    }
+
+    fn drop_image(&mut self, id: u64) {
+        if let Some(u) = self.images.remove(&id) {
+            self.tex_bytes -= u.bytes;
+            let ptr = u.src.as_ptr() as usize;
+            if self.by_ptr.get(&ptr) == Some(&id) {
+                self.by_ptr.remove(&ptr);
+            }
+        }
+    }
+
+    /// Bytes de las texturas subidas (copias premultiplicadas de iconos y miniaturas).
+    pub fn texture_bytes(&self) -> usize {
+        self.tex_bytes
     }
 
     /// Tamaño lógico.
@@ -455,8 +565,15 @@ impl Canvas {
         let id = self.next_image;
         self.next_image += 1;
         let tex = Arc::new(make_texture(img, self.raster.backend));
-        self.images.insert(id, Uploaded { src: Arc::downgrade(img), tex, last: self.frame });
-        self.by_ptr.insert(ptr, id);
+        let bytes = tex.w as usize * tex.h as usize * 4;
+        self.tex_bytes += bytes;
+        self.images.insert(id, Uploaded { src: Arc::downgrade(img), tex, last: self.frame, bytes });
+        // Si la dirección ya estaba, la entrada vieja era de una imagen muerta: se suelta.
+        if let Some(old) = self.by_ptr.insert(ptr, id)
+            && let Some(u) = self.images.remove(&old)
+        {
+            self.tex_bytes -= u.bytes;
+        }
         ImageHandle(id)
     }
 
@@ -493,12 +610,7 @@ impl Canvas {
         let gone: Vec<u64> =
             self.images.iter().filter(|(_, u)| now.saturating_sub(u.last) > frames as u64).map(|(id, _)| *id).collect();
         for id in gone {
-            if let Some(u) = self.images.remove(&id) {
-                let ptr = u.src.as_ptr() as usize;
-                if self.by_ptr.get(&ptr) == Some(&id) {
-                    self.by_ptr.remove(&ptr);
-                }
-            }
+            self.drop_image(id);
         }
     }
 
@@ -546,7 +658,8 @@ impl Canvas {
     }
 
     /// Termina el cuadro. Devuelve el daño en píxeles **físicos** `(x, y, w, h)` para
-    /// `wl_surface.damage_buffer`.
+    /// `wl_surface.damage_buffer`. En modo diferido no rasteriza: el cuadro queda anotado para
+    /// [`Canvas::render_into`].
     pub fn finish(&mut self) -> Vec<(i32, i32, i32, i32)> {
         while !self.clips.is_empty() {
             self.clip_pop();
@@ -554,20 +667,29 @@ impl Canvas {
         // Quita los recortes que no encierran nada.
         let items = std::mem::take(&mut self.items);
         let items = prune_clips(items);
+        let out = self.damage.iter().map(|r| (r.x0, r.y0, r.w(), r.h())).collect();
+        let regions = std::mem::take(&mut self.damage);
+        self.damage_all = IRect::EMPTY;
+        if self.deferred {
+            if !regions.is_empty() {
+                self.pending.push(Pending { items, regions });
+            }
+            return out;
+        }
         let stride = self.width as usize;
-        for r in &self.damage {
+        for r in &regions {
             self.raster.draw(&items, *r, &mut self.buf, stride);
         }
         self.items = items;
         self.items.clear();
-        self.raster.text.trim();
-        let out = self.damage.iter().map(|r| (r.x0, r.y0, r.w(), r.h())).collect();
+        self.damage = regions;
         self.damage.clear();
-        self.damage_all = IRect::EMPTY;
+        self.after_frame();
         out
     }
 
-    /// Los píxeles ARGB8888 premultiplicados (little-endian), fila por fila.
+    /// Los píxeles ARGB8888 premultiplicados (little-endian), fila por fila. Vacío en modo
+    /// diferido (los píxeles viven en el buffer de la plataforma).
     pub fn pixels(&self) -> &[u8] {
         &self.buf
     }
