@@ -1,0 +1,20 @@
+diff --git a/.config/quickshell/dock-fijadas.json b/.config/quickshell/dock-fijadas.json
+--- a/.config/quickshell/dock-fijadas.json
++++ b/.config/quickshell/dock-fijadas.json
+@@ -21,6 +21,16 @@
+     ]
+   },
+   {
++    "clase": "nido",
++    "icono": "system-file-manager",
++    "comando": [
++      "/home/usuario/.local/bin/nido"
++    ],
++    "clases": [
++      "nido"
++    ]
++  },
++  {
+     "clase": "tidal-hifi",
+     "icono": "tidal-hifi",
+     "comando": [
