@@ -93,6 +93,7 @@ pub fn build(modal: &Modal, cx: &mut Cx, ex: &Extras) -> Dialog {
         Modal::Properties { paths, .. } => properties(cx, paths, ex),
         Modal::OpenWith { paths, mime, .. } => open_with(paths, mime, ex),
         Modal::ConnectServer => connect_server(),
+        Modal::RenameSidebar { place, url } => rename_sidebar(cx, *place, url.as_deref()),
         Modal::Password { device, error } => password(cx, *device, error.as_deref()),
         Modal::Error { text } => error(text),
         Modal::Compress { pane, paths } => compress(cx, *pane, paths),
@@ -564,6 +565,56 @@ fn connect_server() -> Dialog {
             .needs_valid(),
         )
         .button(DialogButton::close("Cancelar"))
+}
+
+/// «Cambiar nombre» de un lugar o de un servidor de la barra lateral.
+fn rename_sidebar(cx: &Cx, place: Option<usize>, url: Option<&str>) -> Dialog {
+    let cfg = &cx.state.config;
+    let (title, now, args) = match (place.and_then(|i| cfg.places.get(i).map(|p| (i, p))), url) {
+        (Some((i, p)), _) => ("Cambiar nombre del lugar", p.label.clone(), ActionArgs::new().with("place", i as i64)),
+        (None, Some(u)) => {
+            let system = cx
+                .state
+                .devices
+                .iter()
+                .find(|d| d.url.as_deref() == Some(u))
+                .map(|d| d.label.clone())
+                .unwrap_or_else(|| u.to_string());
+            let now = cfg.server_names.get(u).cloned().unwrap_or(system);
+            ("Cambiar nombre del servidor", now, ActionArgs::new().with("url", u.to_string()))
+        }
+        (None, None) => ("Cambiar nombre", String::new(), ActionArgs::new()),
+    };
+    let is_server = place.is_none();
+    let mut d = Dialog::new(title).text(format!("Nuevo nombre para «{now}»"), Tone::Dim);
+    if let Some(u) = url.filter(|_| is_server) {
+        d = d.text(u, Tone::Dim);
+    }
+    let mut d = d
+        .field("Nombre", &now, "")
+        .live(0, move |v: &Values, _: &Cx| {
+            let mut l = Live::default();
+            if v.fields[0].trim().is_empty() {
+                if is_server {
+                    l.note = Some("Vacío: vuelve al nombre de siempre".into());
+                } else {
+                    l.error = Some(String::new());
+                }
+            }
+            l
+        })
+        .button(
+            DialogButton::new("Cambiar", BtnStyle::Primary, Role::Default, move |v| {
+                vec![act("sidebar.set_name", args.clone().with("name", v.fields[0].trim().to_string()))]
+            })
+            .needs_valid(),
+        )
+        .button(DialogButton::close("Cancelar"));
+    // Todo seleccionado: escribir reemplaza el nombre.
+    if let Some(tf) = d.field_mut(0) {
+        tf.select_all();
+    }
+    d
 }
 
 fn password(cx: &Cx, device: DeviceId, error: Option<&str>) -> Dialog {

@@ -5,14 +5,19 @@
 //! - el plegado, en `Window::sidebar.collapsed`;
 //! - el orden, en `Window::sidebar.place_order` (una permutación de `config.places`);
 //! - lo oculto, en `config.places[i].hidden`, y se avisa al binario con el `Command::Plugin`
-//!   reservado `nido` / `save_places` para que lo escriba en `config.toml`.
+//!   reservado `nido` / `save_places` para que lo escriba en `config.toml`;
+//! - los nombres: el de un lugar en `config.places[i].label` y el de un servidor en
+//!   `config.server_names` (por su dirección), y se guardan igual.
+//!
+//! `sidebar.show_hidden` vuelve a mostrar todos los ocultos; `sidebar.rename` abre el diálogo
+//! «Cambiar nombre», que termina en `sidebar.set_name`.
 
 use crate::act_if;
 use crate::common::*;
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::command::Command;
 use nido_core::ids::PluginId;
-use nido_core::state::SidebarSection;
+use nido_core::state::{DeviceKind, Modal, SidebarSection};
 
 pub(crate) fn register(r: &mut Registry) {
     r.replace(
@@ -21,6 +26,94 @@ pub(crate) fn register(r: &mut Registry) {
     );
     r.replace(act_if("sidebar.move_place", "Mover el lugar", "", move_place, move_ok).hidden_from_palette());
     r.replace(act_if("sidebar.hide_place", "Ocultar el lugar", "", hide_place, hide_ok).hidden_from_palette());
+    r.replace(act_if("sidebar.show_hidden", "Mostrar lugares ocultos", "view-visible", show_hidden, |q| {
+        q.state.config.places.iter().any(|p| p.hidden)
+    }));
+    r.replace(act_if("sidebar.rename", "Cambiar nombre", "edit-rename", rename, rename_ok).hidden_from_palette());
+    r.replace(act_if("sidebar.set_name", "Poner nombre", "", set_name, set_name_ok).hidden_from_palette());
+}
+
+fn save(ctx: &mut Ctx) {
+    ctx.send(Command::Plugin {
+        plugin: PluginId("nido".into()),
+        name: "save_places".into(),
+        payload: toml::Value::Table(toml::Table::new()),
+    });
+}
+
+/// La dirección del servidor `device` de los argumentos, si es uno de red.
+fn server_url(q_state: &nido_core::State, args: &ActionArgs) -> Option<String> {
+    let id = args.device()?;
+    let d = q_state.devices.iter().find(|d| d.id == id)?;
+    (d.kind == DeviceKind::Network).then(|| d.url.clone()).flatten()
+}
+
+/// Vuelve a mostrar todos los lugares ocultos.
+fn show_hidden(ctx: &mut Ctx, _args: &ActionArgs) -> R {
+    let mut any = false;
+    for p in &mut ctx.state.config.places {
+        any |= std::mem::replace(&mut p.hidden, false);
+    }
+    if any {
+        save(ctx);
+    }
+    Ok(())
+}
+
+fn rename_ok(q: &Query) -> bool {
+    q.win().is_some() && (place_arg(q, "place").is_some() || server_url(q.state, q.args).is_some())
+}
+
+/// Abre «Cambiar nombre» para el lugar `place` o el servidor `device`.
+fn rename(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let n = ctx.state.config.places.len();
+    let place = args.int("place").and_then(|i| usize::try_from(i).ok()).filter(|i| *i < n);
+    let url = if place.is_some() { None } else { server_url(ctx.state, args) };
+    if place.is_none() && url.is_none() {
+        return Err(bad("sidebar.rename", "place", "ni un lugar ni un servidor"));
+    }
+    let w = ctx.win_mut().ok_or_else(|| no_pane("sidebar.rename"))?;
+    push_modal(w, Modal::RenameSidebar { place, url });
+    Ok(())
+}
+
+fn set_name_ok(q: &Query) -> bool {
+    q.args.str("name").is_some() && (place_arg(q, "place").is_some() || q.args.str("url").is_some())
+}
+
+/// Pone el nombre `name` al lugar `place` o al servidor `url`. En un servidor, un nombre vacío
+/// vuelve al que da el sistema; un lugar no puede quedar sin nombre.
+fn set_name(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let name = args.str("name").ok_or_else(|| bad("sidebar.set_name", "name", "falta el nombre"))?.trim().to_string();
+    let n = ctx.state.config.places.len();
+    if let Some(i) = args.int("place") {
+        let i = usize::try_from(i)
+            .ok()
+            .filter(|i| *i < n)
+            .ok_or_else(|| bad("sidebar.set_name", "place", "ese lugar no existe"))?;
+        if name.is_empty() {
+            return Err(bad("sidebar.set_name", "name", "un lugar necesita un nombre"));
+        }
+        if ctx.state.config.places[i].label == name {
+            return Ok(());
+        }
+        ctx.state.config.places[i].label = name;
+    } else {
+        let url =
+            args.str("url").ok_or_else(|| bad("sidebar.set_name", "url", "falta el lugar o el servidor"))?.to_string();
+        let names = &mut ctx.state.config.server_names;
+        let before = names.get(&url).cloned();
+        if name.is_empty() {
+            names.remove(&url);
+        } else {
+            names.insert(url.clone(), name);
+        }
+        if names.get(&url) == before.as_ref() {
+            return Ok(());
+        }
+    }
+    save(ctx);
+    Ok(())
 }
 
 fn section(args: &ActionArgs) -> Option<SidebarSection> {
@@ -174,6 +267,76 @@ mod tests {
         text = text.lines().filter(|l| !l.starts_with("place_order")).collect::<Vec<_>>().join("\n");
         let back: State = toml::from_str(&text).expect("sin place_order");
         assert!(back.windows[0].sidebar.place_order.is_empty());
+    }
+
+    fn saves(f: &mut Fx) -> usize {
+        f.take().iter().filter(|c| matches!(c, Command::Plugin { name, .. } if name == "save_places")).count()
+    }
+
+    #[test]
+    fn mostrar_lugares_ocultos() {
+        let mut f = Fx::new("/a", &[]);
+        assert!(!f.enabled("sidebar.show_hidden", &none()), "sin ocultos no aparece en el menú");
+        f.ok("sidebar.hide_place", place(1));
+        f.ok("sidebar.hide_place", place(2));
+        f.take();
+        assert!(f.enabled("sidebar.show_hidden", &none()));
+        f.ok("sidebar.show_hidden", none());
+        assert!(f.s.config.places.iter().all(|p| !p.hidden));
+        assert_eq!(saves(&mut f), 1);
+        assert!(roundtrip(&f).config.places.iter().all(|p| !p.hidden), "se persiste");
+    }
+
+    #[test]
+    fn cambiar_nombre_de_un_lugar_y_de_un_servidor() {
+        use nido_core::ids::DeviceId;
+        use nido_core::state::Device;
+        let mut f = Fx::new("/a", &[]);
+        f.s.devices.push(Device {
+            id: DeviceId(7),
+            label: "server en 192.168.2.18".into(),
+            kind: DeviceKind::Network,
+            mount: Some("/run/user/1000/gvfs/sftp:host=192.168.2.18,user=server".into()),
+            encrypted: false,
+            locked: false,
+            can_unmount: true,
+            can_eject: false,
+            size: None,
+            free: None,
+            icon: None,
+            url: Some("sftp://server@192.168.2.18/".into()),
+        });
+        // El clic derecho sobre el lugar 1 abre el diálogo para ese lugar.
+        f.ok("sidebar.rename", place(1));
+        assert_eq!(f.s.window(f.win).unwrap().modals.last(), Some(&Modal::RenameSidebar { place: Some(1), url: None }));
+        f.ok("win.escape", none());
+        // Sobre el servidor, para su dirección.
+        let dev = ActionArgs::new().with("device", ActionArgs::id_value(7));
+        f.ok("sidebar.rename", dev);
+        assert_eq!(
+            f.s.window(f.win).unwrap().modals.last(),
+            Some(&Modal::RenameSidebar { place: None, url: Some("sftp://server@192.168.2.18/".into()) })
+        );
+        f.take();
+        // Poner los nombres.
+        f.ok("sidebar.set_name", place(1).with("name", "  Mi escritorio "));
+        assert_eq!(f.s.config.places[1].label, "Mi escritorio");
+        let url = || ActionArgs::new().with("url", "sftp://server@192.168.2.18/");
+        f.ok("sidebar.set_name", url().with("name", "Homelab"));
+        assert_eq!(f.s.config.server_names.get("sftp://server@192.168.2.18/").map(String::as_str), Some("Homelab"));
+        assert_eq!(saves(&mut f), 2);
+        let back = roundtrip(&f);
+        assert_eq!(back.config.places[1].label, "Mi escritorio");
+        assert_eq!(back.config.server_names.len(), 1);
+        // Mismo nombre: nada que guardar. Vacío en un servidor: vuelve al de siempre.
+        f.ok("sidebar.set_name", url().with("name", "Homelab"));
+        assert_eq!(saves(&mut f), 0);
+        f.ok("sidebar.set_name", url().with("name", ""));
+        assert!(f.s.config.server_names.is_empty());
+        assert_eq!(saves(&mut f), 1);
+        // Un lugar no puede quedar sin nombre.
+        assert!(f.run("sidebar.set_name", place(1).with("name", " ")).is_err());
+        assert_eq!(f.s.config.places[1].label, "Mi escritorio");
     }
 
     #[test]

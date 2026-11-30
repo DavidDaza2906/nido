@@ -134,6 +134,10 @@ pub struct Config {
     pub places: Vec<Place>,
     #[serde(default = "dc::plugins")]
     pub plugins: Plugins,
+    /// Nombres propios de los servidores de la barra lateral, por dirección
+    /// (`"sftp://server@192.168.2.18/" = "Homelab"`). Los escribe «Cambiar nombre».
+    #[serde(default)]
+    pub server_names: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

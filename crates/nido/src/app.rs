@@ -1194,7 +1194,12 @@ impl App {
             Command::Plugin { plugin, name, .. } if plugin.0 == "nido" && name == "reload_config" => self.reload_all(),
             Command::Plugin { plugin, name, .. } if plugin.0 == "nido" && name == "save_places" => {
                 if let Some(dir) = self.config_dir.clone() {
-                    crate::places::guardar_lugares(dir, self.state.config.places.clone(), self.out.clone());
+                    crate::places::guardar_lugares(
+                        dir,
+                        self.state.config.places.clone(),
+                        self.state.config.server_names.clone(),
+                        self.out.clone(),
+                    );
                 }
             }
             Command::Plugin { plugin, name, payload } => self.on_event(Event::Plugin { plugin, name, payload }),

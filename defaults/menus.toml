@@ -68,7 +68,9 @@ sidebar = [
   { action = "dev.unmount", label = "Desmontar" },
   { action = "dev.eject", label = "Expulsar" },
   { separator = true },
+  { action = "sidebar.rename", label = "Cambiar nombre…" },
   { action = "sidebar.hide_place", label = "Ocultar", args = { on = true } },
+  { action = "sidebar.show_hidden" },
   { separator = true },
   { action = "open.properties" },
 ]

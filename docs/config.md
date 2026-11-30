@@ -159,6 +159,15 @@ path = "trash:"
 icon = "user-trash"
 ```
 
+Clic derecho en un lugar o en un servidor de la sección Red → «Cambiar nombre…». El de un lugar
+cambia su `label`; el de un servidor se guarda en la tabla `[server_names]`, por su dirección
+(vacío = vuelve al nombre que da el sistema):
+
+```toml
+[server_names]
+"sftp://server@192.168.2.18/" = "Homelab"
+```
+
 ---
 
 ## `keymap.toml`
@@ -623,7 +632,10 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 |---|---|---|
 | `sidebar.toggle_section` | plegar o desplegar una sección | `section`, `on` (booleano opcional: `true` pliega, `false` despliega; sin él alterna) |
 | `sidebar.move_place` | cambiar el orden de un lugar (se guarda en el estado de la sesión) | `place`, `before` (opcional; sin él va al final) |
-| `sidebar.hide_place` | ocultar o mostrar un lugar; se guarda como `hidden` en `config.toml` sin tocar el resto del archivo (si no definías lugares, se escribe la lista entera). Para volver a mostrarlo, pon `hidden = false` | `place`, `on` (booleano opcional; sin él alterna) |
+| `sidebar.hide_place` | ocultar o mostrar un lugar; se guarda como `hidden` en `config.toml` sin tocar el resto del archivo (si no definías lugares, se escribe la lista entera). Para volver a mostrarlo: clic derecho en la barra lateral → «Mostrar lugares ocultos», o `hidden = false` | `place`, `on` (booleano opcional; sin él alterna) |
+| `sidebar.show_hidden` | vuelve a mostrar todos los lugares ocultos (y lo guarda en `config.toml`) | — |
+| `sidebar.rename` | abre «Cambiar nombre» para un lugar o un servidor de la barra lateral | `place` o `device` |
+| `sidebar.set_name` | pone el nombre: en un lugar cambia su `label`; en un servidor lo guarda en `[server_names]` (vacío = el nombre de siempre) | `place` o `url`, `name` |
 
 ### Ventana
 

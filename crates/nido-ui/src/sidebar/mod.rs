@@ -623,7 +623,9 @@ impl Widget for Sidebar {
                     } else {
                         k.fg_dim
                     };
-                    let l = cx.text.layout(&d.label, &normal, Some(tw), s);
+                    // Un servidor con nombre propio («Cambiar nombre») lo muestra en vez del suyo.
+                    let label = d.url.as_ref().and_then(|u| cx.state.config.server_names.get(u)).unwrap_or(&d.label);
+                    let l = cx.text.layout(label, &normal, Some(tw), s);
                     if two_lines(d) {
                         let (size, free) = (d.size.unwrap_or(0), d.free.unwrap_or(0).min(d.size.unwrap_or(0)));
                         canvas.text(&l, Point::new(r.x + 32.0, r.y + 5.0), color);

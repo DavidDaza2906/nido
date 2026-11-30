@@ -534,6 +534,9 @@ pub const BUILTIN: &[&str] = &[
     "sidebar.toggle_section", // args: section ("places"|"devices"|"network"), on (opcional: true = plegada)
     "sidebar.move_place",     // args: place (índice en config.places), before (índice; sin él, al final)
     "sidebar.hide_place",     // args: place, on (opcional: true = oculto; sin él, alterna)
+    "sidebar.show_hidden",    // vuelve a mostrar todos los lugares ocultos
+    "sidebar.rename",         // args: place o device (abre el diálogo «Cambiar nombre»)
+    "sidebar.set_name",       // args: place o url, name (vacío en un servidor = su nombre de siempre)
     // ventana
     "win.new",
     "win.close",

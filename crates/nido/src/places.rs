@@ -185,16 +185,82 @@ fn es_places(l: &str) -> bool {
         .is_some_and(|r| r.strip_prefix("places").map(str::trim_start).is_some_and(|r| r.starts_with("]]")))
 }
 
-fn es_hidden(l: &str) -> bool {
-    l.trim_start().strip_prefix("hidden").is_some_and(|r| r.trim_start().starts_with('='))
+fn es_clave(l: &str, k: &str) -> bool {
+    l.trim_start().strip_prefix(k).is_some_and(|r| r.trim_start().starts_with('='))
 }
 
-/// El texto de `config.toml` con `hidden` de cada lugar igual a `places`, tocando solo esas
-/// líneas (los comentarios y el resto quedan como estaban). Si el archivo no define lugares, se
+fn es_hidden(l: &str) -> bool {
+    es_clave(l, "hidden")
+}
+
+fn es_server_names(l: &str) -> bool {
+    l.trim_start()
+        .strip_prefix('[')
+        .filter(|r| !r.starts_with('['))
+        .and_then(|r| r.trim_start().strip_prefix("server_names"))
+        .is_some_and(|r| r.trim_start().starts_with(']'))
+}
+
+/// El texto de `config.toml` con los lugares (`hidden` y `label`) y los nombres de los
+/// servidores (`[server_names]`) iguales a los dados. Ver [`editar_lugares`]. La tabla
+/// `[server_names]` se reescribe entera al final del archivo (sin ella si queda vacía).
+pub fn editar_config(
+    texto: &str,
+    places: &[nido_core::config::Place],
+    servers: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let tabla: toml::Table = toml::from_str(texto).ok()?;
+    // Si el archivo no define lugares y siguen siendo los de fábrica, no se escriben.
+    let mut out = if tabla.get("places").is_none() && places == nido_core::config::Config::default().places {
+        texto.to_string()
+    } else {
+        editar_lugares(texto, places)?
+    };
+    let actuales: std::collections::BTreeMap<String, String> = match tabla.get("server_names") {
+        None => Default::default(),
+        Some(v) => v.clone().try_into().ok()?,
+    };
+    if actuales != *servers {
+        // Solo se sabe reescribir la forma `[server_names]` (o que no exista).
+        let lineas: Vec<&str> = out.split_inclusive('\n').collect();
+        if tabla.contains_key("server_names") && !lineas.iter().any(|l| es_server_names(l)) {
+            return None;
+        }
+        let mut nuevo = String::with_capacity(out.len() + 64);
+        let mut dentro = false;
+        for l in lineas {
+            if es_encabezado(l) {
+                dentro = es_server_names(l);
+            }
+            if !dentro {
+                nuevo.push_str(l);
+            }
+        }
+        if !servers.is_empty() {
+            if !nuevo.is_empty() && !nuevo.ends_with('\n') {
+                nuevo.push('\n');
+            }
+            nuevo.push_str("\n[server_names]\n");
+            for (url, name) in servers {
+                let k = toml::Value::String(url.clone()).to_string();
+                let v = toml::Value::String(name.clone()).to_string();
+                nuevo.push_str(&format!("{k} = {v}\n"));
+            }
+        }
+        out = nuevo;
+    }
+    let leido: toml::Table = toml::from_str(&out).ok()?;
+    let ok_servers: std::collections::BTreeMap<String, String> =
+        leido.get("server_names").cloned().map(|v| v.try_into().ok()).unwrap_or_else(|| Some(Default::default()))?;
+    (ok_servers == *servers).then_some(out)
+}
+
+/// El texto de `config.toml` con `hidden` y `label` de cada lugar iguales a `places`, tocando
+/// solo esas líneas (los comentarios y el resto quedan como estaban). Si el archivo no define lugares, se
 /// agrega la lista entera al final (definir uno reemplaza a los de fábrica). `None` si no se
 /// puede hacer sin riesgo: el archivo no es TOML válido, define los lugares de otra forma
 /// (`places = [...]`) o tiene otra cantidad que la configuración en uso.
-pub fn editar_config(texto: &str, places: &[nido_core::config::Place]) -> Option<String> {
+pub fn editar_lugares(texto: &str, places: &[nido_core::config::Place]) -> Option<String> {
     let tabla: toml::Table = toml::from_str(texto).ok()?;
     let mut out = String::with_capacity(texto.len() + 64);
     match tabla.get("places") {
@@ -230,6 +296,13 @@ pub fn editar_config(texto: &str, places: &[nido_core::config::Place]) -> Option
                     }
                     continue;
                 }
+                if k > 0 && es_clave(l, "label") {
+                    let sangria = &l[..l.len() - l.trim_start().len()];
+                    let fin = if l.ends_with('\n') { "\n" } else { "" };
+                    let v = toml::Value::String(places[k - 1].label.clone()).to_string();
+                    out.push_str(&format!("{sangria}label = {v}{fin}"));
+                    continue;
+                }
                 if k > 0 && es_hidden(l) {
                     let sangria = &l[..l.len() - l.trim_start().len()];
                     let fin = if l.ends_with('\n') { "\n" } else { "" };
@@ -254,6 +327,7 @@ pub fn editar_config(texto: &str, places: &[nido_core::config::Place]) -> Option
         a.len() == places.len()
             && a.iter().zip(places).all(|(v, p)| {
                 v.get("hidden").and_then(toml::Value::as_bool).unwrap_or(false) == p.hidden
+                    && v.get("label").and_then(toml::Value::as_str) == Some(p.label.as_str())
                     && v.get("path").and_then(toml::Value::as_str) == Some(p.path.as_str())
             })
     });
@@ -262,7 +336,12 @@ pub fn editar_config(texto: &str, places: &[nido_core::config::Place]) -> Option
 
 /// Escribe los lugares en `dir/config.toml` en un hilo (nunca en el de la UI). Si el archivo es
 /// un enlace (stow), se escribe el archivo real y el enlace queda. Los problemas salen como aviso.
-pub fn guardar_lugares(dir: PathBuf, places: Vec<nido_core::config::Place>, out: nido_core::EventSink) {
+pub fn guardar_lugares(
+    dir: PathBuf,
+    places: Vec<nido_core::config::Place>,
+    servers: std::collections::BTreeMap<String, String>,
+    out: nido_core::EventSink,
+) {
     use nido_core::event::NoticeLevel;
     let aviso = move |out: &nido_core::EventSink, text: String| {
         out.send(Event::Notice { level: NoticeLevel::Warning, text });
@@ -276,8 +355,8 @@ pub fn guardar_lugares(dir: PathBuf, places: Vec<nido_core::config::Place>, out:
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return aviso(&out, format!("no se guardó la barra lateral: {}: {e}", real.display())),
         };
-        let Some(nuevo) = editar_config(&texto, &places) else {
-            return aviso(&out, format!("no se guardó la barra lateral: edita «hidden» a mano en {}", real.display()));
+        let Some(nuevo) = editar_config(&texto, &places, &servers) else {
+            return aviso(&out, format!("no se guardó la barra lateral: edítala a mano en {}", real.display()));
         };
         if nuevo == texto {
             return;
@@ -305,10 +384,41 @@ mod tests {
     }
 
     #[test]
+    fn nombres_de_lugares_y_servidores_en_config() {
+        use std::collections::BTreeMap;
+        let texto = "# mi config\n[general]\nzoom = 3 # grande\n\n[[places]]\nlabel = \"Inicio\" # casa\npath = \"~\"\n\n[[places]]\nlabel = \"Tmp\"\npath = \"/tmp\"\n";
+        let mut places = vec![lugar("Mi \"casa\"", "~", false), lugar("Tmp", "/tmp", false)];
+        let mut servers = BTreeMap::new();
+        servers.insert("sftp://server@192.168.2.18/".to_string(), "Homelab".to_string());
+        let nuevo = editar_config(texto, &places, &servers).expect("se puede");
+        // Los comentarios y el resto quedan; cambia la línea del nombre y se agrega la tabla.
+        assert!(nuevo.starts_with("# mi config\n[general]\nzoom = 3 # grande\n"));
+        assert!(nuevo.contains("label = 'Mi \"casa\"'\npath = \"~\"\n"), "{nuevo}");
+        assert!(nuevo.ends_with("[server_names]\n\"sftp://server@192.168.2.18/\" = \"Homelab\"\n"), "{nuevo}");
+        let leido: nido_core::config::Config = toml::from_str(&nuevo).expect("válido");
+        assert_eq!(leido.places, places);
+        assert_eq!(leido.server_names, servers);
+        // Otra vez lo mismo: no cambia nada.
+        assert_eq!(editar_config(&nuevo, &places, &servers).as_deref(), Some(nuevo.as_str()));
+        // Cambiar el servidor reescribe la tabla (sin duplicarla); vaciarla la quita.
+        servers.insert("sftp://server@192.168.2.18/".to_string(), "Casa".to_string());
+        let otro = editar_config(&nuevo, &places, &servers).unwrap();
+        assert_eq!(otro.matches("[server_names]").count(), 1);
+        assert!(otro.contains("= \"Casa\""));
+        let vacio = editar_config(&otro, &places, &BTreeMap::new()).unwrap();
+        assert!(!vacio.contains("server_names"), "{vacio}");
+        // Sin lugares en el archivo y con los de fábrica: solo se escribe el servidor.
+        places = nido_core::config::Config::default().places;
+        let solo = editar_config("[general]\nzoom = 1\n", &places, &servers).unwrap();
+        assert!(!solo.contains("[[places]]"), "{solo}");
+        assert!(solo.contains("[server_names]"));
+    }
+
+    #[test]
     fn ocultar_un_lugar_edita_solo_su_linea_y_conserva_los_comentarios() {
         let texto = "# mi config\n[general]\nshow_hidden = true # sí\n\n[[places]]\n# casa\nlabel = \"Inicio\"\npath = \"~\"\n\n[[places]]\nlabel = \"Tmp\"\npath = \"/tmp\"\n  hidden = true # viejo\n[plugins]\ndisabled = []\n";
         let places = [lugar("Inicio", "~", true), lugar("Tmp", "/tmp", false)];
-        let nuevo = editar_config(texto, &places).expect("se puede");
+        let nuevo = editar_lugares(texto, &places).expect("se puede");
         assert_eq!(
             nuevo,
             "# mi config\n[general]\nshow_hidden = true # sí\n\n[[places]]\n# casa\nlabel = \"Inicio\"\npath = \"~\"\n\nhidden = true\n[[places]]\nlabel = \"Tmp\"\npath = \"/tmp\"\n  hidden = false\n[plugins]\ndisabled = []\n"
@@ -317,24 +427,24 @@ mod tests {
         let c: nido_core::config::Config = toml::from_str(&nuevo).expect("valida");
         assert_eq!(c.places, places);
         // Sin cambios, mismo texto.
-        assert_eq!(editar_config(&nuevo, &places).as_deref(), Some(nuevo.as_str()));
+        assert_eq!(editar_lugares(&nuevo, &places).as_deref(), Some(nuevo.as_str()));
     }
 
     #[test]
     fn sin_lugares_en_el_archivo_se_agrega_la_lista_y_lo_raro_no_se_toca() {
         let places = [lugar("Inicio", "~", false), lugar("Música", "~/Música", true)];
-        let nuevo = editar_config("[general]\nshow_hidden = true\n", &places).expect("se puede");
+        let nuevo = editar_lugares("[general]\nshow_hidden = true\n", &places).expect("se puede");
         assert!(nuevo.starts_with("[general]\nshow_hidden = true\n"));
         let c: nido_core::config::Config = toml::from_str(&nuevo).expect("valida");
         assert_eq!(c.places, places);
-        assert!(editar_config("", &places).is_some(), "sin archivo");
+        assert!(editar_lugares("", &places).is_some(), "sin archivo");
         // Otra cantidad de lugares, otra forma de escribirlos o TOML roto: no se toca.
-        assert_eq!(editar_config("[[places]]\nlabel = \"a\"\npath = \"/a\"\n", &places), None);
+        assert_eq!(editar_lugares("[[places]]\nlabel = \"a\"\npath = \"/a\"\n", &places), None);
         assert_eq!(
-            editar_config("places = [{ label = \"a\", path = \"/a\" }, { label = \"b\", path = \"/b\" }]\n", &places),
+            editar_lugares("places = [{ label = \"a\", path = \"/a\" }, { label = \"b\", path = \"/b\" }]\n", &places),
             None
         );
-        assert_eq!(editar_config("[general\n", &places), None);
+        assert_eq!(editar_lugares("[general\n", &places), None);
     }
 
     #[test]
@@ -347,7 +457,7 @@ mod tests {
         std::fs::write(dot.join("config.toml"), "# stow\n[[places]]\nlabel = \"Inicio\"\npath = \"~\"\n").unwrap();
         std::os::unix::fs::symlink(dot.join("config.toml"), cfg.join("config.toml")).unwrap();
         let (sink, got) = nido_core::EventSink::collecting();
-        guardar_lugares(cfg.clone(), vec![lugar("Inicio", "~", true)], sink);
+        guardar_lugares(cfg.clone(), vec![lugar("Inicio", "~", true)], Default::default(), sink);
         let fin = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !std::fs::read_to_string(dot.join("config.toml")).unwrap().contains("hidden = true") {
             assert!(std::time::Instant::now() < fin, "no se escribió: {:?}", got.lock().unwrap());

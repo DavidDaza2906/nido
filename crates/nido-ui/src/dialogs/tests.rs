@@ -776,3 +776,38 @@ fn fechas_y_permisos() {
     assert_eq!(super::fmt::perms(0o100_755), "rwxr-xr-x (0755)");
     assert_eq!(super::fmt::duration(Duration::from_secs(80)), "1 min 20 s");
 }
+
+#[test]
+fn cambiar_nombre_de_un_servidor() {
+    let (mut kit, _) = kit_with(&[]);
+    kit.state.devices.push(Device {
+        id: DeviceId(9),
+        label: "server en 192.168.2.18".into(),
+        kind: DeviceKind::Network,
+        mount: None,
+        encrypted: false,
+        locked: false,
+        can_unmount: true,
+        can_eject: false,
+        size: None,
+        free: None,
+        icon: None,
+        url: Some("sftp://server@192.168.2.18/".into()),
+    });
+    let modal = Modal::RenameSidebar { place: None, url: Some("sftp://server@192.168.2.18/".into()) };
+    let mut d = dialog_for(&mut kit, &modal);
+    // Arranca con el nombre de siempre, seleccionado: escribir lo reemplaza.
+    for c in "Homelab".chars() {
+        send(&mut d, &mut kit, typed(&c.to_string()));
+    }
+    let r = send(&mut d, &mut kit, plain("return"));
+    let (id, args) = first_action(&r);
+    assert_eq!(id, "sidebar.set_name");
+    assert_eq!(args.str("url"), Some("sftp://server@192.168.2.18/"));
+    assert_eq!(args.str("name"), Some("Homelab"));
+    snapshot(&mut d, &mut kit, "rename-servidor");
+    // Un lugar sin nombre no se puede aceptar.
+    let mut d = dialog_for(&mut kit, &Modal::RenameSidebar { place: Some(0), url: None });
+    send(&mut d, &mut kit, plain("backspace"));
+    assert!(send(&mut d, &mut kit, plain("return")).actions.is_empty());
+}

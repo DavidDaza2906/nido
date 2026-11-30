@@ -422,6 +422,12 @@ pub enum Modal {
         reply: ReplyId,
     },
     ConnectServer,
+    /// «Cambiar nombre» en la barra lateral: un lugar (`place`, índice de `config.places`) o un
+    /// servidor (`url`, la dirección de su dispositivo de red).
+    RenameSidebar {
+        place: Option<usize>,
+        url: Option<String>,
+    },
     /// `error`: por qué falló el intento anterior ("contraseña incorrecta").
     Password {
         device: DeviceId,
