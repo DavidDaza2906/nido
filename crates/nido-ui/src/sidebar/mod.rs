@@ -60,7 +60,7 @@ mod tests;
 /// Alto de un título de sección.
 const HEADER_H: f32 = 26.0;
 /// Alto extra de un dispositivo montado con tamaño conocido (texto y barra de espacio libre).
-const DEVICE_EXTRA: f32 = 16.0;
+const DEVICE_EXTRA: f32 = 6.0;
 const TOP: f32 = 12.0;
 const SECTION_GAP: f32 = 10.0;
 const BOTTOM: f32 = 8.0;
@@ -556,7 +556,6 @@ impl Widget for Sidebar {
         let Some(win) = cx.state.window(cx.window) else { return };
         let here = win.pane().location.clone();
         let title = text_style(theme.font.size_small, Weight::BOLD);
-        let small = text_style(theme.font.size_small, Weight::REGULAR);
         let normal = text_style(theme.font.size, Weight::REGULAR);
         let radius = theme.metrics.radius - 2.0;
         let dragged = self.press.filter(|p| p.dragging).map(|p| p.target);
@@ -632,17 +631,15 @@ impl Widget for Sidebar {
                     let l = cx.text.layout(label, &normal, Some(tw), s);
                     if two_lines(d) {
                         let (size, free) = (d.size.unwrap_or(0), d.free.unwrap_or(0).min(d.size.unwrap_or(0)));
-                        canvas.text(&l, Point::new(r.x + 32.0, r.y + 5.0), color);
-                        let txt = format!("{} libres", human_size(free));
-                        let sl = cx.text.layout(&txt, &small, Some(tw), s);
-                        let dim = k.fg_dim;
-                        canvas.text(&sl, Point::new(r.x + 32.0, r.y + 6.0 + l.size.h), dim);
-                        let track = Rect::new(r.x + 32.0, r.bottom() - 8.0, (r.w - 40.0).max(0.0), 3.0);
-                        canvas.fill_rounded(track, 1.5, k.border);
+                        // Como la maqueta: el nombre y debajo solo la barra de uso (el espacio
+                        // libre va en la barra de estado).
+                        canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), color);
+                        let track = Rect::new(r.x + 32.0, r.bottom() - 7.0, (r.w - 40.0).max(0.0), 4.0);
+                        canvas.fill_rounded(track, 2.0, k.border);
                         if size > 0 {
                             let used = 1.0 - free as f32 / size as f32;
-                            let fill = Rect::new(track.x, track.y, (track.w * used).max(2.0).min(track.w), 3.0);
-                            canvas.fill_rounded(fill, 1.5, if used > 0.9 { k.danger } else { k.accent });
+                            let fill = Rect::new(track.x, track.y, (track.w * used).max(2.0).min(track.w), 4.0);
+                            canvas.fill_rounded(fill, 2.0, if used > 0.9 { k.danger } else { k.accent });
                         }
                     } else {
                         canvas.text(&l, Point::new(r.x + 32.0, r.y + (rh - l.size.h) / 2.0), color);

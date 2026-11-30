@@ -35,5 +35,6 @@ toolbar = [
   { action = "ui.title" },
   { action = "ui.view" },
   { action = "pane.toggle_split", icon = "view-split-left-right", label = "◫" },
+  { action = "win.palette", icon = "view-more-horizontal", label = "⋯" },
   { action = "ui.search" },
 ]
