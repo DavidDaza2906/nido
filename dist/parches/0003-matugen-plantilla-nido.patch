@@ -1,0 +1,44 @@
+diff --git a/.config/matugen/config.toml b/.config/matugen/config.toml
+--- a/.config/matugen/config.toml
++++ b/.config/matugen/config.toml
+@@ -130,6 +130,12 @@
+ output_path = '~/.config/quickshell/colors.css'
+ 
+ 
++# nido (explorador de archivos): lee ~/.config/nido/theme.toml y se recolorea solo al
++# cambiar, no hace falta post_hook. La carpeta ~/.config/nido debe existir (mkdir -p).
++[templates.nido]
++input_path = 'templates/nido-theme.toml'
++output_path = '~/.config/nido/theme.toml'
++
+ # Luces RGB del PC: aplica el primary de matugen via OpenRGB
+ # (script: ~/.local/bin/openrgb-matugen  |  log: ~/.local/state/openrgb-matugen.log)
+ [templates.openrgb]
+diff --git a/.config/matugen/templates/nido-theme.toml b/.config/matugen/templates/nido-theme.toml
+new file mode 100644
+--- /dev/null
++++ b/.config/matugen/templates/nido-theme.toml
+@@ -0,0 +1,23 @@
++# Generado por matugen desde templates/nido-theme.toml (repo nido). No editar a mano.
++# En ~/.config/matugen/config.toml:
++#   [templates.nido]
++#   input_path = '~/nido/templates/nido-theme.toml'
++#   output_path = '~/.config/nido/theme.toml'
++# nido vigila el archivo y se recolorea solo (no hace falta post_hook).
++
++[colors]
++bg = "{{ colors.surface.default.hex }}"
++surface = "{{ colors.surface_container_low.default.hex }}"
++surface_alt = "{{ colors.surface_container_high.default.hex }}"
++fg = "{{ colors.on_surface.default.hex }}"
++fg_dim = "{{ colors.on_surface_variant.default.hex }}"
++accent = "{{ colors.primary.default.hex }}"
++accent_fg = "{{ colors.on_primary.default.hex }}"
++selection = "{{ colors.primary_container.default.hex }}"
++selection_fg = "{{ colors.on_primary_container.default.hex }}"
++hover = "{{ colors.on_surface.default.hex }}14"
++border = "{{ colors.outline_variant.default.hex }}"
++danger = "{{ colors.error.default.hex }}"
++warning = "{{ colors.tertiary.default.hex }}"
++success = "{{ colors.secondary.default.hex }}"
++shadow = "{{ colors.shadow.default.hex }}66"

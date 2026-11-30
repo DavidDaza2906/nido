@@ -1,0 +1,12 @@
+diff --git a/.config/hypr/bindings.lua b/.config/hypr/bindings.lua
+--- a/.config/hypr/bindings.lua
++++ b/.config/hypr/bindings.lua
+@@ -12,6 +12,8 @@
+ 
+ hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal .. " --class floating_tui"), { description = "Terminal" })
+ hl.bind(mainMod .. " + F",      hl.dsp.exec_cmd(terminal .. " -e yazi"),      { description = "File manager" })
++-- nido (explorador gráfico): instalado con nido/dist/instalar.sh --aplicar en ~/.local/bin
++hl.bind(mainMod .. " + E",      hl.dsp.exec_cmd("~/.local/bin/nido"),          { description = "File manager (nido)" })
+ hl.bind(mainMod .. " + B",      hl.dsp.exec_cmd(browser),                     { description = "Web browser" })
+ hl.bind(mainMod .. " + M",      hl.dsp.exec_cmd("~/dotfiles/.config/waybar/scripts/theme-switcher.sh"), { description = "Selector de fondos" })
+ hl.bind(mainMod .. " + N",      hl.dsp.exec_cmd(terminal .. " -e nvim"),      { description = "Neovim" })
