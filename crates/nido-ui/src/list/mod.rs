@@ -214,6 +214,10 @@ pub struct ListView {
     on_border: bool,
     drag: Option<Drag>,
     press: Option<usize>,
+    /// Arrastrando la barra de desplazamiento: dónde se la agarró (desde su borde de arriba).
+    bar_drag: Option<f32>,
+    /// El puntero está sobre la barra (se dibuja más ancha).
+    bar_hot: bool,
     // Contadores para tests y mediciones.
     shaped: u64,
 }
@@ -247,6 +251,8 @@ impl ListView {
             on_border: false,
             drag: None,
             press: None,
+            bar_drag: None,
+            bar_hot: false,
             shaped: 0,
             drawn: Vec::new(),
         }
@@ -745,7 +751,89 @@ impl ListView {
         canvas.text(&t, p, cx.theme.colors.fg_dim);
     }
 
+    /// Alto de todas las filas.
+    fn content_h(&self) -> f32 {
+        self.ids.len() as f32 * self.row_h
+    }
+
+    /// Lleva el desplazamiento a `to` (lo pinta ya y avisa a `Pane::scroll`, como la rueda).
+    fn scroll_to(&mut self, to: f32, bounds: Rect) -> Response {
+        let before = self.scroll;
+        self.scroll = to;
+        self.clamp_scroll();
+        if (self.scroll - before).abs() < 0.01 {
+            return Response::consumed();
+        }
+        let mut r = Response::repaint(bounds);
+        let (id, args) = self.scroll_args(self.scroll - self.expected_state_scroll());
+        if self.sent.len() >= 64 {
+            self.sent.remove(0);
+        }
+        self.sent.push(self.scroll);
+        r.actions.push((id, args));
+        r
+    }
+
+    /// La barra de desplazamiento: agarrarla y arrastrar, o un clic en el recorrido salta ahí.
+    /// `None` si el evento no es para ella.
+    fn scrollbar_pointer(&mut self, kind: PointerKind, pos: Point, bounds: Rect) -> Option<Response> {
+        use crate::scrollbar as sb;
+        let body = self.body(bounds);
+        let bar = sb::geo(body, self.content_h(), self.scroll);
+        let in_zone = sb::in_zone(body, pos, bar);
+        let max = self.max_scroll();
+        match kind {
+            PointerKind::Down(nido_core::input::Button::Left) if in_zone => {
+                let b = bar?;
+                let grab = sb::grab(b, pos.y);
+                self.bar_drag = Some(grab);
+                let mut r = self.scroll_to(sb::scroll_at(b, grab, pos.y, max), bounds);
+                r.damage = Some(bounds);
+                r.consumed = true;
+                Some(r)
+            }
+            PointerKind::Move if self.bar_drag.is_some() => {
+                let (Some(grab), Some(b)) = (self.bar_drag, bar) else { return Some(Response::consumed()) };
+                Some(self.scroll_to(sb::scroll_at(b, grab, pos.y, max), bounds))
+            }
+            PointerKind::Up(nido_core::input::Button::Left) if self.bar_drag.is_some() => {
+                self.bar_drag = None;
+                self.bar_hot = in_zone;
+                Some(Response::repaint(bounds))
+            }
+            PointerKind::Move | PointerKind::Enter | PointerKind::Leave if self.drag.is_none() => {
+                let hot = in_zone && !matches!(kind, PointerKind::Leave);
+                if hot != self.bar_hot {
+                    self.bar_hot = hot;
+                    if hot {
+                        let mut r = self.hover_damage(None, bounds);
+                        r = r.merge(Response::repaint(sb::strip(body)));
+                        r.consumed = true;
+                        return Some(r);
+                    }
+                    // Salió de la barra: el resto (hover de filas) lo atiende `pointer`, que
+                    // también redibuja la barra angosta.
+                    return None;
+                }
+                hot.then(Response::consumed)
+            }
+            _ => None,
+        }
+    }
+
     fn pointer(&mut self, kind: PointerKind, pos: Point, mods: Mods, bounds: Rect, cx: &mut Cx) -> Response {
+        let was_hot = self.bar_hot;
+        if let Some(r) = self.scrollbar_pointer(kind, pos, bounds) {
+            return r;
+        }
+        let r = self.pointer_rows(kind, pos, mods, bounds, cx);
+        if was_hot && !self.bar_hot {
+            return r.merge(Response::repaint(crate::scrollbar::strip(self.body(bounds))));
+        }
+        r
+    }
+
+    fn pointer_rows(&mut self, kind: PointerKind, pos: Point, mods: Mods, bounds: Rect, cx: &mut Cx) -> Response {
         let state = cx.state;
         let Some(pane) = state.pane(self.pane) else { return Response::default() };
         match kind {
@@ -906,6 +994,8 @@ impl Widget for ListView {
         } else {
             self.paint_rows(canvas, bounds, &placed, pane, cx);
         }
+        let wide = self.bar_hot || self.bar_drag.is_some();
+        crate::scrollbar::paint(canvas, body, self.content_h(), self.scroll, cx.theme, wide);
         canvas.clip_pop();
         self.paint_header(canvas, bounds, &placed, pane, cx);
         canvas.clip_pop();
@@ -917,7 +1007,7 @@ impl Widget for ListView {
             UiEvent::Focus(false) => {
                 // Si se pierde el puntero a mitad de un arrastre, se termina ahí.
                 let mut r = Response::default();
-                if self.drag.take().is_some() || self.press.take().is_some() {
+                if self.drag.take().is_some() | self.press.take().is_some() | self.bar_drag.take().is_some() {
                     r = Response::repaint(bounds);
                     r.consumed = false;
                 }

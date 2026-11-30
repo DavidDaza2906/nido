@@ -878,3 +878,28 @@ fn cambiar_la_letra_del_tema_vacia_la_cache() {
     fx.paint(&mut v, &mut cv, B);
     assert!(v.shaped >= 2 * s0 - 4, "se vuelve a dar forma con la letra nueva");
 }
+
+#[test]
+fn arrastrar_la_barra_desplaza_la_lista() {
+    let mut fx = Fx::new(many(1000));
+    let mut v = fx.view(B);
+    let x = B.right() - 5.0;
+    let max = v.max_scroll();
+    assert!(max > 0.0);
+    let body = v.body(B);
+    // Agarrar la barra (arriba) no salta; arrastrarla hasta abajo lleva al final.
+    let r = fx.ev(&mut v, PointerKind::Down(nido_core::input::Button::Left), x, body.y + 6.0, B);
+    assert!(r.consumed && r.actions.is_empty(), "{r:?}");
+    fx.ev(&mut v, PointerKind::Move, x, B.bottom() + 500.0, B);
+    assert_eq!(v.scroll(), max);
+    let r = fx.ev(&mut v, PointerKind::Up(nido_core::input::Button::Left), x, B.bottom(), B);
+    assert!(r.consumed && r.actions.is_empty());
+    // Un clic a mitad del recorrido salta hacia ahí.
+    let r = fx.ev(&mut v, PointerKind::Down(nido_core::input::Button::Left), x, body.y + body.h / 2.0, B);
+    assert_eq!(action_names(&r), ["view.scroll"]);
+    assert!((v.scroll() - max / 2.0).abs() < max * 0.05, "{} de {max}", v.scroll());
+    fx.ev(&mut v, PointerKind::Up(nido_core::input::Button::Left), x, body.y, B);
+    // Lejos de la barra, un clic sigue siendo sobre las filas.
+    let r = fx.click(&mut v, B.x + 50.0, body.y + 40.0, B);
+    assert!(!action_names(&r).contains(&"view.scroll"), "{:?}", action_names(&r));
+}

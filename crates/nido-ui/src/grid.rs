@@ -953,7 +953,7 @@ impl Widget for GridView {
         }
         canvas.clip_pop();
         let wide = self.bar_hot || self.bar_drag.is_some();
-        paint_scrollbar(canvas, bounds, &g, scroll, cx.theme, wide);
+        crate::scrollbar::paint(canvas, bounds, g.content_height(), scroll, cx.theme, wide);
 
         // Caché de textos acotada: suelta lo que no se usó en este cuadro.
         if self.texts.len() > TEXT_CACHE_MAX {
@@ -976,16 +976,15 @@ impl Widget for GridView {
         // La barra de desplazamiento: agarrarla y arrastrar, o un clic en el recorrido salta ahí.
         if let Some(g) = self.geo_for(bounds.w) {
             let scroll = self.scroll_for(p, &g, bounds.h);
-            let bar = scrollbar_geo(bounds, &g, scroll);
-            let in_zone = bar.is_some() && bounds.contains(*pos) && pos.x >= bounds.right() - BAR_ZONE;
-            let to_scroll = |grab: f32, (top, track, h, _): (f32, f32, f32, f32)| {
-                let t = ((pos.y - grab - top) / (track - h).max(1.0)).clamp(0.0, 1.0);
-                t * g.max_scroll(bounds.h)
+            let bar = crate::scrollbar::geo(bounds, g.content_height(), scroll);
+            let in_zone = crate::scrollbar::in_zone(bounds, *pos, bar);
+            let to_scroll = |grab: f32, b: crate::scrollbar::Bar| {
+                crate::scrollbar::scroll_at(b, grab, pos.y, g.max_scroll(bounds.h))
             };
             match kind {
                 PointerKind::Down(nido_core::input::Button::Left) if in_zone => {
-                    let Some(b @ (_, _, h, y)) = bar else { return Response::default() };
-                    let grab = if pos.y >= y && pos.y <= y + h { pos.y - y } else { h / 2.0 };
+                    let Some(b) = bar else { return Response::default() };
+                    let grab = crate::scrollbar::grab(b, pos.y);
                     self.bar_drag = Some(grab);
                     let step = to_scroll(grab, b) - p.scroll;
                     let mut r = Response { damage: Some(bounds), consumed: true, ..Default::default() };
@@ -1017,7 +1016,7 @@ impl Widget for GridView {
                     let hot = in_zone && !matches!(kind, PointerKind::Leave);
                     if hot != self.bar_hot {
                         self.bar_hot = hot;
-                        let strip = Rect::new(bounds.right() - BAR_ZONE, bounds.y, BAR_ZONE, bounds.h);
+                        let strip = crate::scrollbar::strip(bounds);
                         if hot {
                             // Sin hover de celdas mientras se está sobre la barra.
                             return Response { damage: Some(strip), consumed: true, ..Default::default() };
@@ -1141,28 +1140,6 @@ impl Widget for GridView {
         }
         relayout
     }
-}
-
-/// Ancho de la zona de la barra de desplazamiento que se puede agarrar (a la derecha).
-const BAR_ZONE: f32 = 14.0;
-
-/// La barra de desplazamiento: `(arriba del recorrido, largo del recorrido, alto de la barra,
-/// y de la barra)`. `None` si todo cabe.
-fn scrollbar_geo(bounds: Rect, g: &GridGeometry, scroll: f32) -> Option<(f32, f32, f32, f32)> {
-    let content = g.content_height();
-    if content <= bounds.h || bounds.h < 24.0 {
-        return None;
-    }
-    let track = bounds.h - 8.0;
-    let h = (track * bounds.h / content).max(24.0).min(track);
-    let y = bounds.y + 4.0 + (track - h) * (scroll / (content - bounds.h)).clamp(0.0, 1.0);
-    Some((bounds.y + 4.0, track, h, y))
-}
-
-fn paint_scrollbar(canvas: &mut Canvas, bounds: Rect, g: &GridGeometry, scroll: f32, theme: &Theme, wide: bool) {
-    let Some((_, _, h, y)) = scrollbar_geo(bounds, g, scroll) else { return };
-    let (w, a) = if wide { (8.0, 170) } else { (4.0, 110) };
-    canvas.fill_rounded(Rect::new(bounds.right() - 3.0 - w, y, w, h), w / 2.0, theme.colors.fg_dim.with_alpha(a));
 }
 
 #[cfg(test)]

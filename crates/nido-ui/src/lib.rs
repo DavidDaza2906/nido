@@ -355,6 +355,7 @@ impl Ui {
 }
 pub mod grid;
 
+pub mod scrollbar;
 pub mod select;
 pub mod sidebar;
 pub mod split;
