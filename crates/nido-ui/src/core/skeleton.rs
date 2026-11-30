@@ -97,7 +97,7 @@ impl Slots {
     }
 }
 
-pub const HEADER_H: f32 = 44.0;
+pub const HEADER_H: f32 = 52.0;
 pub const TABS_H: f32 = 34.0;
 pub const STATUS_H: f32 = 26.0;
 /// Alto de la fila de abajo cuando también lleva la barra de ruta.
@@ -114,10 +114,38 @@ pub const PREVIEW_MAX: f32 = 900.0;
 /// Arma el árbol de la ventana. Lo que depende del estado (qué se ve, qué panel es cuál) lo
 /// ajusta después `Ui::sync`.
 pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
-    let mut t = Tree::new(Kind::Column, Props::named("ventana").fill(Fill::Bg));
-    let root = t.root();
+    // Como Finder: la barra lateral va de arriba a abajo y la cabecera y el estado quedan
+    // solo sobre los archivos.
+    let mut t = Tree::new(Kind::Row, Props::named("ventana").fill(Fill::Bg));
+    let win_root = t.root();
+    let sidebar_scroll = t.add(
+        win_root,
+        Kind::Scroll(ScrollState::vertical(theme.metrics.sidebar_row_height * 3.0)),
+        Props::named("lateral-scroll")
+            .width(layout.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
+            .min(SIDEBAR_MIN, 0.0)
+            .max(SIDEBAR_MAX, f32::INFINITY)
+            .fill(Fill::Surface)
+            .zone(HitTarget::Sidebar),
+    );
+    let sidebar = t.leaf(
+        sidebar_scroll,
+        Box::new(Placeholder::new(PlaceholderKind::Sidebar)),
+        Props::named("lateral").watch(Watch::Sidebar),
+    );
+    let sidebar_splitter = t.add(
+        win_root,
+        Kind::Splitter(SplitterState::new(
+            Axis::Horizontal,
+            SplitMode::Size { target: sidebar_scroll, sign: 1.0 },
+            SIDEBAR_MIN,
+            SIDEBAR_MAX,
+        )),
+        Props::named("separador-lateral"),
+    );
+    let root = t.add(win_root, Kind::Column, Props::named("principal").grow(1.0));
     let header =
-        t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(6.0).gap(6.0).fill(Fill::Surface));
+        t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(8.0).gap(6.0).fill(Fill::Surface));
     // Con la ruta abajo (como Finder), los botones y el título ocupan toda la cabecera.
     let bottom = layout.pathbar_position == PathbarPosition::Bottom;
     let toolbar = t.add(
@@ -134,31 +162,6 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     };
     let header_rule = t.leaf(root, Box::new(Rule), Props::named("raya-cabecera").height(1.0));
     let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0));
-    let sidebar_scroll = t.add(
-        body,
-        Kind::Scroll(ScrollState::vertical(theme.metrics.sidebar_row_height * 3.0)),
-        Props::named("lateral-scroll")
-            .width(layout.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
-            .min(SIDEBAR_MIN, 0.0)
-            .max(SIDEBAR_MAX, f32::INFINITY)
-            .fill(Fill::Surface)
-            .zone(HitTarget::Sidebar),
-    );
-    let sidebar = t.leaf(
-        sidebar_scroll,
-        Box::new(Placeholder::new(PlaceholderKind::Sidebar)),
-        Props::named("lateral").watch(Watch::Sidebar),
-    );
-    let sidebar_splitter = t.add(
-        body,
-        Kind::Splitter(SplitterState::new(
-            Axis::Horizontal,
-            SplitMode::Size { target: sidebar_scroll, sign: 1.0 },
-            SIDEBAR_MIN,
-            SIDEBAR_MAX,
-        )),
-        Props::named("separador-lateral"),
-    );
     let center = t.add(body, Kind::Column, Props::named("centro").grow(1.0));
     let tabs = t.leaf(
         center,
@@ -815,6 +818,18 @@ impl Widget for Placeholder {
                 let mut txt = format!("{n} elementos");
                 if sel > 0 {
                     txt.push_str(&format!(" · {sel} seleccionados"));
+                }
+                // Como la maqueta: el espacio libre del disco donde está la carpeta.
+                if let Location::Local(here) = &p.location
+                    && let Some(free) = cx
+                        .state
+                        .devices
+                        .iter()
+                        .filter(|d| d.mount.as_ref().is_some_and(|m| here.starts_with(m)))
+                        .max_by_key(|d| d.mount.as_ref().map_or(0, |m| m.as_os_str().len()))
+                        .and_then(|d| d.free)
+                {
+                    txt.push_str(&format!(" · {} libres", crate::list::format::size(free)));
                 }
                 let jobs = cx.state.jobs.len();
                 if cx.state.layout.pathbar_position == PathbarPosition::Bottom {

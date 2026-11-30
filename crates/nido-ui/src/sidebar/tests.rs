@@ -79,8 +79,10 @@ fn estructura_de_filas() {
     let (sb, b) = armar(&mut k);
     let kinds: Vec<Kind> = sb.rows.iter().map(|r| r.kind).collect();
     let n_places = k.state.config.places.iter().filter(|p| !p.hidden).count();
-    // Lugares (título + filas), Dispositivos (título + 2), Red (título + 1 + conectar).
-    assert_eq!(kinds.len(), 1 + n_places + 1 + 2 + 1 + 1 + 1);
+    // Favoritos (título + filas sin la papelera), Ubicaciones (título + 2), Red (título + 1 +
+    // conectar) y Sistema (título + papelera).
+    assert_eq!(kinds.len(), 1 + n_places + 1 + 2 + 1 + 1 + 1 + 1);
+    assert!(matches!(kinds[kinds.len() - 2], Kind::Header(SidebarSection::System)));
     assert!(matches!(kinds[0], Kind::Header(SidebarSection::Places)));
     assert!(kinds.contains(&Kind::Connect));
     assert!(sb.content_height() <= b.h + 0.5);
@@ -167,7 +169,8 @@ fn plegar_y_desplegar_una_seccion() {
     sb.layout(Constraints::loose(Size::new(W, 4000.0)), &mut cx);
     assert!(sb.is_collapsed(SidebarSection::Places));
     assert!(sb.row_count() < antes && sb.content_height() < h);
-    assert!(!sb.rows.iter().any(|r| matches!(r.kind, Kind::Place(_))));
+    // Solo queda la papelera, que va aparte en «Sistema».
+    assert_eq!(sb.rows.iter().filter(|r| matches!(r.kind, Kind::Place(_))).count(), 1);
     // De nuevo: se despliega.
     let b = Rect::new(0.0, 0.0, W, sb.content_height());
     let p = center(&sb, Kind::Header(SidebarSection::Places), b);

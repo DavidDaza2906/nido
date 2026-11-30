@@ -61,8 +61,8 @@ mod tests;
 const HEADER_H: f32 = 26.0;
 /// Alto extra de un dispositivo montado con tamaño conocido (texto y barra de espacio libre).
 const DEVICE_EXTRA: f32 = 16.0;
-const TOP: f32 = 4.0;
-const SECTION_GAP: f32 = 6.0;
+const TOP: f32 = 12.0;
+const SECTION_GAP: f32 = 10.0;
 const BOTTOM: f32 = 8.0;
 const ICON: f32 = 16.0;
 const BUTTON: f32 = 22.0;
@@ -312,7 +312,9 @@ impl Sidebar {
             *y += h;
         };
 
-        let places = self.visible_places(state);
+        let is_trash =
+            |i: &usize| state.config.places.get(*i).is_some_and(|p| p.path == "trash:" || p.path == "trash:///");
+        let (trash, places): (Vec<usize>, Vec<usize>) = self.visible_places(state).into_iter().partition(is_trash);
         if !places.is_empty() {
             push(&mut rows, Kind::Header(SidebarSection::Places), HEADER_H, false, &mut y);
             if !self.is_collapsed(SidebarSection::Places) {
@@ -341,6 +343,15 @@ impl Sidebar {
             }
             push(&mut rows, Kind::Connect, row_h, false, &mut y);
         }
+        if !trash.is_empty() {
+            y += SECTION_GAP;
+            push(&mut rows, Kind::Header(SidebarSection::System), HEADER_H, false, &mut y);
+            if !self.is_collapsed(SidebarSection::System) {
+                for i in trash {
+                    push(&mut rows, Kind::Place(i), row_h, false, &mut y);
+                }
+            }
+        }
         self.rows = rows;
         if self.hover.is_some_and(|t| self.row_of(t).is_none()) {
             self.hover = None;
@@ -360,7 +371,7 @@ impl Sidebar {
 
     fn row_rect(&self, i: usize, b: Rect) -> Rect {
         match self.rows.get(i) {
-            Some(r) => Rect::new(b.x + 6.0, b.y + r.y, (b.w - 12.0).max(0.0), r.h),
+            Some(r) => Rect::new(b.x + 10.0, b.y + r.y, (b.w - 20.0).max(0.0), r.h),
             None => Rect::default(),
         }
     }
@@ -434,6 +445,7 @@ impl Sidebar {
                     SidebarSection::Places => "places",
                     SidebarSection::Devices => "devices",
                     SidebarSection::Network => "network",
+                    SidebarSection::System => "system",
                 };
                 self.hover = None;
                 let mut r = Self::act("sidebar.toggle_section", ActionArgs::new().with("section", name));
@@ -546,7 +558,7 @@ impl Widget for Sidebar {
         let title = text_style(theme.font.size_small, Weight::BOLD);
         let small = text_style(theme.font.size_small, Weight::REGULAR);
         let normal = text_style(theme.font.size, Weight::REGULAR);
-        let radius = theme.metrics.radius_small;
+        let radius = theme.metrics.radius - 2.0;
         let dragged = self.press.filter(|p| p.dragging).map(|p| p.target);
         let rh = self.row_h;
         let full = self.trash_full.load(Ordering::Relaxed);
@@ -557,24 +569,26 @@ impl Widget for Sidebar {
             let hovered = self.hover == Some(Target::Row(i)) || self.hover == Some(Target::Button(i));
             match row.kind {
                 Kind::Header(sec) => {
-                    if hovered {
-                        canvas.fill_rounded(r, radius, k.hover);
-                    }
-                    let (mx, my) = (r.x + 14.0, r.y + r.h / 2.0);
+                    // Como Finder: el título en gris pequeño y la flechita de plegar solo con el
+                    // puntero encima (o si está plegada, para que se note).
+                    let (mx, my) = (r.right() - 12.0, r.y + r.h / 2.0);
                     let pts = if self.is_collapsed(sec) {
                         [(mx - 2.0, my - 4.0), (mx + 2.0, my), (mx - 2.0, my + 4.0)]
                     } else {
                         [(mx - 4.0, my - 2.0), (mx, my + 2.0), (mx + 4.0, my - 2.0)]
                     };
-                    canvas.line(Point::new(pts[0].0, pts[0].1), Point::new(pts[1].0, pts[1].1), 1.5, k.fg_dim);
-                    canvas.line(Point::new(pts[1].0, pts[1].1), Point::new(pts[2].0, pts[2].1), 1.5, k.fg_dim);
+                    if hovered || self.is_collapsed(sec) {
+                        canvas.line(Point::new(pts[0].0, pts[0].1), Point::new(pts[1].0, pts[1].1), 1.5, k.fg_dim);
+                        canvas.line(Point::new(pts[1].0, pts[1].1), Point::new(pts[2].0, pts[2].1), 1.5, k.fg_dim);
+                    }
                     let name = match sec {
-                        SidebarSection::Places => "Lugares",
-                        SidebarSection::Devices => "Dispositivos",
+                        SidebarSection::Places => "Favoritos",
+                        SidebarSection::Devices => "Ubicaciones",
                         SidebarSection::Network => "Red",
+                        SidebarSection::System => "Sistema",
                     };
                     let l = cx.text.layout(name, &title, Some(r.w - 32.0), s);
-                    canvas.text(&l, Point::new(r.x + 26.0, r.y + (r.h - l.size.h) / 2.0), k.fg_dim);
+                    canvas.text(&l, Point::new(r.x + 8.0, r.y + r.h - l.size.h - 2.0), k.fg_dim);
                 }
                 Kind::Place(pi) => {
                     let Some(p) = cx.state.config.places.get(pi) else { continue };

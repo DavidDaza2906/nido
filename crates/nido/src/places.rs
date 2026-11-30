@@ -524,7 +524,7 @@ mod tests {
             ui.tree().get(ui.slot(Slot::Sidebar)).unwrap().bounds()
         };
         // Clic en el título «Lugares»: la sección queda plegada en el estado.
-        let titulo = Point::new(b.x + 60.0, b.y + 4.0 + 13.0);
+        let titulo = Point::new(b.x + 60.0, b.y + 12.0 + 13.0);
         pointer(&mut app, w, PointerKind::Move, titulo, 1);
         pointer(&mut app, w, PointerKind::Down(Button::Left), titulo, 2);
         pointer(&mut app, w, PointerKind::Up(Button::Left), titulo, 3);
@@ -535,7 +535,7 @@ mod tests {
         assert!(app.state.window(w).unwrap().sidebar.collapsed.is_empty());
 
         // Arrastrar el lugar 1 más abajo: `place_order` cambia en el estado.
-        let place = |i: f32| Point::new(b.x + 60.0, b.y + 4.0 + 26.0 + i * 30.0 + 15.0);
+        let place = |i: f32| Point::new(b.x + 60.0, b.y + 12.0 + 26.0 + i * 30.0 + 15.0);
         pointer(&mut app, w, PointerKind::Move, place(1.0), 20);
         pointer(&mut app, w, PointerKind::Down(Button::Left), place(1.0), 21);
         pointer(&mut app, w, PointerKind::Move, place(4.0), 22);
@@ -583,8 +583,8 @@ mod tests {
             ui.tree().get(ui.slot(Slot::Sidebar)).unwrap().bounds()
         };
         assert!(b.h > 100.0, "la barra tiene alto: {b:?}");
-        // Filas: 4 de margen, título (26), lugares de 30.
-        let place = |i: f32| Point::new(b.x + 60.0, b.y + 4.0 + 26.0 + i * 30.0 + 15.0);
+        // Filas: 12 de margen, título (26), lugares de 30.
+        let place = |i: f32| Point::new(b.x + 60.0, b.y + 12.0 + 26.0 + i * 30.0 + 15.0);
 
         // Arrastrar el lugar 1 hacia abajo no navega.
         let (a, z) = (place(1.0), place(4.0));
@@ -608,8 +608,10 @@ mod tests {
 
         // Dispositivo sin montar: Command::Mount.
         app.record_routed(true);
-        let n_places = app.state.config.places.iter().filter(|p| !p.hidden).count() as f32;
-        let dev_y = b.y + 4.0 + 26.0 + n_places * 30.0 + 6.0 + 26.0 + 15.0;
+        // La papelera va aparte, en «Sistema», al final.
+        let n_places =
+            app.state.config.places.iter().filter(|p| !p.hidden && !p.path.starts_with("trash:")).count() as f32;
+        let dev_y = b.y + 12.0 + 26.0 + n_places * 30.0 + 10.0 + 26.0 + 15.0;
         let p = Point::new(b.x + 60.0, dev_y);
         pointer(&mut app, w, PointerKind::Move, p, 20);
         pointer(&mut app, w, PointerKind::Down(Button::Left), p, 21);

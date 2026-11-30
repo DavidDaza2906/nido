@@ -18,7 +18,7 @@
 //! - El scroll sigue al cursor (`Pane::cursor`): si el cursor cambia y queda fuera de la vista,
 //!   `sync` desplaza lo justo para mostrarlo.
 
-mod format;
+pub(crate) mod format;
 
 use crate::{Constraints, Cx, PlatformRequest, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId};

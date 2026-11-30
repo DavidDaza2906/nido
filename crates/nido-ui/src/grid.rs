@@ -838,7 +838,7 @@ impl Widget for GridView {
 
         canvas.clip_push(bounds, 0.0);
         let col = &cx.theme.colors;
-        let (sel_bg, fg, hover_bg, accent, dim) = (col.selection, col.fg, col.hover, col.accent, col.fg_dim);
+        let (fg, hover_bg, accent, dim) = (col.fg, col.hover, col.accent, col.fg_dim);
         let radius = cx.theme.metrics.radius;
         let (radius_small, accent_fg) = (cx.theme.metrics.radius_small, col.accent_fg);
         self.drawn.clear();
@@ -855,7 +855,8 @@ impl Widget for GridView {
             // una pastilla del acento; el hover, solo el halo.
             let halo = ibox.inset(-CELL_PAD * 0.75);
             if selected {
-                canvas.fill_rounded(halo, radius, sel_bg.with_alpha(sel_bg.a / 2));
+                // Neutro, como en la maqueta: el color va en la pastilla del nombre.
+                canvas.fill_rounded(halo, radius, fg.with_alpha(28));
             } else if self.hover == Some(i) {
                 canvas.fill_rounded(halo, radius, hover_bg);
             }

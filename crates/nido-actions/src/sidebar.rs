@@ -121,6 +121,7 @@ fn section(args: &ActionArgs) -> Option<SidebarSection> {
         "places" => Some(SidebarSection::Places),
         "devices" => Some(SidebarSection::Devices),
         "network" => Some(SidebarSection::Network),
+        "system" => Some(SidebarSection::System),
         _ => None,
     }
 }

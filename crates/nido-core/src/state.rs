@@ -216,6 +216,8 @@ pub enum SidebarSection {
     Places,
     Devices,
     Network,
+    /// La papelera, aparte al final (como «Sistema» en la maqueta).
+    System,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

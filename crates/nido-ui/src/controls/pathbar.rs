@@ -25,7 +25,7 @@ use super::line_style;
 use super::textfield::{FieldSignal, TextField};
 use crate::{Constraints, Cx, PlatformRequest, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId};
-use nido_core::config::{InputContext, PathbarMode, expand_home};
+use nido_core::config::{InputContext, PathbarMode, PathbarPosition, expand_home};
 use nido_core::geom::{Point, Rect, Size};
 use nido_core::ids::PaneId;
 use nido_core::input::{Button, HitTarget, Mods, PointerKind, UiEvent};
@@ -959,7 +959,8 @@ impl Widget for PathBar {
                 Some(t.colors.selection)
             } else if self.hover == Some(k) && p.goes_to.is_some() {
                 Some(t.colors.hover)
-            } else if p.current {
+            } else if p.current && cx.state.layout.pathbar_position == PathbarPosition::Top {
+                // Abajo, como en la maqueta, la carpeta actual va solo en negrita.
                 Some(t.colors.surface_alt)
             } else {
                 None
@@ -969,7 +970,7 @@ impl Widget for PathBar {
             }
             let style = self.crumb_style(cx, p.current);
             let l = cx.text.layout(&p.label, &style, p.max_text, canvas.scale());
-            let fg = if p.ellipsis { t.colors.fg_dim } else { t.colors.fg };
+            let fg = if p.ellipsis || !p.current { t.colors.fg_dim } else { t.colors.fg };
             canvas.text(&l, Point::new(r.x + pad, r.y + (r.h - l.size.h) / 2.0), fg);
         }
     }

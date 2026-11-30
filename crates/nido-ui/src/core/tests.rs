@@ -250,12 +250,13 @@ fn esqueleto_segun_layout_y_estado() {
         let id = ui.slots().sidebar_scroll;
         bounds(&mut ui, &mut kit, id)
     };
-    assert!(rect_eq(side, Rect::new(0.0, 45.0, 200.0, 800.0 - 45.0 - 27.0)), "{side:?}");
+    // La barra lateral va de arriba a abajo (como la maqueta).
+    assert!(rect_eq(side, Rect::new(0.0, 0.0, 200.0, 800.0)), "{side:?}");
     let status = {
         let id = ui.slot(Slot::StatusBar);
         bounds(&mut ui, &mut kit, id)
     };
-    assert!(rect_eq(status, Rect::new(0.0, 774.0, 1280.0, 26.0)), "{status:?}");
+    assert!(rect_eq(status, Rect::new(205.0, 774.0, 1075.0, 26.0)), "{status:?}");
     // Una sola pestaña y modo auto: sin barra de pestañas. Un panel: sin el segundo.
     assert!(ui.tree().get(ui.slot(Slot::Tabs)).unwrap().props.hidden);
     assert!(ui.tree().is_hidden(ui.slot(Slot::View(PaneSlot::Second))));
@@ -263,7 +264,7 @@ fn esqueleto_segun_layout_y_estado() {
         let id = ui.slot(Slot::View(PaneSlot::First));
         bounds(&mut ui, &mut kit, id)
     };
-    assert!(rect_eq(v1, Rect::new(205.0, 45.0, 1075.0, 728.0)), "{v1:?}");
+    assert!(rect_eq(v1, Rect::new(205.0, 53.0, 1075.0, 720.0)), "{v1:?}");
     // Cinco botones de layout.toml.
     let tb = ui.slots().toolbar;
     assert_eq!(ui.tree().get(tb).unwrap().children().len(), 5);
@@ -288,10 +289,10 @@ fn esqueleto_segun_layout_y_estado() {
         let id = ui.slot(Slot::Tabs);
         bounds(&mut ui, &mut kit, id)
     };
-    assert!(rect_eq(tabs, Rect::new(0.0, 45.0, 1280.0, 34.0)), "{tabs:?}");
+    assert!(rect_eq(tabs, Rect::new(0.0, 53.0, 1280.0, 34.0)), "{tabs:?}");
     // 1280 - 5 del separador, mitad y mitad.
     assert!(approx(v1.x, 0.0) && approx(v1.w, 637.5) && approx(v2.x, 642.5) && approx(v2.w, 637.5), "{v1:?} {v2:?}");
-    assert!(approx(v1.y, 79.0));
+    assert!(approx(v1.y, 87.0));
 }
 
 #[test]
@@ -304,7 +305,7 @@ fn redimensionar_ventana_y_separadores() {
         let id = ui.slot(Slot::StatusBar);
         bounds(&mut ui, &mut kit, id)
     };
-    assert!(rect_eq(status, Rect::new(0.0, 474.0, 800.0, 26.0)), "{status:?}");
+    assert!(rect_eq(status, Rect::new(205.0, 474.0, 595.0, 26.0)), "{status:?}");
 
     // Arrastrar el separador de la barra lateral 60 px a la derecha.
     let sp = ui.slots().sidebar_splitter;
@@ -424,15 +425,15 @@ fn hit_test_por_zona() {
     }
     assert_eq!(at(&mut ui, &mut kit, 50.0, 300.0).target, Some(HitTarget::Sidebar));
     assert_eq!(at(&mut ui, &mut kit, 600.0, 22.0).target, Some(HitTarget::PathBar));
-    let tab = at(&mut ui, &mut kit, 300.0, 60.0);
+    let tab = at(&mut ui, &mut kit, 300.0, 70.0);
     assert_eq!(tab.target, Some(HitTarget::Tab));
     assert_eq!(tab.args.tab().map(|t| t.0), Some(kit.state.windows[0].tabs[0].id.0));
-    assert_eq!(at(&mut ui, &mut kit, 210.0 + 220.0 + 10.0, 60.0).args.tab().map(|t| t.0), Some(55));
+    assert_eq!(at(&mut ui, &mut kit, 210.0 + 220.0 + 10.0, 70.0).args.tab().map(|t| t.0), Some(55));
     // Primera fila del panel: entrada; muy abajo: vacío.
     let pane = kit.state.windows[0].pane();
     let first = pane.listing.entries[pane.visible_order()[0]].id;
     let pid = pane.id;
-    let e = at(&mut ui, &mut kit, 400.0, 79.0 + 30.0 + 5.0);
+    let e = at(&mut ui, &mut kit, 400.0, 87.0 + 30.0 + 5.0);
     assert_eq!(e.target, Some(HitTarget::Entry));
     assert_eq!(e.args.entry("entry"), Some(first));
     assert_eq!(e.pane, Some(pid));
@@ -440,7 +441,7 @@ fn hit_test_por_zona() {
     assert_eq!(v.target, Some(HitTarget::Empty));
     assert_eq!(v.pane, Some(pid));
     // La barra de herramientas no tiene zona (solo valen los @any).
-    assert_eq!(at(&mut ui, &mut kit, 20.0, 22.0).target, None);
+    assert_eq!(at(&mut ui, &mut kit, 230.0, 26.0).target, None);
 }
 
 #[test]
@@ -751,7 +752,7 @@ fn danio_por_region_y_medicion() {
         let t = Instant::now();
         let d = paint(&mut ui, &mut kit, &mut cv);
         part += t.elapsed();
-        assert_eq!(d, vec![(0, 774, 1280, 26)]);
+        assert_eq!(d, vec![(205, 774, 1075, 26)]);
     }
     let (f, p) = (full / n, part / n);
     eprintln!(
@@ -858,7 +859,7 @@ fn ruta_abajo_con_el_estado_y_se_mueve_en_vivo() {
     assert_eq!(ui.tree().get(path).unwrap().parent(), Some(row));
     let (p, s) = (bounds(&mut ui, &mut kit, path), bounds(&mut ui, &mut kit, status));
     // La ruta a la izquierda ocupa lo que sobra; el estado, a la derecha, con alto de verdad.
-    assert!(p.y > 700.0 && p.h > 20.0 && p.w > 900.0, "{p:?}");
+    assert!(p.y > 700.0 && p.h > 20.0 && p.w > 700.0, "{p:?}");
     assert!(s.h > 20.0 && (s.right() - 1280.0).abs() < 4.0 && s.x > p.right(), "{s:?}");
 
     // Arriba otra vez, sin reiniciar.
@@ -867,7 +868,7 @@ fn ruta_abajo_con_el_estado_y_se_mueve_en_vivo() {
     assert_eq!(ui.tree().get(path).unwrap().parent(), Some(ui.slots().header));
     let (p, s) = (bounds(&mut ui, &mut kit, path), bounds(&mut ui, &mut kit, status));
     assert!(p.y < 45.0, "{p:?}");
-    assert!(rect_eq(s, Rect::new(0.0, 774.0, 1280.0, 26.0)), "{s:?}");
+    assert!(rect_eq(s, Rect::new(205.0, 774.0, 1075.0, 26.0)), "{s:?}");
 }
 
 fn barra_finder(kit: &mut Kit) {
