@@ -213,7 +213,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         )),
         Props::named("separador-previa"),
     );
-    let status_rule = t.leaf(root, Box::new(Rule), Props::named("raya-estado").height(1.0));
+    let status_rule = t.leaf(root, Box::new(Seam), Props::named("raya-estado").height(1.0));
     let status_row = t.add(
         root,
         Kind::Row,
@@ -532,7 +532,7 @@ impl Widget for Spacer {
     }
 }
 
-/// Un hueco de 1 px del color de la cabecera: separa sin dibujar una raya.
+/// Un hueco de 1 px del color de la cabecera y del estado: separa sin dibujar una raya.
 pub struct Seam;
 
 impl Widget for Seam {
