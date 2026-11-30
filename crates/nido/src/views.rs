@@ -15,6 +15,7 @@ use nido_core::command::{Command, CommandSink};
 use nido_core::config::InputContext;
 use nido_core::geom::{Point, Rect, Size};
 use nido_core::ids::{EntryId, PaneId};
+use nido_core::image::SharedImage;
 use nido_core::input::{HitTarget, PointerKind, UiEvent};
 use nido_core::state::{Pane, State, ViewMode};
 use nido_px::Canvas;
@@ -119,6 +120,23 @@ impl SelectView for Adapter<'_> {
 
     fn path_of(&self, id: EntryId) -> Option<PathBuf> {
         self.pane.and_then(|p| p.entry(id)).map(|e| e.path.clone())
+    }
+
+    /// Una mini versión de lo que se arrastra: la miniatura o el icono con que se ve en la vista
+    /// (el de la entrada bajo el cursor primero), apilando hasta tres si son varios.
+    fn drag_icon(&self) -> Option<SharedImage> {
+        let pane = self.pane?;
+        let mut ids: Vec<EntryId> = pane.cursor.filter(|c| pane.selection.ids.contains(c)).into_iter().collect();
+        ids.extend(pane.selection.ids.iter().copied().filter(|i| Some(*i) != pane.cursor));
+        let imgs: Vec<SharedImage> = ids
+            .iter()
+            .filter_map(|id| match self.kind {
+                Kind::List(l) => l.image_of(*id),
+                Kind::Grid(g) => g.image_of(*id),
+            })
+            .take(3)
+            .collect();
+        nido_ui::select::drag_icon_of(&imgs)
     }
 }
 

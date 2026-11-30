@@ -64,6 +64,54 @@ pub trait SelectView {
     }
 }
 
+/// Lado del icono que acompaña al puntero durante un arrastre de archivos.
+pub const DRAG_ICON: u32 = 64;
+
+/// El icono del arrastre: la imagen del primer archivo a [`DRAG_ICON`] px, un poco transparente,
+/// con hasta dos más apiladas detrás (desplazadas) si se arrastran varios. `None` sin imágenes.
+pub fn drag_icon_of(imgs: &[SharedImage]) -> Option<SharedImage> {
+    const PASO: u32 = 6;
+    let capas = imgs.iter().filter(|i| i.width > 0 && i.height > 0).take(3).collect::<Vec<_>>();
+    let n = capas.len() as u32;
+    if n == 0 {
+        return None;
+    }
+    let lado = DRAG_ICON + PASO * (n - 1);
+    let mut out = vec![0u8; (lado * lado * 4) as usize];
+    // De atrás hacia adelante: la primera queda adelante, abajo a la izquierda; las otras asoman
+    // detrás, hacia arriba a la derecha.
+    for (k, img) in capas.iter().enumerate().rev() {
+        let (ox, oy) = (PASO * k as u32, PASO * (n - 1 - k as u32));
+        let alpha = if k == 0 { 0.85 } else { 0.55 };
+        // Escala al cuadrado de DRAG_ICON conservando la proporción (vecino más cercano).
+        let esc = DRAG_ICON as f32 / img.width.max(img.height) as f32;
+        let (w, h) =
+            (((img.width as f32 * esc).round() as u32).max(1), ((img.height as f32 * esc).round() as u32).max(1));
+        let (bx, by) = (ox + (DRAG_ICON - w.min(DRAG_ICON)) / 2, oy + (DRAG_ICON - h.min(DRAG_ICON)) / 2);
+        for y in 0..h.min(DRAG_ICON) {
+            let sy = ((y as f32 + 0.5) / esc) as u32;
+            for x in 0..w.min(DRAG_ICON) {
+                let sx = ((x as f32 + 0.5) / esc) as u32;
+                let si = ((sy.min(img.height - 1) * img.width + sx.min(img.width - 1)) * 4) as usize;
+                let di = (((by + y) * lado + bx + x) * 4) as usize;
+                let (Some(src), Some(_)) = (img.data.get(si..si + 4), out.get(di..di + 4)) else { continue };
+                let a = src[3] as f32 / 255.0 * alpha;
+                let da = out[di + 3] as f32 / 255.0;
+                let oa = a + da * (1.0 - a);
+                if oa <= 0.0 {
+                    continue;
+                }
+                for c in 0..3 {
+                    let v = (src[c] as f32 * a + out[di + c] as f32 * da * (1.0 - a)) / oa;
+                    out[di + c] = v.round() as u8;
+                }
+                out[di + 3] = (oa * 255.0).round() as u8;
+            }
+        }
+    }
+    nido_core::image::Rgba::new(lado, lado, out).map(std::sync::Arc::new)
+}
+
 /// Ajustes de tiempos y distancias (lógicos). Los valores por defecto son los habituales.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectConfig {
@@ -562,6 +610,31 @@ fn union_opt(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icono_del_arrastre() {
+        use nido_core::image::Rgba;
+        let cuadro =
+            |w: u32, h: u32, c: [u8; 4]| std::sync::Arc::new(Rgba::new(w, h, c.repeat((w * h) as usize)).unwrap());
+        assert!(drag_icon_of(&[]).is_none());
+        // Uno: 64×64, centrado y algo transparente; una imagen ancha conserva la proporción.
+        let a = drag_icon_of(&[cuadro(256, 128, [255, 0, 0, 255])]).unwrap();
+        assert_eq!((a.width, a.height), (DRAG_ICON, DRAG_ICON));
+        let px = |i: &Rgba, x: u32, y: u32| i.data[((y * i.width + x) * 4) as usize..][..4].to_vec();
+        assert_eq!(px(&a, 32, 32), vec![255, 0, 0, 217]);
+        assert_eq!(px(&a, 32, 2)[3], 0, "arriba queda vacío (la imagen es apaisada)");
+        // Varios: se apilan (más grande que uno), el primero adelante.
+        let v = drag_icon_of(&[
+            cuadro(16, 16, [0, 0, 255, 255]),
+            cuadro(16, 16, [0, 255, 0, 255]),
+            cuadro(16, 16, [9, 9, 9, 255]),
+        ])
+        .unwrap();
+        assert_eq!(v.width, DRAG_ICON + 12);
+        let p = px(&v, 10, v.height - 10);
+        assert!(p[2] > 200 && p[1] < 60, "abajo a la izquierda manda el primero: {p:?}");
+        assert_eq!(px(&v, v.width - 2, 1)[..3], [9, 9, 9], "arriba a la derecha asoma el último");
+    }
     use nido_core::input::DndAction;
     use nido_px::Backend;
     use std::cell::{Cell, RefCell};

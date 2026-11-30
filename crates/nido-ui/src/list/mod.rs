@@ -206,6 +206,8 @@ pub struct ListView {
     /// Escala y métricas del tema con que se dio forma a la caché (si cambian, se suelta).
     cache_key: [u32; 4],
     icons: HashMap<String, Option<SharedImage>>,
+    /// La imagen con que se pintó cada fila visible en el último cuadro (icono del arrastre).
+    drawn: Vec<(EntryId, SharedImage)>,
     titles: HashMap<(usize, u32), Option<TextLayout>>,
     // Interacción.
     hover: Option<usize>,
@@ -217,6 +219,11 @@ pub struct ListView {
 }
 
 impl ListView {
+    /// La imagen con que se pintó `id` en el último cuadro, si estaba a la vista.
+    pub fn image_of(&self, id: EntryId) -> Option<SharedImage> {
+        self.drawn.iter().find(|(e, _)| *e == id).map(|(_, i)| i.clone())
+    }
+
     pub fn new(pane: PaneId) -> Self {
         ListView {
             pane,
@@ -241,6 +248,7 @@ impl ListView {
             drag: None,
             press: None,
             shaped: 0,
+            drawn: Vec::new(),
         }
     }
 
@@ -667,6 +675,7 @@ impl ListView {
         let name_col = self.specs.iter().position(|s| s.kind == ColKind::Name);
         let clip = &cx.state.clipboard;
         let cutting = clip.mode == nido_core::state::ClipMode::Cut && !clip.paths.is_empty();
+        self.drawn.clear();
         for i in first..last {
             let Some(e) = self.order.get(i).and_then(|&j| pane.listing.entries.get(j)) else { continue };
             self.ensure_row(e, placed, scale, cx);
@@ -710,6 +719,7 @@ impl ListView {
                     if let Some(img) = img {
                         let h = canvas.upload(&img);
                         canvas.image(&h, ir, ImgFilter::Smooth, if faded { 0.5 } else { 1.0 });
+                        self.drawn.push((e.id, img));
                     }
                     tx += m.list_icon + m.gap;
                 }

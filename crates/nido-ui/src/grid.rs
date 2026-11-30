@@ -29,6 +29,7 @@ use nido_core::config::InputContext;
 use nido_core::entry::{Entry, EntryKind};
 use nido_core::geom::{Point, Rect, Size};
 use nido_core::ids::{EntryId, PaneId};
+use nido_core::image::SharedImage;
 use nido_core::input::{HitTarget, Mods, PointerKind, UiEvent};
 use nido_core::sort::Sort;
 use nido_core::state::{Filter, ListStatus, Pane, State, ViewMode};
@@ -341,6 +342,9 @@ pub struct GridView {
     /// Miniaturas ya pedidas y todavía en la ventana de interés.
     requested: HashSet<(EntryId, u32)>,
     wants_sent: u64,
+    /// La imagen (miniatura o icono) con que se pintó cada celda visible en el último cuadro:
+    /// la usa el icono del arrastre.
+    drawn: Vec<(EntryId, SharedImage)>,
 }
 
 impl GridView {
@@ -368,7 +372,13 @@ impl GridView {
             frame: 0,
             requested: HashSet::new(),
             wants_sent: 0,
+            drawn: Vec::new(),
         }
+    }
+
+    /// La imagen con que se pintó `id` en el último cuadro, si estaba a la vista.
+    pub fn image_of(&self, id: EntryId) -> Option<SharedImage> {
+        self.drawn.iter().find(|(e, _)| *e == id).map(|(_, i)| i.clone())
     }
 
     pub fn pane(&self) -> PaneId {
@@ -696,6 +706,7 @@ impl Widget for GridView {
         let (sel_bg, sel_fg, fg, hover_bg, accent, dim) =
             (col.selection, col.selection_fg, col.fg, col.hover, col.accent, col.fg_dim);
         let radius = cx.theme.metrics.radius;
+        self.drawn.clear();
         for i in vis.clone() {
             let Some(e) = self.entry(pane, i) else { continue };
             let cell = g.cell(i).translate(bounds.x, bounds.y - scroll);
@@ -723,6 +734,7 @@ impl Widget for GridView {
                 Some(im) => {
                     let h = canvas.upload(&im);
                     canvas.image(&h, ibox, ImgFilter::Smooth, opacity);
+                    self.drawn.push((e.id, im));
                 }
                 None => {
                     // Sin tema de iconos: un bloque con el color del tipo.
