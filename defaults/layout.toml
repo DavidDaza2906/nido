@@ -6,7 +6,7 @@
 # arrastran con el mouse.
 
 sidebar = true
-sidebar_width = 200.0        # 120…480
+sidebar_width = 250.0        # 120…480
 info_panel = false
 preview_panel = false
 preview_width = 320.0        # 160…900

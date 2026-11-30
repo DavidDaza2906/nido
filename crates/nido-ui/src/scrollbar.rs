@@ -6,7 +6,7 @@ use nido_px::Canvas;
 use nido_theme::Theme;
 
 /// Ancho de la zona de la barra que se puede agarrar (a la derecha del área).
-pub const ZONE: f32 = 14.0;
+pub const ZONE: f32 = 18.0;
 
 /// Dónde está la barra: `top`/`track` el recorrido, `h`/`y` la barra.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +52,6 @@ pub fn strip(area: Rect) -> Rect {
 
 pub fn paint(canvas: &mut Canvas, area: Rect, content: f32, scroll: f32, theme: &Theme, wide: bool) {
     let Some(b) = geo(area, content, scroll) else { return };
-    let (w, a) = if wide { (8.0, 170) } else { (4.0, 110) };
+    let (w, a) = if wide { (12.0, 180) } else { (7.0, 130) };
     canvas.fill_rounded(Rect::new(area.right() - 3.0 - w, b.y, w, b.h), w / 2.0, theme.colors.fg_dim.with_alpha(a));
 }

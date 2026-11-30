@@ -315,7 +315,7 @@ mouse.
 | Clave | Tipo | Por defecto | Qué hace |
 |---|---|---|---|
 | `sidebar` | booleano | `true` | mostrar la barra lateral |
-| `sidebar_width` | número > 0 | `200.0` | ancho de la barra lateral (se limita a 120…480) |
+| `sidebar_width` | número > 0 | `250.0` | ancho de la barra lateral (se limita a 120…480) |
 | `info_panel` | booleano | `false` | sin efecto (los detalles están en la vista previa, F11); se acepta por compatibilidad |
 | `preview_panel` | booleano | `false` | panel de vista previa |
 | `preview_width` | número > 0 | `320.0` | ancho del panel de vista previa (se limita a 160…900) |

@@ -860,7 +860,8 @@ impl Widget for GridView {
                 // Neutro, como en la maqueta: el color va en la pastilla del nombre.
                 canvas.fill_rounded(halo, radius, fg.with_alpha(28));
             } else if self.hover == Some(i) {
-                canvas.fill_rounded(halo, radius, hover_bg);
+                // Toda la celda: también marca la carpeta donde se va a soltar un arrastre.
+                canvas.fill_rounded(cell.inset(1.0), radius, hover_bg);
             }
             if is_cursor && !selected {
                 canvas.stroke_rounded(halo, radius, 1.5, accent);

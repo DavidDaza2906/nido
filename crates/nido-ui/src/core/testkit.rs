@@ -105,7 +105,11 @@ impl Kit {
     pub fn new() -> Kit {
         let theme = Theme::default();
         // Las pruebas del esqueleto miden la disposición clásica: ruta arriba y cinco botones.
-        let mut layout = Layout { pathbar_position: nido_core::config::PathbarPosition::Top, ..Layout::default() };
+        let mut layout = Layout {
+            pathbar_position: nido_core::config::PathbarPosition::Top,
+            sidebar_width: 200.0,
+            ..Layout::default()
+        };
         layout.toolbar = ["nav.back", "nav.forward", "nav.up", "view.toggle_mode", "pane.toggle_split"]
             .into_iter()
             .map(|a| nido_core::config::ToolbarItem {
