@@ -63,18 +63,75 @@ pub fn file_url(p: &Path) -> String {
     s
 }
 
+/// Los códigos de campo (`%x`) de un argumento de `Exec=`, sin contar `%%`.
+fn codes(t: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut it = t.bytes();
+    while let Some(b) = it.next() {
+        if b == b'%'
+            && let Some(c) = it.next()
+            && c != b'%'
+        {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Los shells que reciben un programa como texto con `-c`.
+const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "fish", "busybox"];
+
+/// Si el argumento `i` es texto que va a interpretar un shell: lleva espacios (solo se llega a
+/// eso con comillas, y un `Exec=sh -c "echo %f"` es la forma habitual) o sigue al `-c` de un
+/// shell. Ahí un nombre como `$(rm -rf ~).txt` se ejecutaría: se le ponen comillas de shell.
+fn shell_text(tokens: &[String], i: usize) -> bool {
+    let prog = tokens.first().and_then(|p| Path::new(p).file_name()).and_then(OsStr::to_str).unwrap_or("");
+    let after_c = i > 0
+        && SHELLS.contains(&prog)
+        && tokens[i - 1].strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains('c'));
+    after_c || tokens[i].chars().any(char::is_whitespace)
+}
+
+/// `x` entre comillas simples de shell: `it's` → `'it'\''s'`.
+fn shell_quote(x: &[u8]) -> Vec<u8> {
+    let mut out = vec![b'\''];
+    for &b in x {
+        if b == b'\'' {
+            out.extend_from_slice(b"'\\''");
+        } else {
+            out.push(b);
+        }
+    }
+    out.push(b'\'');
+    out
+}
+
+/// Una ruta como argumento: siempre absoluta, así un archivo llamado `-rf` o `--help` nunca se
+/// toma como una opción del programa (`./-rf` sería relativa a la carpeta de trabajo de nido).
+fn file_arg(f: &Path) -> PathBuf {
+    if f.is_absolute() {
+        return f.to_path_buf();
+    }
+    std::path::absolute(f).unwrap_or_else(|_| Path::new("/").join(f))
+}
+
 /// Expande el `Exec=` de `app` para abrir `files`. Devuelve una lista de invocaciones:
 /// una sola si el `Exec` usa `%F`/`%U` (o ningún código de archivo), una por archivo si usa
 /// `%f`/`%u`. Sin archivos, los códigos de archivo desaparecen.
+///
+/// Sin shell: cada archivo es un argumento entero (con `;`, `$()`, comillas o espacios en el
+/// nombre no pasa nada). Solo si el `Exec` mete el archivo dentro del texto de un shell
+/// ([`shell_text`]) se le ponen comillas de shell.
 pub fn expand(app: &DesktopEntry, files: &[PathBuf]) -> Vec<Vec<OsString>> {
     let tokens = split_exec(&app.exec);
-    let has = |codes: &[&str]| tokens.iter().any(|t| codes.iter().any(|c| t.contains(c)));
-    let multi = has(&["%F", "%U"]);
-    let single = has(&["%f", "%u"]);
+    let files: Vec<PathBuf> = files.iter().map(|f| file_arg(f)).collect();
+    let all: Vec<u8> = tokens.iter().flat_map(|t| codes(t)).collect();
+    let multi = all.iter().any(|c| matches!(c, b'F' | b'U'));
+    let single = all.iter().any(|c| matches!(c, b'f' | b'u'));
     let groups: Vec<&[PathBuf]> = if files.is_empty() || !(multi || single) {
         vec![&[]]
     } else if multi {
-        vec![files]
+        vec![&files]
     } else {
         files.chunks(1).collect()
     };
@@ -83,15 +140,17 @@ pub fn expand(app: &DesktopEntry, files: &[PathBuf]) -> Vec<Vec<OsString>> {
 
 fn expand_one(tokens: &[String], app: &DesktopEntry, files: &[PathBuf]) -> Vec<OsString> {
     let mut out: Vec<OsString> = Vec::new();
-    for t in tokens {
+    for (i, t) in tokens.iter().enumerate() {
+        let quote = i > 0 && shell_text(tokens, i);
+        let val = |v: Vec<u8>| if quote { shell_quote(&v) } else { v };
         // Códigos que ocupan un argumento entero.
         match t.as_str() {
             "%F" => {
-                out.extend(files.iter().map(|f| f.as_os_str().to_os_string()));
+                out.extend(files.iter().map(|f| OsString::from_vec(val(f.as_os_str().as_bytes().to_vec()))));
                 continue;
             }
             "%U" => {
-                out.extend(files.iter().map(|f| OsString::from(file_url(f))));
+                out.extend(files.iter().map(|f| OsString::from_vec(val(file_url(f).into_bytes()))));
                 continue;
             }
             "%i" => {
@@ -115,10 +174,10 @@ fn expand_one(tokens: &[String], app: &DesktopEntry, files: &[PathBuf]) -> Vec<O
             match it.next() {
                 Some(b'%') => arg.push(b'%'),
                 Some(b'f') | Some(b'F') => {
-                    arg.extend(files.first().map(|f| f.as_os_str().as_bytes().to_vec()).unwrap_or_default())
+                    arg.extend(files.first().map(|f| val(f.as_os_str().as_bytes().to_vec())).unwrap_or_default())
                 }
                 Some(b'u') | Some(b'U') => {
-                    arg.extend(files.first().map(|f| file_url(f).into_bytes()).unwrap_or_default())
+                    arg.extend(files.first().map(|f| val(file_url(f).into_bytes())).unwrap_or_default())
                 }
                 Some(b'c') => arg.extend(app.name.as_bytes()),
                 Some(b'k') => arg.extend(app.path.as_os_str().as_bytes()),
@@ -238,5 +297,75 @@ mod tests {
     fn sin_archivos_o_sin_codigo() {
         assert_eq!(s(expand(&app("ed %F"), &[])), [vec!["ed"]]);
         assert_eq!(s(expand(&app("ed"), &["/a".into(), "/b".into()])), [vec!["ed"]]);
+    }
+
+    /// Nombres de archivo hechos para romper un shell o pasar por opciones.
+    const HOSTILES: &[&str] =
+        &["/t/a;rm -rf ~", "/t/$(touch pwned)", "/t/`id`", "/t/it's \"x\"", "/t/a b  c", "/t/a\nb", "/t/%f %u %%"];
+
+    #[test]
+    fn nombres_hostiles_van_enteros_sin_shell() {
+        let files: Vec<PathBuf> = HOSTILES.iter().map(PathBuf::from).collect();
+        let r = s(expand(&app("ed %F"), &files));
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0][1..], HOSTILES.iter().map(|h| h.to_string()).collect::<Vec<_>>()[..]);
+        let r = s(expand(&app("ed --file=%f"), &files));
+        assert_eq!(r.len(), HOSTILES.len());
+        for (a, h) in r.iter().zip(HOSTILES) {
+            assert_eq!(a, &vec!["ed".to_string(), format!("--file={h}")]);
+        }
+        // %U: la URL lleva todo escapado.
+        let r = s(expand(&app("ed %U"), &files));
+        for a in &r[0][1..] {
+            assert!(a.starts_with("file:///t/"), "{a}");
+            assert!(!a.contains([';', '$', '`', '\'', '"', ' ', '\n']), "{a}");
+        }
+    }
+
+    #[test]
+    fn archivo_que_parece_opcion_no_es_opcion() {
+        for name in ["-rf", "--help", "-", "--"] {
+            let r = s(expand(&app("ed %f"), &[PathBuf::from(name)]));
+            let arg = &r[0][1];
+            assert!(arg.starts_with('/'), "{name} → {arg}");
+            assert!(arg.ends_with(&format!("/{name}")), "{name} → {arg}");
+            let r = s(expand(&app("ed %U"), &[PathBuf::from(name)]));
+            assert!(r[0][1].starts_with("file:///"), "{:?}", r[0]);
+        }
+    }
+
+    #[test]
+    fn dentro_del_texto_de_un_shell_va_entre_comillas() {
+        // Lo que vería `sh -c`: hay que poder correrlo y que el nombre llegue tal cual.
+        let tmp = std::env::temp_dir().join(format!("nido-open-w44-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let canario = tmp.join("pwned");
+        for h in ["a;touch pwned", "$(touch pwned)", "`touch pwned`", "it's \"q\" $HOME", "x' ; touch pwned ; '", "-rf"]
+        {
+            let f = tmp.join(h);
+            for exec in [r#"sh -c "printf %%s %f""#, r#"bash -c "printf %%s %f""#, "sh -c %f", "sh -ec %f"] {
+                let argv = &expand(&app(exec), std::slice::from_ref(&f))[0];
+                if exec.ends_with("%f\"") {
+                    let o = Command::new(&argv[0]).args(&argv[1..]).current_dir(&tmp).output().unwrap();
+                    assert_eq!(o.stdout, f.as_os_str().as_bytes(), "{exec} {h}: {:?}", argv);
+                } else {
+                    // `sh -c %f`: el nombre es el programa; entre comillas es un solo comando
+                    // (que no existe), nunca código.
+                    let _ = Command::new(&argv[0]).args(&argv[1..]).current_dir(&tmp).output().unwrap();
+                }
+                assert!(!canario.exists(), "{exec} {h}: se ejecutó código del nombre: {argv:?}");
+            }
+        }
+        // Fuera de un shell, no se toca: un `--file=%f` sin espacios va crudo.
+        let r = s(expand(&app("ed --file=%f"), &[tmp.join("it's")]));
+        assert_eq!(r[0][1], format!("--file={}", tmp.join("it's").display()));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn porcentaje_doble_no_es_codigo() {
+        // `%%F` es el texto `%F`, no un código: se lanza una vez por archivo (`%f`).
+        let r = s(expand(&app("ed %%F %f"), &["/a".into(), "/b".into()]));
+        assert_eq!(r, [vec!["ed", "%F", "/a"], vec!["ed", "%F", "/b"]]);
     }
 }

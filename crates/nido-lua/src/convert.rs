@@ -204,14 +204,45 @@ pub fn focused_window(state: &State) -> Option<nido_core::ids::WindowId> {
 
 // ---------------------------------------------------------------- TOML ↔ Lua
 
-/// Un valor de Lua como TOML. `nil`, funciones y demás no representables → `None`.
-pub fn lua_to_toml(v: &Value) -> Option<toml::Value> {
-    lua_to_toml_depth(v, 0)
+/// Valores como máximo en una conversión. La profundidad sola no alcanza: `t.a = t; t.b = t`
+/// duplica el trabajo en cada nivel (2^32 nodos con 32 niveles), y eso corre en Rust, donde el
+/// reloj del plugin no corta.
+const MAX_NODES: usize = 20_000;
+
+/// El recorrido de una conversión: cuántos valores lleva y qué tablas están abiertas (ciclos).
+#[derive(Default)]
+struct Walk {
+    nodes: usize,
+    open: Vec<*const std::ffi::c_void>,
+    overflow: bool,
 }
 
-fn lua_to_toml_depth(v: &Value, depth: usize) -> Option<toml::Value> {
-    if depth > MAX_DEPTH {
+/// Un valor de Lua como TOML. `nil`, funciones y demás no representables → `None`. Las tablas
+/// que se contienen a sí mismas se cortan en el ciclo; pasado [`MAX_NODES`] da `None`.
+pub fn lua_to_toml(v: &Value) -> Option<toml::Value> {
+    let mut w = Walk::default();
+    let r = lua_to_toml_depth(v, 0, &mut w);
+    if w.overflow { None } else { r }
+}
+
+fn lua_to_toml_depth(v: &Value, depth: usize, w: &mut Walk) -> Option<toml::Value> {
+    if depth > MAX_DEPTH || w.overflow {
         return None;
+    }
+    w.nodes += 1;
+    if w.nodes > MAX_NODES {
+        w.overflow = true;
+        return None;
+    }
+    if let Value::Table(t) = v {
+        let ptr = t.to_pointer();
+        if w.open.contains(&ptr) {
+            return None;
+        }
+        w.open.push(ptr);
+        let r = lua_table_to_toml(t, depth, w);
+        w.open.pop();
+        return r;
     }
     Some(match v {
         Value::Boolean(b) => toml::Value::Boolean(*b),
@@ -228,7 +259,13 @@ fn lua_to_toml_depth(v: &Value, depth: usize) -> Option<toml::Value> {
             // Rutas que no son UTF-8: el formato de `ActionArgs::set_path`.
             Err(_) => toml::Value::Array(s.as_bytes().iter().map(|&b| toml::Value::Integer(b as i64)).collect()),
         },
-        Value::Table(t) => {
+        _ => return None,
+    })
+}
+
+fn lua_table_to_toml(t: &Table, depth: usize, w: &mut Walk) -> Option<toml::Value> {
+    Some({
+        {
             let n = t.raw_len();
             let mut count = 0usize;
             let mut all_seq = true;
@@ -242,7 +279,10 @@ fn lua_to_toml_depth(v: &Value, depth: usize) -> Option<toml::Value> {
             }
             if all_seq && count == n && n > 0 {
                 toml::Value::Array(
-                    t.sequence_values::<Value>().flatten().filter_map(|x| lua_to_toml_depth(&x, depth + 1)).collect(),
+                    t.sequence_values::<Value>()
+                        .flatten()
+                        .filter_map(|x| lua_to_toml_depth(&x, depth + 1, w))
+                        .collect(),
                 )
             } else {
                 let mut tab = toml::Table::new();
@@ -253,14 +293,13 @@ fn lua_to_toml_depth(v: &Value, depth: usize) -> Option<toml::Value> {
                         Value::Number(f) => f.to_string(),
                         _ => continue,
                     };
-                    if let Some(x) = lua_to_toml_depth(&val, depth + 1) {
+                    if let Some(x) = lua_to_toml_depth(&val, depth + 1, w) {
                         tab.insert(key, x);
                     }
                 }
                 toml::Value::Table(tab)
             }
         }
-        _ => return None,
     })
 }
 
@@ -296,7 +335,8 @@ pub fn lua_to_args(v: &Value) -> mlua::Result<ActionArgs> {
         Value::Nil => Ok(ActionArgs::new()),
         Value::Table(t) if t.raw_len() == 0 => match lua_to_toml(v) {
             Some(toml::Value::Table(tab)) => Ok(ActionArgs(tab)),
-            _ => Ok(ActionArgs::new()),
+            Some(_) => Ok(ActionArgs::new()),
+            None => Err(mlua::Error::runtime(format!("los argumentos tienen más de {MAX_NODES} valores"))),
         },
         _ => Err(mlua::Error::runtime("los argumentos deben ser una tabla con claves de texto")),
     }

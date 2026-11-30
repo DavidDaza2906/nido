@@ -278,3 +278,39 @@ fn si_el_bus_se_cae_los_dialogos_se_cierran() {
     drop(s);
     drop(c);
 }
+
+#[test]
+fn otro_cliente_no_cierra_ni_responde_ni_roba_el_pedido() {
+    let _p = Perro::nuevo();
+    let bus = PrivateBus::new();
+    let (tx, rx) = channel();
+    let _s = Server::start_on(&bus.address, move |r| {
+        let _ = tx.send(r);
+    })
+    .unwrap();
+    let mut a = cliente(&bus);
+    let mut b = cliente(&bus);
+    let h = "/org/freedesktop/portal/desktop/request/1_9/ajeno";
+    let s_open = a.open_file(h);
+    let Ok(Request::Pick { reply, .. }) = rx.recv_timeout(ESPERA) else { panic!() };
+    // B intenta cerrarlo: acceso denegado, y el pedido sigue abierto.
+    let s_close = b.enviar(h, REQUEST_IFACE, "Close", &());
+    let e = b.respuesta(s_close);
+    assert!(es_error(&e, "org.freedesktop.DBus.Error.AccessDenied"), "{e:?}");
+    assert!(!reply.is_closed());
+    // B pide con el mismo handle (para quedarse con la respuesta): error, sin pedido nuevo.
+    let s_dup = b.open_file(h);
+    assert_eq!(b.respuesta(s_dup).header().message_type(), MsgType::Error);
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    // La respuesta le llega a A, y solo a A.
+    reply.send(PickResult::Accepted { paths: vec!["/tmp/elegido".into()], filter: 0 });
+    let (code, res) = codigo(&a.respuesta(s_open));
+    assert_eq!(code, RESPONSE_OK);
+    let uris: Vec<String> = Vec::try_from(res.get("uris").expect("uris").try_clone().unwrap()).expect("uris");
+    assert_eq!(uris, vec!["file:///tmp/elegido".to_string()]);
+    // B no recibe nada más que sus propias respuestas: una llamada cualquiera y su retorno es lo
+    // siguiente que ve.
+    let s_ping = b.enviar(PORTAL_PATH, "org.freedesktop.DBus.Peer", "Ping", &());
+    let m = b.siguiente();
+    assert_eq!(m.header().reply_serial().map(|n| n.get()), Some(s_ping), "{m:?}");
+}

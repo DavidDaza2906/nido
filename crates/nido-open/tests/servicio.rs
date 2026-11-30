@@ -492,3 +492,85 @@ fn resolve_mime_rapido_y_profundo_por_el_servicio() {
         [(a, "image/png".into()), (b, "text/plain".into()), (c, "image/png".into()), (d, "inode/directory".into())]
     );
 }
+
+#[test]
+fn abrir_archivos_con_nombres_hostiles_no_ejecuta_nada() {
+    // W4-4: por el servicio entero, con una app de verdad (un script) y archivos que existen.
+    let env = Env::new("hostiles");
+    let out = env.t.join("salida.txt");
+    let rec = recorder(&env, &out);
+    env.desktop("sys/share", "grabadora", &format!("Name=Grabadora\nExec=sh {rec} %F\nMimeType=text/plain;"));
+    let canario = env.t.join("docs/pwned");
+    let nombres =
+        ["-rf.txt", "--help.txt", "a;touch pwned.txt", "$(touch pwned).txt", "`touch pwned`.txt", "it's \"q\".txt"];
+    let files: Vec<PathBuf> = nombres.iter().map(|n| env.t.write(&format!("docs/{n}"), "x")).collect();
+    let mut svc = env.service();
+    let (sink, got) = EventSink::collecting();
+    svc.handle(Command::Open { paths: files.clone(), with: None, activation_token: None }, &sink);
+    let s = wait_file(&out);
+    let args: Vec<&str> = s.lines().filter_map(|l| l.strip_prefix("arg=")).collect();
+    let want: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+    assert_eq!(args, want, "{s}");
+    // Y con un `sh -c "…%f"` (el texto de un shell): el nombre llega entero, no se ejecuta.
+    let out2 = env.t.join("salida2.txt");
+    env.desktop(
+        "sys/share",
+        "shell",
+        &format!("Name=Shell\nExec=sh -c \"printf '%%s\\\\n' %f >> {o}; echo FIN >> {o}\"\n", o = out2.display()),
+    );
+    for f in &files {
+        svc.handle(
+            Command::Open { paths: vec![f.clone()], with: Some(AppId("shell".into())), activation_token: None },
+            &sink,
+        );
+    }
+    let end = Instant::now() + Duration::from_secs(10);
+    while std::fs::read_to_string(&out2).map(|s| s.matches("FIN").count()).unwrap_or(0) < files.len() {
+        assert!(Instant::now() < end, "tiempo agotado: {:?}", std::fs::read_to_string(&out2));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let s2 = std::fs::read_to_string(&out2).unwrap();
+    for f in &files {
+        assert!(s2.lines().any(|l| l == f.display().to_string()), "{} no llegó entero: {s2}", f.display());
+    }
+    assert!(!canario.exists(), "se ejecutó código de un nombre de archivo");
+    assert!(!env.t.join("pwned").exists());
+    assert!(got.lock().unwrap().is_empty(), "sin avisos: {:?}", got.lock().unwrap());
+    svc.shutdown();
+}
+
+#[test]
+fn spawn_con_respuesta_no_guarda_salida_sin_fin() {
+    // `yes` escribe para siempre: se guardan unos MiB y el hijo muere por SIGPIPE.
+    let env = Env::new("spawn-yes");
+    let mut svc = env.service();
+    let (sink, got) = EventSink::collecting();
+    let r = ReplyId::fresh();
+    let t0 = Instant::now();
+    svc.handle(Command::Spawn { argv: vec!["yes".into()], cwd: None, reply: Some(r), activation_token: None }, &sink);
+    let (status, n) = wait_for(&got, "SpawnDone", |e| match e {
+        Event::SpawnDone { reply, status, stdout, .. } if *reply == r => Some((*status, stdout.len())),
+        _ => None,
+    });
+    eprintln!("yes cortado en {:?} con {n} bytes", t0.elapsed());
+    assert_eq!(status, None);
+    assert_eq!(n, 4 * 1024 * 1024);
+    // argv sin shell: los metacaracteres llegan tal cual.
+    let r = ReplyId::fresh();
+    let raro = "$(id); `id` | x > y && z";
+    svc.handle(
+        Command::Spawn {
+            argv: vec!["printf".into(), "%s".into(), raro.into()],
+            cwd: None,
+            reply: Some(r),
+            activation_token: None,
+        },
+        &sink,
+    );
+    let so = wait_for(&got, "SpawnDone", |e| match e {
+        Event::SpawnDone { reply, stdout, .. } if *reply == r => Some(stdout.clone()),
+        _ => None,
+    });
+    assert_eq!(so, raro);
+    svc.shutdown();
+}

@@ -367,15 +367,39 @@ fn spawn(argv: &[String], cwd: Option<&Path>, reply: Option<ReplyId>, token: Opt
     let prog = exec::display_prog(&argv);
     // Si no hay hilo, el hijo se descarta (queda su zombi hasta cerrar nido); es un caso
     // extremo (sin recursos) y no hay a quién avisar más que a la respuesta.
-    let _ = std::thread::Builder::new().name("nido-open-spawn".into()).spawn(move || match child.wait_with_output() {
-        Ok(o) => out.send(Event::SpawnDone {
-            reply,
-            status: o.status.code(),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
-        }),
-        Err(e) => {
-            out.send(Event::SpawnDone { reply, status: None, stdout: String::new(), stderr: format!("{prog}: {e}") })
+    let _ = std::thread::Builder::new().name("nido-open-spawn".into()).spawn(move || {
+        let mut child = child;
+        // stderr en otro hilo, para que un hijo que llena uno de los dos tubos no se trabe.
+        let err = child.stderr.take().and_then(|e| {
+            std::thread::Builder::new().name("nido-open-spawn".into()).spawn(move || read_capped(e)).ok()
+        });
+        let stdout = child.stdout.take().map(read_capped).unwrap_or_default();
+        let stderr = err.and_then(|h| h.join().ok()).unwrap_or_default();
+        match child.wait() {
+            Ok(st) => out.send(Event::SpawnDone {
+                reply,
+                status: st.code(),
+                stdout: String::from_utf8_lossy(&stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            }),
+            Err(e) => out.send(Event::SpawnDone {
+                reply,
+                status: None,
+                stdout: String::new(),
+                stderr: format!("{prog}: {e}"),
+            }),
         }
     });
+}
+
+/// Lo que se guarda de la salida de un `Spawn` con respuesta, por tubo. Lo demás se descarta.
+const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
+
+/// Lee hasta [`MAX_OUTPUT`] bytes y suelta el tubo: un hijo que escribe sin parar (`yes`,
+/// `cat /dev/zero`) recibe SIGPIPE en vez de llenar la memoria de nido.
+fn read_capped(r: impl std::io::Read) -> Vec<u8> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    let _ = r.take(MAX_OUTPUT).read_to_end(&mut buf);
+    buf
 }

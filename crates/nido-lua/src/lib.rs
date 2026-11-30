@@ -21,6 +21,7 @@
 //! (ver `sandbox`), y lo que registró vive en `plugin::PluginData`.
 
 mod convert;
+mod patron;
 mod plugin;
 mod sandbox;
 
@@ -345,12 +346,16 @@ impl Host {
             })
             .collect();
         for (rt, render) in candidates {
-            // Un plugin que falló en un preview anterior de esta misma vuelta ya no se llama.
-            let Some(v) = rt.guarded("preview", |lua| render.call::<Value>((convert::path_str(lua, path)?, w, h)))
-            else {
+            // Un plugin que falló en un preview anterior de esta misma vuelta ya no se llama. Lo
+            // que devuelve se lee dentro de la llamada: sus `__index`/`__tostring` son código del
+            // plugin y tienen que correr con el reloj.
+            let Some(v) = rt.guarded("preview", |lua| {
+                let v = render.call::<Value>((convert::path_str(lua, path)?, w, h))?;
+                Ok(convert::preview_from_lua(&v))
+            }) else {
                 continue;
             };
-            match convert::preview_from_lua(&v) {
+            match v {
                 Ok(None) => continue,
                 Ok(Some(PreviewContent::Pending)) => {
                     let mut d = lock(&rt.data);

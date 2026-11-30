@@ -255,3 +255,149 @@ fn cancelar_una_descarga_mata_a_curl() {
     assert!(tree(d.path()).is_empty(), "quedó: {:?}", tree(d.path()));
     assert!(h.log.iter().all(|e| !matches!(e, Event::UndoPushed { job: j, .. } if *j == job)));
 }
+
+// ---------------------------------------------------------------- W4-4: nombres y archivos hostiles
+
+/// Arma con bsdtar (`-P -s`) un archivo con miembros que intentan salirse: `../../escapado`,
+/// una ruta absoluta dentro de `d` y un enlace a `d/fuera` seguido de un archivo a través de él.
+/// Todo apunta dentro de `d` (el test no puede escribir fuera de su carpeta).
+fn hostiles(d: &Tmp, fmt: &str, out: &str) -> PathBuf {
+    let src = d.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(d.join("fuera")).unwrap();
+    write(&src.join("x.txt"), b"malo");
+    let _ = std::os::unix::fs::symlink(d.join("fuera"), src.join("enlace"));
+    let abs = d.join("abs.txt");
+    let archive = d.join(out);
+    let st = std::process::Command::new(which("bsdtar").unwrap())
+        .current_dir(&src)
+        .args(["-c", "-f"])
+        .arg(&archive)
+        .args(["--format", fmt, "-P"])
+        .args(["-s", ",^x.txt$,../../escapado.txt,"])
+        .args(["-s", &format!(",^x.txt$,{},", abs.display())])
+        .args(["-s", ",^x.txt$,enlace/porenlace.txt,"])
+        .args(["enlace", "x.txt", "x.txt", "x.txt"])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    archive
+}
+
+#[test]
+fn extraer_archivos_hostiles_no_escribe_fuera_del_destino() {
+    if which("bsdtar").is_none() {
+        eprintln!("aviso: no hay bsdtar para armar los archivos; se salta");
+        return;
+    }
+    for (tool, fmt, ext) in [
+        ("bsdtar", "pax", "tar"),
+        ("tar", "pax", "tar"),
+        ("bsdtar", "zip", "zip"),
+        ("unzip", "zip", "zip"),
+        ("7z", "zip", "zip"),
+        ("7z", "7zip", "7z"),
+    ] {
+        let Some((_t, cfg)) = only(&[tool]) else { continue };
+        let d = Tmp::disk("hostil");
+        let archive = hostiles(&d, fmt, &format!("malo.{ext}"));
+        let dest = d.join("a/b/destino");
+        fs::create_dir_all(&dest).unwrap();
+        let mut h = H::with(cfg);
+        let id = h.send(JobSpec::Extract { archive: archive.clone(), dest: dest.clone() });
+        let r = h.wait(id);
+        let ctx = format!("{tool} {ext}: {r:?}");
+        for fuera in ["escapado.txt", "a/escapado.txt", "abs.txt", "fuera/porenlace.txt", "porenlace.txt"] {
+            assert!(!d.join(fuera).exists(), "{ctx}: escribió {fuera}");
+        }
+        // Lo que haya quedado, quedó dentro del destino (y nada quedó a medias en d/a/b).
+        assert_eq!(tree(&d.join("a/b")).iter().filter(|p| !p.starts_with("destino")).count(), 0, "{ctx}");
+        assert!(leftovers(&dest).is_empty(), "{ctx}: {:?}", leftovers(&dest));
+    }
+}
+
+#[test]
+fn comprimir_nombres_con_arroba_y_comodines_mete_justo_esos() {
+    for (tool, ext) in
+        [("bsdtar", "tar"), ("bsdtar", "zip"), ("tar", "tar"), ("zip", "zip"), ("7z", "7z"), ("7z", "zip")]
+    {
+        let Some((_t, cfg)) = only(&[tool]) else { continue };
+        let Some((_t2, cfg_x)) = only(&["bsdtar"]) else { return };
+        let d = Tmp::disk("arroba");
+        let dir = d.join("datos");
+        // `@otro.tar` es un archivo cualquiera; `otro.tar` existe y bsdtar lo metería entero.
+        write(&dir.join("otro.tar"), b"no deberia entrar");
+        write(&dir.join("@otro.tar"), b"arroba");
+        write(&dir.join("x*"), b"estrella");
+        write(&dir.join("xa"), b"tampoco");
+        write(&dir.join("-rf"), b"guion");
+        let sources = vec![dir.join("@otro.tar"), dir.join("x*"), dir.join("-rf")];
+        let archive = d.join(format!("salida.{ext}"));
+        let mut h = H::with(cfg);
+        h.ok(JobSpec::Compress { sources, dest: archive.clone() });
+        fs::create_dir(d.join("x")).unwrap();
+        let mut hx = H::with(cfg_x);
+        hx.ok(JobSpec::Extract { archive: archive.clone(), dest: d.join("x") });
+        assert_eq!(tree(&d.join("x")), ["salida", "salida/-rf", "salida/@otro.tar", "salida/x*"], "{tool} {ext}");
+        assert_eq!(fs::read(d.join("x/salida/@otro.tar")).unwrap(), b"arroba", "{tool} {ext}");
+    }
+}
+
+#[test]
+fn extraer_con_7z_un_nombre_con_comodin_no_abre_otros() {
+    let Some((_t, cfg)) = only(&["7z"]) else { return };
+    let Some((_t2, cfg_c)) = only(&["bsdtar"]) else { return };
+    let d = Tmp::disk("comodin");
+    write(&d.join("uno.txt"), b"1");
+    write(&d.join("dos.txt"), b"2");
+    let mut hc = H::with(cfg_c);
+    hc.ok(JobSpec::Compress { sources: vec![d.join("uno.txt")], dest: d.join("a*.7z") });
+    hc.ok(JobSpec::Compress { sources: vec![d.join("dos.txt")], dest: d.join("ab.7z") });
+    fs::create_dir(d.join("x")).unwrap();
+    let mut h = H::with(cfg);
+    let (_, created) = h.ok(JobSpec::Extract { archive: d.join("a*.7z"), dest: d.join("x") });
+    assert_eq!(created, [d.join("x/uno.txt")]);
+    assert_eq!(tree(&d.join("x")), ["uno.txt"]);
+}
+
+#[test]
+fn descargar_nombres_hostiles_quedan_dentro_del_destino() {
+    if which("curl").is_none() || proxy_set() {
+        eprintln!("aviso: sin curl o con proxy configurado; se salta");
+        return;
+    }
+    let base = Tmp::disk("descarga-hostil");
+    let d = base.join("a/b/destino");
+    fs::create_dir_all(&d).unwrap();
+    let cd = |n: &str| response(&format!("Content-Disposition: attachment; filename=\"{n}\"\r\n"), b"x");
+    let paths = ["/x", "/x", "/x", "/..%2F..%2Fescapado.txt", "/%2e%2e", "/a%00b", "/-rf", "/%2Fetc%2Fpasswd"];
+    let (port, server) = serve(vec![
+        cd("../../escapado.txt"),
+        cd("/etc/passwd"),
+        cd(".."),
+        response("", b"x"),
+        response("", b"x"),
+        response("", b"x"),
+        response("", b"x"),
+        response("", b"x"),
+    ]);
+    let mut h = H::new();
+    let mut got = Vec::new();
+    for p in paths {
+        let id = h.send(JobSpec::Download { url: format!("http://127.0.0.1:{port}{p}"), dest: d.clone() });
+        match h.wait(id) {
+            JobResult::Done { created } => got.extend(created),
+            r => eprintln!("{p}: {r:?}"),
+        }
+    }
+    let _ = server.join();
+    eprintln!("descargados: {got:?}");
+    for c in &got {
+        assert_eq!(c.parent(), Some(d.as_path()), "{c:?} quedó fuera del destino");
+        let n = c.file_name().unwrap().as_encoded_bytes();
+        assert!(n != b".." && n != b"." && !n.contains(&b'/') && !n.contains(&0), "{c:?}");
+    }
+    assert!(!base.join("escapado.txt").exists() && !base.join("a/escapado.txt").exists());
+    assert_eq!(tree(&base.join("a/b")).iter().filter(|p| !p.starts_with("destino")).count(), 0);
+    assert!(leftovers(&d).is_empty(), "{:?}", leftovers(&d));
+}

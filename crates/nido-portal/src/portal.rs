@@ -52,6 +52,12 @@ fn items<'b, 'a>(v: &'b Variant<'a>) -> Option<&'b [Variant<'a>]> {
     }
 }
 
+/// Como [`items`], pero como mucho [`MAX_ITEMS`]: filtros, combos y opciones son para mostrar,
+/// y una app no debe poder llenar la ventana con miles.
+fn list<'b, 'a>(v: &'b Variant<'a>) -> Option<&'b [Variant<'a>]> {
+    items(v).map(|all| &all[..all.len().min(MAX_ITEMS)])
+}
+
 /// Un arreglo de bytes (`ay`).
 fn as_bytes(v: &Variant<'_>) -> Option<Vec<u8>> {
     items(v)?
@@ -97,7 +103,7 @@ impl PortalFilter {
         let f = items(v)?;
         let name = as_str(f.first()?)?.to_string();
         let mut patterns = vec![];
-        for p in items(f.get(1)?)? {
+        for p in list(f.get(1)?)? {
             let p = items(p)?;
             let kind = as_u32(p.first()?)?;
             let pat = as_str(p.get(1)?)?.to_string();
@@ -160,11 +166,35 @@ fn strip_mnemonic(s: &str) -> String {
 /// escaparse de la carpeta que eligió el usuario.
 fn safe_name(raw: &[u8]) -> OsString {
     let p = Path::new(OsStr::from_bytes(raw));
-    match p.file_name() {
+    match p.file_name().filter(|_| !raw.contains(&0)) {
         Some(n) => n.to_os_string(),
         None => OsString::from("archivo"),
     }
 }
+
+/// Una carpeta o archivo de partida que manda la app: solo rutas absolutas, con `.` y `..`
+/// resueltos a mano (sin mirar el disco). Una relativa se resolvería contra la carpeta de
+/// trabajo de nido, que la app no conoce: se descarta.
+fn absolute(p: PathBuf) -> Option<PathBuf> {
+    use std::path::Component;
+    if !p.is_absolute() {
+        return None;
+    }
+    let mut out = PathBuf::from("/");
+    for c in p.components() {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::ParentDir => {
+                out.pop();
+            }
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+/// Cuántos elementos de una lista de la app se leen como máximo (filtros, combos, opciones).
+const MAX_ITEMS: usize = 256;
 
 /// Decodifica `options` de `OpenFile`/`SaveFile`/`SaveFiles`.
 pub fn decode(method: Method, parent_window: &str, title: &str, options: &Options) -> Decoded {
@@ -181,7 +211,7 @@ pub fn decode(method: Method, parent_window: &str, title: &str, options: &Option
 
     let mut filters: Vec<PortalFilter> = match method {
         Method::SaveFiles => vec![],
-        _ => get("filters").and_then(items).unwrap_or(&[]).iter().filter_map(PortalFilter::from_value).collect(),
+        _ => get("filters").and_then(list).unwrap_or(&[]).iter().filter_map(PortalFilter::from_value).collect(),
     };
     let mut current_filter = 0;
     if method != Method::SaveFiles
@@ -198,12 +228,12 @@ pub fn decode(method: Method, parent_window: &str, title: &str, options: &Option
     }
 
     let choices = get("choices")
-        .and_then(items)
+        .and_then(list)
         .unwrap_or(&[])
         .iter()
         .filter_map(|c| {
             let f = items(c)?;
-            let options = items(f.get(2)?)?
+            let options = list(f.get(2)?)?
                 .iter()
                 .filter_map(|o| {
                     let o = items(o)?;
@@ -219,14 +249,18 @@ pub fn decode(method: Method, parent_window: &str, title: &str, options: &Option
         })
         .collect();
 
-    let mut folder = get("current_folder").and_then(bytes_path);
+    let mut folder = get("current_folder").and_then(bytes_path).and_then(absolute);
     let mut name = String::new();
     if method == Method::SaveFile {
-        if let Some(n) = get("current_name").and_then(as_str) {
-            name = n.to_string();
+        // El nombre sugerido es solo un nombre: `../../.bashrc` o `/etc/passwd` no pueden
+        // llevar el guardado fuera de la carpeta que el usuario ve en el diálogo.
+        if let Some(n) = get("current_name").and_then(as_str)
+            && !n.is_empty()
+        {
+            name = safe_name(n.as_bytes()).to_string_lossy().into_owned();
         }
-        if let Some(f) = get("current_file").and_then(bytes_path) {
-            if let Some(parent) = f.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Some(f) = get("current_file").and_then(bytes_path).and_then(absolute) {
+            if let Some(parent) = f.parent() {
                 folder = Some(parent.to_path_buf());
             }
             if let Some(n) = f.file_name() {
@@ -377,6 +411,83 @@ mod tests {
         assert_eq!(safe_name(b"/etc/passwd"), OsString::from("passwd"));
         assert_eq!(safe_name(b".."), OsString::from("archivo"));
         assert_eq!(safe_name(b""), OsString::from("archivo"));
+    }
+
+    fn bytes(b: &[u8]) -> Variant<'static> {
+        let mut v = b.to_vec();
+        v.push(0);
+        Variant::from(v)
+    }
+
+    #[test]
+    fn rutas_de_partida_hostiles() {
+        // Relativas: se descartan (se resolverían contra la carpeta de trabajo de nido).
+        for raro in [&b"relativa/carpeta"[..], b"../../etc", b"./x", b"~/x"] {
+            let d = decode(Method::OpenFile, "", "", &opts(vec![("current_folder", bytes(raro))]));
+            assert_eq!(d.folder, None, "{:?}", String::from_utf8_lossy(raro));
+            let o = opts(vec![("current_file", bytes(raro)), ("current_name", Variant::from("n.txt"))]);
+            let d = decode(Method::SaveFile, "", "", &o);
+            assert_eq!(d.folder, None, "{:?}", String::from_utf8_lossy(raro));
+        }
+        // `..` dentro de una absoluta se resuelve sin mirar el disco.
+        let d = decode(Method::OpenFile, "", "", &opts(vec![("current_folder", bytes(b"/tmp/a/../../etc/./x"))]));
+        assert_eq!(d.folder, Some(PathBuf::from("/etc/x")));
+        let d = decode(Method::OpenFile, "", "", &opts(vec![("current_folder", bytes(b"/../../.."))]));
+        assert_eq!(d.folder, Some(PathBuf::from("/")));
+        // No UTF-8: llega tal cual (bytes), sin pánico ni sustituciones.
+        let d = decode(Method::OpenFile, "", "", &opts(vec![("current_folder", bytes(b"/tmp/\xff\xfe"))]));
+        assert_eq!(d.folder, Some(PathBuf::from(OsStr::from_bytes(b"/tmp/\xff\xfe"))));
+        // NUL en medio: no es una ruta.
+        let d = decode(Method::OpenFile, "", "", &opts(vec![("current_folder", bytes(b"/tmp\0/etc"))]));
+        assert_eq!(d.folder, None);
+        // Tipos equivocados: se ignoran.
+        let d = decode(Method::OpenFile, "", "", &opts(vec![("current_folder", Variant::from("/etc"))]));
+        assert_eq!(d.folder, None);
+        // current_file con `..`: la carpeta resuelta y el nombre, un solo componente.
+        let o = opts(vec![("current_file", bytes(b"/tmp/docs/../x/informe.odt"))]);
+        let d = decode(Method::SaveFile, "", "", &o);
+        assert_eq!(d.folder, Some(PathBuf::from("/tmp/x")));
+        assert_eq!(d.pick.name, "informe.odt");
+        let d = decode(Method::SaveFile, "", "", &opts(vec![("current_file", bytes(b"/tmp/docs/.."))]));
+        assert_eq!(d.folder, Some(PathBuf::from("/")));
+        assert_eq!(d.pick.name, "tmp");
+    }
+
+    #[test]
+    fn current_name_es_solo_un_nombre() {
+        for (raro, quedo) in [
+            ("../../.bashrc", ".bashrc"),
+            ("/etc/passwd", "passwd"),
+            ("..", "archivo"),
+            ("a/b/", "b"),
+            ("nota final.txt", "nota final.txt"),
+            ("-rf", "-rf"),
+        ] {
+            let d = decode(Method::SaveFile, "", "", &opts(vec![("current_name", Variant::from(raro))]));
+            assert_eq!(d.pick.name, quedo, "{raro}");
+        }
+        let d = decode(Method::SaveFile, "", "", &opts(vec![("current_name", Variant::from(""))]));
+        assert_eq!(d.pick.name, "");
+    }
+
+    #[test]
+    fn listas_enormes_se_cortan_y_las_mal_formadas_se_ignoran() {
+        let muchos: Vec<Variant<'static>> = (0..5000).map(|i| filtro(&format!("f{i}"), &[(0, "*")])).collect();
+        let d = decode(Method::OpenFile, "", "", &opts(vec![("filters", Variant::from(muchos))]));
+        assert_eq!(d.pick.filters.len(), MAX_ITEMS);
+        type Combo = (String, String, Vec<(String, String)>, String);
+        let combos: Vec<Combo> = (0..5000).map(|i| (format!("c{i}"), "C".into(), vec![], "false".into())).collect();
+        let d = decode(Method::OpenFile, "", "", &opts(vec![("choices", Variant::from(combos))]));
+        assert_eq!(d.choices.len(), MAX_ITEMS);
+        // Un combo con la forma equivocada no tumba nada: se ignora.
+        let mal = Variant::from(vec![("solo".to_string(), 3u32)]);
+        let d = decode(Method::OpenFile, "", "", &opts(vec![("choices", mal), ("filters", Variant::from(7u32))]));
+        assert!(d.choices.is_empty());
+        assert!(d.pick.filters.is_empty());
+        // Nombres de SaveFiles con NUL o vacíos.
+        let files = Variant::from(vec![b"a\0b".to_vec(), vec![], b"../..".to_vec()]);
+        let d = decode(Method::SaveFiles, "", "", &opts(vec![("files", files)]));
+        assert_eq!(d.files, vec![OsString::from("archivo"); 3]);
     }
 
     #[test]
