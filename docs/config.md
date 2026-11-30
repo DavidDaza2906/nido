@@ -82,6 +82,7 @@ individual): si pones `[general.sort]`, escribe `key`, `desc` y `folders_first`.
 | `video` | booleano | `true` | miniaturas de video |
 | `local_only` | booleano | `true` | solo en discos locales (no en red ni MTP) |
 | `folders` | booleano | `true` | apilar en el icono de cada carpeta sus tres imágenes más recientes (en la cuadrícula) |
+| `mode` | `"saver"`, `"balanced"` o `"quality"` | `"balanced"` | memoria contra rapidez. `saver`: una imagen a la vez y la memoria se devuelve al sistema al terminar cada una (el menor pico). `balanced`: dos a la vez, también devolviéndola. `quality`: hasta 4 a la vez y sin devolverla (más rápido, pico más alto) |
 
 ### `[plugins]`
 

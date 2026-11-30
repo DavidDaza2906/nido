@@ -65,7 +65,15 @@ pub fn imagen(ruta: &Path, max: u32) -> Result<Generada, Fallo> {
     let mut img = DynamicImage::from_decoder(dec).map_err(|e| Fallo::Permanente(e.to_string()))?;
     img.apply_orientation(orientacion);
     let original = (img.width(), img.height());
-    let img = ajustar(img.to_rgba8(), max);
+    // Se reduce en el formato en que vino y recién después se pasa a RGBA: una foto 4K no
+    // llega a tener dos copias enteras (la decodificada y la RGBA) a la vez.
+    let img = if img.width() > max || img.height() > max {
+        let chica = img.thumbnail(max, max);
+        drop(img);
+        chica.into_rgba8()
+    } else {
+        img.into_rgba8()
+    };
     Ok(Generada { img, mime: formato.map(|f| f.to_mime_type().to_string()), original })
 }
 

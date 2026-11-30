@@ -237,6 +237,35 @@ pub struct Thumbnails {
     pub local_only: bool,
     /// Apilar en el icono de cada carpeta sus imágenes más recientes.
     pub folders: bool,
+    /// Memoria contra rapidez al hacer miniaturas.
+    pub mode: ThumbMode,
+}
+
+/// `saver`: una imagen a la vez y la memoria se devuelve al sistema después de cada una (pico
+/// bajo). `balanced`: dos a la vez, también devolviendo la memoria. `quality`: más a la vez y
+/// sin devolverla (más rápido, pico más alto).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThumbMode {
+    Saver,
+    Balanced,
+    Quality,
+}
+
+impl ThumbMode {
+    /// Hilos del pool (sin contar el urgente de la vista previa).
+    pub fn workers(self) -> usize {
+        match self {
+            ThumbMode::Saver => 1,
+            ThumbMode::Balanced => 2,
+            ThumbMode::Quality => std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 4),
+        }
+    }
+
+    /// Devolver al sistema la memoria de cada imagen al terminarla.
+    pub fn trim(self) -> bool {
+        self != ThumbMode::Quality
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -301,7 +330,14 @@ impl Default for Plugins {
 
 impl Default for Thumbnails {
     fn default() -> Self {
-        Thumbnails { enabled: true, max_file_mb: 40, video: true, local_only: true, folders: true }
+        Thumbnails {
+            enabled: true,
+            max_file_mb: 40,
+            video: true,
+            local_only: true,
+            folders: true,
+            mode: ThumbMode::Balanced,
+        }
     }
 }
 

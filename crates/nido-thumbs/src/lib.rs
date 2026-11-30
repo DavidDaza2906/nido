@@ -69,6 +69,8 @@ struct Config {
     ffmpeg: Option<PathBuf>,
     /// Imágenes más grandes que esto (bytes) no se decodifican: `ThumbFailed` sin anotar.
     max_bytes: u64,
+    /// Devolver la memoria al sistema tras cada trabajo (`ThumbMode::trim`).
+    trim: bool,
 }
 
 pub struct ThumbsService {
@@ -100,10 +102,20 @@ impl ThumbsService {
     pub fn con_config(raiz: Option<PathBuf>, ffmpeg: Option<PathBuf>, hilos: usize) -> Self {
         ThumbsService {
             compartido: Arc::new(Compartido { cola: Mutex::new(Cola::default()), despertar: Condvar::new() }),
-            config: Arc::new(Config { raiz, ffmpeg, max_bytes: u64::from(MAX_MB_IMAGEN) << 20 }),
+            config: Arc::new(Config { raiz, ffmpeg, max_bytes: u64::from(MAX_MB_IMAGEN) << 20, trim: true }),
             hilos,
             arrancado: false,
         }
+    }
+
+    /// El modo de `[thumbnails] mode` y el tope de `max_file_mb`. Solo antes de que arranque.
+    pub fn con_modo(mut self, modo: nido_core::config::ThumbMode, max_mb: u32) -> Self {
+        self.hilos = modo.workers();
+        if let Some(cfg) = Arc::get_mut(&mut self.config) {
+            cfg.trim = modo.trim();
+            cfg.max_bytes = u64::from(max_mb) << 20;
+        }
+        self
     }
 
     /// Cambia el tamaño máximo de las imágenes que se decodifican (`Thumbnails::max_file_mb`).
@@ -210,6 +222,13 @@ fn bucle(c: &Compartido, cfg: &Config, out: &EventSink, solo_urgente: bool) {
             continue;
         }
         let resultado = procesar(&t, c, cfg);
+        if cfg.trim {
+            // Lo decodificado ya se soltó: que el pico no se quede reservado.
+            // SAFETY: malloc_trim solo recorre el heap de glibc; no toca memoria en uso.
+            unsafe {
+                libc::malloc_trim(0);
+            }
+        }
         let sigue_visible = {
             let mut cola = c.cola();
             let q = cola.quiere(&t.ruta);

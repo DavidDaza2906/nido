@@ -273,7 +273,10 @@ impl App {
                     .add(nido_trash::TrashService::new())
                     .add(nido_fs::FsService::new())
                     .add(nido_ops::OpsService::new())
-                    .add(nido_thumbs::ThumbsService::new())
+                    .add(
+                        nido_thumbs::ThumbsService::new()
+                            .con_modo(loaded.config.thumbnails.mode, loaded.config.thumbnails.max_file_mb),
+                    )
                     .add(nido_open::OpenService::new().with_terminal(loaded.config.general.terminal.clone()))
                     .add(devices);
             }
