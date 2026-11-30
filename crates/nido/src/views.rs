@@ -324,6 +324,20 @@ impl Widget for PaneView {
         InputContext::List
     }
 
+    fn animating(&self) -> bool {
+        match &self.kind {
+            Kind::Grid(g) => g.animating(),
+            Kind::List(_) => false,
+        }
+    }
+
+    fn tick(&mut self, now: u32) -> bool {
+        match &mut self.kind {
+            Kind::Grid(g) => g.tick(now),
+            Kind::List(_) => false,
+        }
+    }
+
     fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {
         let r = match &mut self.kind {
             Kind::List(l) => l.sync(state, cx),

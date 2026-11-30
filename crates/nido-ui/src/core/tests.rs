@@ -497,7 +497,7 @@ fn despacho_por_keymap_con_destino() {
     let open = r.actions.iter().find(|(a, _)| a.as_str() == "nav.open").expect("nav.open");
     assert_eq!(open.1.entry("entry"), Some(EntryId(142)));
     send(&mut ui, &mut kit, up(x, y, Button::Left, 3110));
-    // ctrl+rueda (con pasos) → zoom, con el panel bajo el puntero.
+    // ctrl+rueda ya no es un atajo: pasa a la vista (la cuadrícula hace el zoom continuo).
     let r = send(
         &mut ui,
         &mut kit,
@@ -508,8 +508,7 @@ fn despacho_por_keymap_con_destino() {
             time_ms: 4000,
         },
     );
-    assert_eq!(r.actions[0].0.as_str(), "view.zoom_in");
-    assert_eq!(r.actions[0].1.pane(), Some(right_id));
+    assert!(r.actions.iter().all(|(a, _)| a.as_str() != "view.zoom_in"));
     // Botón "atrás" del mouse: @any, en cualquier lado.
     let r = send(&mut ui, &mut kit, down(10.0, 300.0, Button::Back, 5000));
     assert_eq!(r.actions.last().map(|a| a.0.as_str()), Some("nav.back"));

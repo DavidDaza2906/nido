@@ -18,7 +18,12 @@
 //! - Clic, ctrl/shift+clic, rectángulo elástico y doble clic son de la selección con mouse
 //!   (W2-4); aquí solo se exponen [`Widget::hit`], [`GridView::entry_at`] y
 //!   [`GridView::entries_in`] para que lo hagan sobre esta geometría.
-//! - **ctrl+rueda** no se consume: pasa al keymap (`ctrl+mouse:wheelup` → `view.zoom_in`).
+//! - **ctrl+rueda** cambia el tamaño de los iconos de forma continua (`view.set_icon_size`,
+//!   de 24 a 256 px; el touchpad, de a poco). El cambio se anima en [`ZOOM_ANIM_MS`] con
+//!   [`Widget::tick`]: solo se piden cuadros mientras dura, en reposo no hay timers. Los iconos
+//!   se rasterizan a tamaños fijos ([`icon_bucket`]) y se escalan al dibujar, y una miniatura
+//!   que todavía no está al tamaño nuevo se dibuja con la de otro tamaño: animar no llena las
+//!   cachés ni pide miniaturas por cada tamaño intermedio.
 //! - Las flechas arriba/abajo en 2D necesitan saber cuántas columnas hay: el keymap las manda a
 //!   `sel.prev`/`sel.next` (de a uno). El binario debe usar [`GridView::move_cursor`], que
 //!   devuelve `sel.set`/`sel.range` con la entrada vecina de la cuadrícula.
@@ -32,7 +37,7 @@ use nido_core::ids::{EntryId, PaneId};
 use nido_core::image::SharedImage;
 use nido_core::input::{HitTarget, Mods, PointerKind, UiEvent};
 use nido_core::sort::Sort;
-use nido_core::state::{Filter, ListStatus, Pane, State, ViewMode};
+use nido_core::state::{Filter, GRID_ICON_MAX, GRID_ICON_MIN, ListStatus, Pane, State, ViewMode};
 use nido_px::{Align, Canvas, Color, Filter as ImgFilter, Overflow, TextLayout, TextStyle, Weight};
 use nido_theme::Theme;
 use std::collections::{HashMap, HashSet};
@@ -207,6 +212,40 @@ impl GridGeometry {
 
 /// Lado (px físicos) de la miniatura que se pide para un icono de `icon` px lógicos: los tamaños
 /// de la caché freedesktop que sirve `nido-thumbs` (128, 256, 512).
+/// Lo que dura la animación del tamaño de los iconos.
+pub const ZOOM_ANIM_MS: u32 = 140;
+
+/// Cuánto agranda cada muesca de la rueda con ctrl (de 24 a 256 px son unas 11).
+const WHEEL_ZOOM: f32 = 1.25;
+/// Con el touchpad: el factor por px de desplazamiento.
+const TOUCH_ZOOM: f32 = 0.006;
+
+/// El lado del icono de una vista de cuadrícula: el continuo si hay, si no el del nivel.
+pub fn grid_icon_of(theme: &Theme, zoom: u8, icon: Option<f32>) -> f32 {
+    icon.map_or_else(|| theme.grid_icon(zoom), |s| s.clamp(GRID_ICON_MIN, GRID_ICON_MAX))
+}
+
+/// El nivel (0…4) más grande cuyo icono no pasa de `size` (manda el tamaño de la letra).
+pub fn level_for(theme: &Theme, size: f32) -> u8 {
+    (0..=4u8).rev().find(|z| theme.grid_icon(*z) <= size + 0.5).unwrap_or(0)
+}
+
+/// El tamaño físico al que se rasteriza un icono: el escalón fijo que no es más chico que lo
+/// que se dibuja. Con zoom continuo, la caché de iconos guarda pocos tamaños.
+pub fn icon_bucket(px: f32) -> u32 {
+    const STEPS: [u32; 12] = [16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768];
+    let px = px.ceil().max(1.0) as u32;
+    STEPS.into_iter().find(|s| *s >= px).unwrap_or(px)
+}
+
+/// La miniatura a `size`, o si todavía no está, la de otro tamaño ya en memoria (se escala al
+/// dibujar): cambiar el zoom no deja los iconos genéricos mientras llega la nueva.
+fn any_thumb(cx: &Cx, path: &std::path::Path, size: u32) -> Option<SharedImage> {
+    cx.thumbs
+        .get(path, size)
+        .or_else(|| [256, 512, 128].into_iter().filter(|s| *s != size).find_map(|s| cx.thumbs.get(path, s)))
+}
+
 pub fn thumb_px(icon: f32, scale: f32) -> u32 {
     let px = (icon * scale).ceil().max(1.0) as u32;
     match px {
@@ -321,6 +360,11 @@ pub struct GridView {
     /// Lo que tardó el último orden (ms), para espaciar los siguientes mientras carga.
     last_build_cost_ms: u32,
     zoom: u8,
+    /// El lado del icono que manda el estado, y el que se dibuja (distinto mientras anima).
+    target_icon: f32,
+    shown_icon: f32,
+    /// Animación del tamaño: `(desde, hasta, inicio en ms)`.
+    anim: Option<(f32, f32, u32)>,
     cursor_seen: Option<EntryId>,
     /// El cursor cambió y hay que traerlo a la vista.
     follow: bool,
@@ -358,6 +402,9 @@ impl GridView {
             last_build_ms: None,
             last_build_cost_ms: 0,
             zoom: 0,
+            target_icon: 0.0,
+            shown_icon: 0.0,
+            anim: None,
             cursor_seen: None,
             follow: false,
             follow_scroll: 0.0,
@@ -530,12 +577,17 @@ impl GridView {
 
     /// Recalcula la geometría para `width`.
     fn update_geometry(&mut self, width: f32, cx: &mut Cx) -> Option<GridGeometry> {
-        let zoom = match &cx.state.pane(self.pane)?.view {
-            ViewMode::Grid { zoom } => *zoom,
+        let (zoom, icon) = match &cx.state.pane(self.pane)?.view {
+            ViewMode::Grid { zoom, icon } => (*zoom, *icon),
             ViewMode::List { .. } => return None,
         };
         let lh = self.line_height(cx, zoom);
-        let g = GridGeometry::new(width, cx.theme.grid_icon(zoom), lh, cx.theme, self.order.len());
+        // El primer cuadro sin `sync` previo: el tamaño del estado, sin animar.
+        if self.shown_icon <= 0.0 {
+            self.target_icon = grid_icon_of(cx.theme, zoom, icon);
+            self.shown_icon = self.target_icon;
+        }
+        let g = GridGeometry::new(width, self.shown_icon, lh, cx.theme, self.order.len());
         self.zoom = zoom;
         self.geo = Some(g);
         Some(g)
@@ -573,6 +625,22 @@ impl GridView {
     pub fn follow_action(&self, state: &State) -> Option<(ActionId, ActionArgs)> {
         let p = state.pane(self.pane)?;
         self.fix_scroll(p).map(|dy| self.scroll_action(dy))
+    }
+
+    /// ctrl+rueda: el tamaño nuevo a partir del que se está yendo (si anima, su destino).
+    fn zoom_wheel(&self, dy: f32, discrete_y: i32, cx: &Cx) -> Response {
+        let base = if self.target_icon > 0.0 { self.target_icon } else { return Response::consumed() };
+        let factor =
+            if discrete_y != 0 { WHEEL_ZOOM.powf(-(discrete_y as f32) / 120.0) } else { (-dy * TOUCH_ZOOM).exp() };
+        let size = (base * factor).clamp(GRID_ICON_MIN, GRID_ICON_MAX);
+        if (size - base).abs() < 0.25 {
+            return Response::consumed();
+        }
+        let args = ActionArgs::new()
+            .with("size", f64::from(size))
+            .with("zoom", i64::from(level_for(cx.theme, size)))
+            .with("pane", ActionArgs::id_value(self.pane.0));
+        Response { actions: vec![(ActionId::new("view.set_icon_size"), args)], consumed: true, ..Default::default() }
     }
 
     fn scroll_action(&self, dy: f32) -> (ActionId, ActionArgs) {
@@ -665,6 +733,23 @@ fn name_size(theme: &Theme, zoom: u8) -> f32 {
 }
 
 impl Widget for GridView {
+    fn animating(&self) -> bool {
+        self.anim.is_some()
+    }
+
+    fn tick(&mut self, now: u32) -> bool {
+        let Some((from, to, start)) = self.anim else { return false };
+        let t = (now.wrapping_sub(start) as f32 / ZOOM_ANIM_MS as f32).clamp(0.0, 1.0);
+        // Sale rápido y frena al llegar.
+        let e = 1.0 - (1.0 - t).powi(3);
+        self.shown_icon = from + (to - from) * e;
+        if t >= 1.0 {
+            self.shown_icon = to;
+            self.anim = None;
+        }
+        self.anim.is_some()
+    }
+
     fn layout(&mut self, c: Constraints, cx: &mut Cx) -> Size {
         let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
         let s = c.clamp(Size::new(fin(c.max.w, 800.0), fin(c.max.h, 600.0)));
@@ -692,8 +777,10 @@ impl Widget for GridView {
 
         let style = self.name_style(name_size(cx.theme, self.zoom));
         let text_w = (g.cell_w - 8.0).max(8.0);
-        let thumb = thumb_px(g.icon, scale);
-        let icon_px = (g.icon * scale).ceil().max(1.0) as u32;
+        // Mientras anima, las miniaturas siguen al tamaño de donde partió (no se piden de nuevo
+        // por cada tamaño intermedio).
+        let thumb = thumb_px(self.anim.map_or(g.icon, |(from, _, _)| from), scale);
+        let icon_px = icon_bucket(g.icon * scale);
 
         // Lo que se ve, y el margen para las miniaturas.
         let vis_rows = g.rows_in(scroll, bounds.h, 0);
@@ -725,7 +812,7 @@ impl Widget for GridView {
             // Icono o miniatura.
             let ibox = Rect::new(cell.x + (cell.w - g.icon) / 2.0, cell.y + CELL_PAD, g.icon, g.icon);
             let opacity = if e.hidden { 0.55 } else { 1.0 };
-            let img = if thumbable(e) { cx.thumbs.get(&e.path, thumb) } else { None };
+            let img = if thumbable(e) { any_thumb(cx, &e.path, thumb) } else { None };
             let img = match img {
                 Some(t) => Some(t),
                 None => guess_mime(e).and_then(|m| cx.icons.for_mime(m, icon_px)),
@@ -755,6 +842,11 @@ impl Widget for GridView {
         // Miniaturas del margen (arriba y abajo de lo visible) y de lo visible que falta.
         let mut keep: HashSet<(EntryId, u32)> = HashSet::new();
         for i in pre {
+            if self.anim.is_some() {
+                // Se piden al terminar, ya con el tamaño final.
+                keep = std::mem::take(&mut self.requested);
+                break;
+            }
             let Some(e) = self.entry(pane, i) else { continue };
             if !thumbable(e) {
                 continue;
@@ -823,9 +915,11 @@ impl Widget for GridView {
                 None => Response::default(),
             },
             PointerKind::Scroll { dy, discrete_y, .. } => {
-                if mods.contains(Mods::CTRL) || !bounds.contains(*pos) {
-                    // ctrl+rueda es zoom: lo resuelve el keymap.
+                if !bounds.contains(*pos) {
                     return Response::default();
+                }
+                if mods.contains(Mods::CTRL) {
+                    return self.zoom_wheel(*dy, *discrete_y, cx);
                 }
                 let Some(g) = self.geo_for(bounds.w) else { return Response::default() };
                 let delta = if *dy != 0.0 { *dy } else { *discrete_y as f32 / 120.0 * WHEEL_STEP };
@@ -860,13 +954,22 @@ impl Widget for GridView {
     fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {
         let Some(p) = state.pane(self.pane) else { return false };
         let mut relayout = false;
-        let zoom = match &p.view {
-            ViewMode::Grid { zoom } => *zoom,
+        let (zoom, icon) = match &p.view {
+            ViewMode::Grid { zoom, icon } => (*zoom, *icon),
             ViewMode::List { .. } => return false,
         };
         if zoom != self.zoom {
             self.zoom = zoom;
-            self.requested.clear();
+            relayout = true;
+        }
+        let target = grid_icon_of(cx.theme, zoom, icon);
+        if target != self.target_icon {
+            if self.shown_icon > 0.0 {
+                self.anim = Some((self.shown_icon, target, cx.now_ms));
+            } else {
+                self.shown_icon = target;
+            }
+            self.target_icon = target;
             relayout = true;
         }
         let print = Fingerprint::of(p);

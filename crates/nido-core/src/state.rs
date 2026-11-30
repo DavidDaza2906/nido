@@ -143,10 +143,21 @@ pub enum ListStatus {
     Error(FsError),
 }
 
+/// El icono más chico y el más grande de la cuadrícula con zoom continuo.
+pub const GRID_ICON_MIN: f32 = 24.0;
+pub const GRID_ICON_MAX: f32 = 256.0;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ViewMode {
-    /// Cuadrícula de iconos. `zoom` va de 0 (chico) a 4 (grande).
-    Grid { zoom: u8 },
+    /// Cuadrícula de iconos. `zoom` va de 0 (chico) a 4 (grande): el lado del icono es
+    /// `theme.grid_icon(zoom)`. `icon` es un lado continuo en px (ctrl+rueda), entre
+    /// [`GRID_ICON_MIN`] y [`GRID_ICON_MAX`]; si está, manda, y `zoom` es el nivel más grande
+    /// que no lo pasa (para el tamaño de la letra).
+    Grid {
+        zoom: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<f32>,
+    },
     /// Lista con columnas.
     List { columns: Vec<ColumnSpec> },
 }
@@ -650,7 +661,7 @@ impl Pane {
             view: if config.general.default_view == crate::config::DefaultView::List {
                 ViewMode::List { columns: layout.list_columns.clone() }
             } else {
-                ViewMode::Grid { zoom: config.general.zoom }
+                ViewMode::Grid { zoom: config.general.zoom, icon: None }
             },
             sort: config.general.sort.clone(),
             filter: Filter { show_hidden: config.general.show_hidden, ..Default::default() },

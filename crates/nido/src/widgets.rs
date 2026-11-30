@@ -57,4 +57,10 @@ impl<W: Widget> Widget for Shared<W> {
     fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {
         self.0.borrow_mut().sync(state, cx)
     }
+    fn animating(&self) -> bool {
+        self.0.borrow().animating()
+    }
+    fn tick(&mut self, now: u32) -> bool {
+        self.0.borrow_mut().tick(now)
+    }
 }

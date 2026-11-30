@@ -493,14 +493,19 @@ impl Inner {
             self.main.set_focus(target);
         }
 
-        // Cada hoja invalida sus cachés.
+        // Cada hoja invalida sus cachés. Si alguna empezó a animar, se pide un cuadro.
         let ids: Vec<NodeId> = self.main.tree.ids().collect();
+        let mut animating = false;
         for id in ids {
-            if let Some(w) = self.main.tree.widget_mut(id)
-                && w.sync(state, cx)
-            {
-                self.main.needs_layout = true;
+            if let Some(w) = self.main.tree.widget_mut(id) {
+                if w.sync(state, cx) {
+                    self.main.needs_layout = true;
+                }
+                animating |= w.animating();
             }
+        }
+        if animating && !self.pending.platform.iter().any(|p| matches!(p, PlatformRequest::WakeIn { .. })) {
+            self.pending.platform.push(PlatformRequest::WakeIn { ms: crate::core::surface::FRAME_MS });
         }
         for p in self.popups.values_mut() {
             let ids: Vec<NodeId> = p.surface.tree.ids().collect();

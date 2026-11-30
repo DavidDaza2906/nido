@@ -661,6 +661,10 @@ impl Surface {
                     }
                     true
                 }
+                Some(Kind::Leaf(w)) if w.animating() => {
+                    again |= w.tick(now);
+                    true
+                }
                 _ => false,
             };
             if moved {

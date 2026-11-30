@@ -91,7 +91,15 @@ pub fn settle(app: &mut App, rx: &mpsc::Receiver<Msg>, quiet: Duration, timeout:
                 }
                 app.flush();
             }
-            Err(mpsc::RecvTimeoutError::Timeout) if ready => break,
+            // Sin compositor nadie dispara los `WakeIn`: se disparan aquí hasta que las
+            // animaciones (zoom de la cuadrícula, rueda suave) terminen.
+            Err(mpsc::RecvTimeoutError::Timeout) if ready => {
+                if app.fire_wakes(app.now()) {
+                    app.flush();
+                    continue;
+                }
+                break;
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }

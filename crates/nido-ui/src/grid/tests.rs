@@ -75,6 +75,7 @@ struct Env {
     thumbs: FakeThumbs,
     plugins: NoPlugins,
     window: WindowId,
+    now: u32,
 }
 
 impl Env {
@@ -90,6 +91,7 @@ impl Env {
             thumbs: FakeThumbs::default(),
             plugins: NoPlugins,
             window: WindowId(1),
+            now: 0,
         }
     }
 
@@ -107,7 +109,7 @@ impl Env {
             thumbs: &self.thumbs,
             previews: &NoPreviews,
             plugins: &mut self.plugins,
-            now_ms: 0,
+            now_ms: self.now,
         }
     }
 }
@@ -131,7 +133,7 @@ fn entry(i: usize, name: String, dir: bool) -> Entry {
 fn state_with(n: usize, zoom: u8) -> (State, PaneId) {
     let mut s = State::new(Location::local("/prueba"), Config::default(), Layout::default());
     let p = s.windows[0].pane_mut();
-    p.view = ViewMode::Grid { zoom };
+    p.view = ViewMode::Grid { zoom, icon: None };
     p.sort.folders_first = false;
     p.listing.entries = (0..n)
         .map(|i| {
@@ -330,9 +332,63 @@ fn rueda_devuelve_view_scroll_recortado() {
     let r = g.event(&wheel(500.0, Mods::NONE), BOUNDS, &mut env.cx(&s));
     assert!(r.actions.is_empty(), "ya está en el final");
 
-    // ctrl+rueda es zoom: pasa al keymap sin consumirse ni devolver acciones.
+    // ctrl+rueda es zoom continuo: hacia abajo achica (desde 64, el nivel 2 del tema).
     let r = g.event(&wheel(80.0, Mods::CTRL), BOUNDS, &mut env.cx(&s));
-    assert!(!r.consumed && r.actions.is_empty());
+    assert!(r.consumed);
+    let (id, args) = &r.actions[0];
+    assert_eq!(id.as_str(), "view.set_icon_size");
+    let size = args.float("size").unwrap() as f32;
+    assert!(size < 48.0 && size > 32.0, "{size}");
+    // El nivel más grande que no lo pasa (32 ≤ size < 48).
+    assert_eq!(args.int("zoom"), Some(0));
+}
+
+#[test]
+fn zoom_suave_anima_sin_pedir_miniaturas_intermedias() {
+    let (mut s, pid) = state_with(200, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let mut cv = Canvas::new(Backend::Vello, 1000, 600, 1.0);
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    assert_eq!(g.geometry().unwrap().icon, 64.0);
+    assert!(!g.animating());
+    // Una muesca de la rueda hacia arriba agranda un 25 %.
+    let ev = UiEvent::Pointer {
+        kind: PointerKind::Scroll { dx: 0.0, dy: 0.0, discrete_x: 0, discrete_y: -120 },
+        pos: Point::new(100.0, 100.0),
+        mods: Mods::CTRL,
+        time_ms: 0,
+    };
+    let r = g.event(&ev, BOUNDS, &mut env.cx(&s));
+    let size = r.actions[0].1.float("size").unwrap() as f32;
+    assert!((size - 80.0).abs() < 0.01, "{size}");
+    // El estado cambia: empieza la animación desde 64.
+    s.pane_mut(pid).unwrap().view = ViewMode::Grid { zoom: 2, icon: Some(size) };
+    env.now = 1_000;
+    assert!(sync(&mut g, &mut env, &s));
+    assert!(g.animating());
+    let wants = env.thumbs.wants.borrow().len();
+    // A mitad de camino: un tamaño intermedio, y no se piden miniaturas por él.
+    assert!(g.tick(1_000 + ZOOM_ANIM_MS / 2));
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    let mid = g.geometry().unwrap().icon;
+    assert!(mid > 64.0 && mid < 80.0, "{mid}");
+    assert_eq!(env.thumbs.wants.borrow().len(), wants);
+    // Al terminar, el tamaño final.
+    assert!(!g.tick(1_000 + ZOOM_ANIM_MS));
+    assert!(!g.animating());
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    assert_eq!(g.geometry().unwrap().icon, 80.0);
+}
+
+#[test]
+fn iconos_a_escalones_fijos() {
+    assert_eq!(icon_bucket(10.0), 16);
+    assert_eq!(icon_bucket(64.0), 64);
+    assert_eq!(icon_bucket(64.2), 96);
+    assert_eq!(icon_bucket(200.0), 256);
+    assert_eq!(icon_bucket(512.0), 512);
+    assert_eq!(icon_bucket(1000.0), 1000);
 }
 
 #[test]
@@ -453,7 +509,7 @@ fn cambio_de_filtro_y_de_zoom_actualizan_el_orden() {
     s.pane_mut(pid).unwrap().filter.pattern = "-000999".into();
     assert!(sync(&mut g, &mut env, &s), "cambió el contenido: hay que rehacer layout");
     assert_eq!(g.len(), 1);
-    s.pane_mut(pid).unwrap().view = ViewMode::Grid { zoom: 4 };
+    s.pane_mut(pid).unwrap().view = ViewMode::Grid { zoom: 4, icon: None };
     assert!(sync(&mut g, &mut env, &s));
     // Sin cambios, sync no pide nada.
     assert!(!sync(&mut g, &mut env, &s));

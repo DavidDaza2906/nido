@@ -131,6 +131,12 @@ impl Widget for Framed {
     fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {
         self.inner.sync(state, cx)
     }
+    fn animating(&self) -> bool {
+        self.inner.animating()
+    }
+    fn tick(&mut self, now: u32) -> bool {
+        self.inner.tick(now)
+    }
 }
 
 /// Lo que trae un `DndDrop`: archivos, URIs, datos sueltos y la acción negociada.

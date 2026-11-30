@@ -252,6 +252,18 @@ pub trait Widget {
     fn sync(&mut self, _state: &State, _cx: &mut Cx) -> bool {
         false
     }
+
+    /// Hay una animación propia en curso: la UI pide cuadros (`WakeIn`) y llama a
+    /// [`Widget::tick`] en cada uno, solo mientras dure.
+    fn animating(&self) -> bool {
+        false
+    }
+
+    /// Avanza la animación hasta `now` (ms). El nodo se vuelve a medir y pintar. Devuelve si
+    /// sigue animando.
+    fn tick(&mut self, _now: u32) -> bool {
+        false
+    }
 }
 
 /// Hacia dónde abre un popup respecto de su ancla.

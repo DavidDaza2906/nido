@@ -5,7 +5,7 @@ use crate::{act, act_if};
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::ids::ColumnId;
 use nido_core::sort::SortKey;
-use nido_core::state::ViewMode;
+use nido_core::state::{GRID_ICON_MAX, GRID_ICON_MIN, ViewMode};
 
 /// El zoom más grande de la cuadrícula (`ViewMode::Grid::zoom` va de 0 a 4).
 const ZOOM_MAX: u8 = 4;
@@ -17,6 +17,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act_if("view.zoom_in", "Acercar", "zoom-in", zoom_in, zoom_in_ok));
     r.replace(act_if("view.zoom_out", "Alejar", "zoom-out", zoom_out, zoom_out_ok));
     r.replace(act_if("view.zoom_reset", "Zoom normal", "zoom-original", zoom_reset, grid_ok));
+    r.replace(act_if("view.set_icon_size", "Tamaño de los iconos", "", set_icon_size, grid_ok).hidden_from_palette());
     r.replace(act("view.toggle_hidden", "Mostrar archivos ocultos", "view-hidden", toggle_hidden));
     r.replace(act_if("view.sort", "Ordenar por…", "view-sort", sort, sort_ok).hidden_from_palette());
     r.replace(act("view.sort_desc", "Orden descendente", "view-sort-descending", sort_desc));
@@ -33,11 +34,20 @@ pub(crate) fn register(r: &mut Registry) {
     );
 }
 
-fn grid_zoom(q: &Query) -> Option<u8> {
+/// Más allá del nivel 4 (`theme.grid_icon(4)`), el teclado sigue por estos tamaños.
+const BEYOND: [f32; 2] = [192.0, GRID_ICON_MAX];
+
+fn grid_zoom(q: &Query) -> Option<(u8, Option<f32>)> {
     match q.target_pane()?.view {
-        ViewMode::Grid { zoom } => Some(zoom),
+        ViewMode::Grid { zoom, icon } => Some((zoom, icon)),
         _ => None,
     }
+}
+
+/// El siguiente tamaño más allá del nivel 4, si queda.
+fn beyond(icon: Option<f32>) -> Option<f32> {
+    let s = icon.unwrap_or(0.0);
+    BEYOND.into_iter().find(|b| *b > s + 0.5)
 }
 
 fn grid_ok(q: &Query) -> bool {
@@ -45,11 +55,11 @@ fn grid_ok(q: &Query) -> bool {
 }
 
 fn zoom_in_ok(q: &Query) -> bool {
-    grid_zoom(q).is_some_and(|z| z < ZOOM_MAX)
+    grid_zoom(q).is_some_and(|(z, icon)| z < ZOOM_MAX || beyond(icon).is_some())
 }
 
 fn zoom_out_ok(q: &Query) -> bool {
-    grid_zoom(q).is_some_and(|z| z > 0)
+    grid_zoom(q).is_some_and(|(z, icon)| z > 0 || icon.is_some())
 }
 
 fn pane<'a>(
@@ -64,7 +74,7 @@ fn grid(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let zoom = ctx.state.config.general.zoom.min(ZOOM_MAX);
     let p = pane(ctx, args, "view.grid")?;
     if !matches!(p.view, ViewMode::Grid { .. }) {
-        p.view = ViewMode::Grid { zoom };
+        p.view = ViewMode::Grid { zoom, icon: None };
     }
     Ok(())
 }
@@ -83,25 +93,51 @@ fn toggle_mode(ctx: &mut Ctx, args: &ActionArgs) -> R {
     if is_grid { list(ctx, args) } else { grid(ctx, args) }
 }
 
-fn set_zoom(ctx: &mut Ctx, args: &ActionArgs, id: &'static str, f: impl FnOnce(u8) -> u8) -> R {
+fn set_zoom(
+    ctx: &mut Ctx,
+    args: &ActionArgs,
+    id: &'static str,
+    f: impl FnOnce(u8, Option<f32>) -> (u8, Option<f32>),
+) -> R {
     let p = pane(ctx, args, id)?;
-    if let ViewMode::Grid { zoom } = &mut p.view {
-        *zoom = f(*zoom).min(ZOOM_MAX);
+    if let ViewMode::Grid { zoom, icon } = &mut p.view {
+        let (z, i) = f(*zoom, *icon);
+        *zoom = z.min(ZOOM_MAX);
+        *icon = i.map(|s| s.clamp(GRID_ICON_MIN, GRID_ICON_MAX));
     }
     Ok(())
 }
 
+/// Un nivel más. Desde un tamaño continuo se vuelve al nivel siguiente; pasado el 4, a los
+/// tamaños de [`BEYOND`].
 fn zoom_in(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    set_zoom(ctx, args, "view.zoom_in", |z| z.saturating_add(1))
+    set_zoom(ctx, args, "view.zoom_in", |z, icon| if z < ZOOM_MAX { (z + 1, None) } else { (z, beyond(icon).or(icon)) })
 }
 
+/// Un nivel menos. Un tamaño continuo vuelve a su nivel (el más grande que no lo pasa).
 fn zoom_out(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    set_zoom(ctx, args, "view.zoom_out", |z| z.saturating_sub(1))
+    set_zoom(ctx, args, "view.zoom_out", |z, icon| match icon {
+        Some(s) if z == ZOOM_MAX && s > BEYOND[0] + 0.5 => (z, Some(BEYOND[0])),
+        Some(_) => (z, None),
+        None => (z.saturating_sub(1), None),
+    })
 }
 
 fn zoom_reset(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let default = ctx.state.config.general.zoom;
-    set_zoom(ctx, args, "view.zoom_reset", |_| default)
+    set_zoom(ctx, args, "view.zoom_reset", |_, _| (default, None))
+}
+
+/// El lado del icono en px (`size`, de 24 a 256) y el nivel que le corresponde (`zoom`). Lo
+/// manda la cuadrícula con ctrl+rueda.
+fn set_icon_size(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let size = args
+        .float("size")
+        .or_else(|| args.int("size").map(|i| i as f64))
+        .filter(|s| s.is_finite())
+        .ok_or_else(|| bad("view.set_icon_size", "size", "falta el tamaño"))? as f32;
+    let level = args.int("zoom").and_then(|z| u8::try_from(z).ok());
+    set_zoom(ctx, args, "view.set_icon_size", |z, _| (level.unwrap_or(z), Some(size)))
 }
 
 /// `nido-fs` no manda los ocultos si `show_hidden` es falso: al mostrarlos hay que volver a
@@ -292,9 +328,48 @@ mod tests {
 
     fn zoom(f: &Fx) -> Option<u8> {
         match f.pane().view {
-            ViewMode::Grid { zoom } => Some(zoom),
+            ViewMode::Grid { zoom, .. } => Some(zoom),
             _ => None,
         }
+    }
+
+    fn icon(f: &Fx) -> Option<f32> {
+        match f.pane().view {
+            ViewMode::Grid { icon, .. } => icon,
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn zoom_continuo_y_mas_alla_del_nivel_4() {
+        let mut f = fx();
+        // ctrl+rueda: un tamaño cualquiera, recortado a 24…256.
+        f.ok("view.set_icon_size", ActionArgs::new().with("size", 150.0).with("zoom", 4));
+        assert_eq!((zoom(&f), icon(&f)), (Some(4), Some(150.0)));
+        f.ok("view.set_icon_size", ActionArgs::new().with("size", 900).with("zoom", 4));
+        assert_eq!(icon(&f), Some(256.0));
+        assert!(!f.enabled("view.zoom_in", &none()), "ya está en el más grande");
+        // El teclado baja por los escalones: 256 → 192 → nivel 4 → nivel 3.
+        f.ok("view.zoom_out", none());
+        assert_eq!(icon(&f), Some(192.0));
+        f.ok("view.zoom_out", none());
+        assert_eq!((zoom(&f), icon(&f)), (Some(4), None));
+        f.ok("view.zoom_out", none());
+        assert_eq!((zoom(&f), icon(&f)), (Some(3), None));
+        // Y sube: nivel 4 → 192 → 256.
+        f.ok("view.zoom_in", none());
+        f.ok("view.zoom_in", none());
+        assert_eq!(icon(&f), Some(192.0));
+        f.ok("view.zoom_in", none());
+        assert_eq!(icon(&f), Some(256.0));
+        // Desde un tamaño intermedio, zoom_in va al nivel siguiente.
+        f.ok("view.set_icon_size", ActionArgs::new().with("size", 70.0).with("zoom", 2));
+        f.ok("view.zoom_in", none());
+        assert_eq!((zoom(&f), icon(&f)), (Some(3), None));
+        // reset vuelve al de la configuración, sin tamaño continuo.
+        f.ok("view.set_icon_size", ActionArgs::new().with("size", 30.0).with("zoom", 0));
+        f.ok("view.zoom_reset", none());
+        assert_eq!((zoom(&f), icon(&f)), (Some(f.s.config.general.zoom), None));
     }
 
     #[test]
@@ -328,6 +403,10 @@ mod tests {
         f.ok("view.zoom_in", none());
         f.ok("view.zoom_in", none());
         assert_eq!(zoom(&f), Some(4));
+        // Pasado el nivel 4 sigue por 192 y 256 px; ahí se acaba.
+        f.ok("view.zoom_in", none());
+        f.ok("view.zoom_in", none());
+        assert_eq!(icon(&f), Some(256.0));
         assert!(!f.enabled("view.zoom_in", &none()));
         f.ok("view.zoom_reset", none());
         assert_eq!(zoom(&f), Some(2));

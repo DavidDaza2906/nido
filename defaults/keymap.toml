@@ -226,14 +226,16 @@ action = "view.grid"
 keys = "ctrl+2"
 action = "view.list"
 [[bind]]
-keys = ["ctrl+equal", "ctrl+kp_add", "ctrl+mouse:wheelup"]
+keys = ["ctrl+equal", "ctrl+kp_add"]
 action = "view.zoom_in"
 [[bind]]
-keys = ["ctrl+minus", "ctrl+kp_subtract", "ctrl+mouse:wheeldown"]
+keys = ["ctrl+minus", "ctrl+kp_subtract"]
 action = "view.zoom_out"
 [[bind]]
 keys = "ctrl+0"
 action = "view.zoom_reset"
+# ctrl+rueda sobre la cuadrícula cambia el tamaño de forma continua (lo hace la vista, sin
+# atajo). Un atajo con ctrl+mouse:wheelup/wheeldown aquí ganaría y volvería a saltar por niveles.
 [[bind]]
 keys = "f9"
 action = "view.toggle_sidebar"

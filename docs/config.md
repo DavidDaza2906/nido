@@ -44,7 +44,7 @@ comentado** (no pisa los que ya existan); se descomenta solo lo que se quiere ca
 | Clave | Tipo | Por defecto | Qué hace |
 |---|---|---|---|
 | `default_view` | `"grid"` \| `"list"` | `"grid"` | vista de las carpetas nuevas: iconos o lista |
-| `zoom` | entero 0…4 | `2` | tamaño de los iconos de la cuadrícula (ver `grid_icon` en el tema) |
+| `zoom` | entero 0…4 | `2` | tamaño de los iconos de la cuadrícula al abrir (ver `grid_icon` en el tema). Ctrl+rueda sobre la cuadrícula lo cambia de forma continua, de 24 a 256 px |
 | `show_hidden` | booleano | `false` | mostrar archivos que empiezan con punto |
 | `single_click` | booleano | `false` | abrir con un clic en vez de doble clic |
 | `confirm_trash` | booleano | `false` | preguntar antes de mover a la papelera |
@@ -587,8 +587,9 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `view.grid` | vista de iconos | |
 | `view.list` | vista de lista | |
 | `view.toggle_mode` | alternar entre iconos y lista | |
-| `view.zoom_in`, `view.zoom_out` | acercar / alejar la cuadrícula | |
+| `view.zoom_in`, `view.zoom_out` | acercar / alejar la cuadrícula: un nivel (`grid_icon`) y, pasado el 4, 192 y 256 px | |
 | `view.zoom_reset` | zoom normal | |
+| `view.set_icon_size` | lado del icono de la cuadrícula, continuo (lo manda ctrl+rueda sobre la cuadrícula, con una animación corta) | `size` (px, 24…256), `zoom` (nivel 0…4 que le toca, para la letra) |
 | `view.toggle_hidden` | mostrar u ocultar los archivos ocultos | |
 | `view.sort` | ordenar | `key` (obligatorio: `name`, `size`, `mtime`, `kind`, `extension` o el id de una columna de plugin), `desc` (booleano; sin él, repetir la misma clave invierte el sentido) |
 | `view.sort_desc` | alternar el orden descendente | `on` (booleano, opcional) |

@@ -500,6 +500,7 @@ pub const BUILTIN: &[&str] = &[
     "view.zoom_in",
     "view.zoom_out",
     "view.zoom_reset",
+    "view.set_icon_size", // args: size (px, 24…256), zoom (nivel 0…4 que le toca)
     "view.toggle_hidden",
     "view.sort", // args: key (name|size|mtime|kind|extension|<columna>)
     "view.sort_desc",
