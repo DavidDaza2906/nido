@@ -31,6 +31,11 @@
 //!   que `nido-lua`; ese nombre reservado le dice que recargue los cuatro archivos.
 //! - **Barra de ruta en modo texto** (`nav.edit_path`) conmuta `State::layout.pathbar` entre
 //!   `Text` y `Crumbs` (argumento `on` opcional para forzarlo). Ver `rfcs/0006-W2-9-estado-de-ui-para-acciones.md`.
+//! - **Barra lateral** (`sidebar.*`, RFC 0008): plegado y orden en `Window::sidebar`
+//!   (`collapsed`, `place_order`); ocultar escribe `config.places[i].hidden` y manda
+//!   `Command::Plugin` `nido`/`save_places`.
+//! - **Cortar y pegar** (`ops.paste` con un corte) lanza el `Move` y anota su id en
+//!   `State::clipboard.moving`; `State::apply` vacía el portapapeles solo si ese `JobDone` es `Done`.
 //! - **Ayuda** (`win.help`) abre la paleta de comandos, que lista cada acción con su atajo.
 //!
 //! Los tests de cada módulo comprueban el estado antes y después y los `Command`s enviados con
@@ -44,6 +49,7 @@ mod ops;
 mod pane;
 mod pick;
 mod sel;
+mod sidebar;
 mod tab;
 mod view;
 mod win;
@@ -79,6 +85,7 @@ pub(crate) fn act_if(
 pub fn register_builtin(r: &mut Registry) {
     nav::register(r);
     sel::register(r);
+    sidebar::register(r);
     ops::register(r);
     open::register(r);
     view::register(r);

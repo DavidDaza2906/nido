@@ -1,6 +1,7 @@
 # 0008: acciones para plegar, ocultar y reordenar en la barra lateral
 
 - Ola y tarea: W3-2
+- Estado: **aplicado** en W4-8
 - Qué contrato: `nido_core::action::BUILTIN` / `nido-actions`, `nido_core::state::SidebarState`
 
 ## Problema
@@ -46,7 +47,26 @@ pub struct SidebarState { /* … */ pub place_order: Vec<usize> }  // permutaci�
 El widget pasaría a leer `place_order`/`collapsed` del estado en vez de guardarlos, y a devolver
 estas acciones en lugar de cambiar su copia local.
 
-## Por qué no se hizo ahora
+## Aplicado (W4-8)
+
+- `BUILTIN` y `nido-actions/src/sidebar.rs`: `sidebar.toggle_section { section, on }` (`on = true`
+  pliega, `false` despliega, sin `on` alterna), `sidebar.move_place { place, before }` (`before`
+  ausente = al final) y `sidebar.hide_place { place, on }` (alterna si no hay `on`).
+- `SidebarState::place_order` (con `#[serde(default)]`; un estado viejo sin el campo se lee) y
+  `SidebarState::order(n)`: la permutación efectiva, o la natural si lo guardado ya no es una
+  permutación de `config.places`.
+- Se elige la segunda variante del RFC para el orden (`place_order` en el estado) y, para
+  ocultar, se escribe `config.places[i].hidden` en memoria y se manda
+  `Command::Plugin { nido, save_places }`. Todo sobrevive a `save_state`/`load_state`. Escribir
+  `config.toml` en disco al recibir `save_places` **no** está hecho (el binario no lo atiende;
+  llega como `Event::Plugin` sin consumidor): hace falta una edición de TOML que conserve
+  comentarios.
+- El widget (`nido_ui::sidebar::Sidebar`) lee plegado y orden del estado en cada layout y
+  devuelve las acciones al hacer clic en un título (`sidebar.toggle_section`) o soltar un lugar
+  arrastrado (`sidebar.move_place`); ya no guarda nada propio.
+- `defaults/menus.toml`, menú `sidebar`: ítem «Ocultar» (`sidebar.hide_place { on = true }`).
+
+## Por qué no se hizo ahora (W3-2)
 
 Agregar acciones a `BUILTIN` y campos a `SidebarState` es cambio de contrato de `nido-core`, que
 W3-2 no puede tocar.

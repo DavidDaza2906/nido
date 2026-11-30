@@ -11,6 +11,10 @@
 //! 2. **La papelera llena o vacía.** Se mira `Trash/files` en un hilo (al crear la ventana y
 //!    cada vez que termina un trabajo de papelera); el resultado es un `AtomicBool` que lee el
 //!    widget al pintar. Un cambio se refleja en el siguiente `sync` (el módulo daña la barra).
+//!
+//! Plegar una sección, reordenar y ocultar lugares ya no viven en el widget: son acciones
+//! (`sidebar.toggle_section`, `sidebar.move_place`, `sidebar.hide_place`, RFC 0008) que escriben
+//! el `State`, y el widget lee de ahí.
 
 use crate::hooks::{Hx, Module};
 use nido_core::event::Event;
@@ -173,7 +177,7 @@ mod tests {
     use nido_core::command::Command;
     use nido_core::geom::Point;
     use nido_core::ids::DeviceId;
-    use nido_core::state::{Device, DeviceKind};
+    use nido_core::state::{Device, DeviceKind, SidebarSection};
     use std::time::Duration;
 
     #[test]
@@ -208,6 +212,59 @@ mod tests {
     fn pointer(app: &mut App, w: WindowId, kind: PointerKind, p: Point, t: u32) {
         app.input(SurfaceId::Window(w), UiEvent::Pointer { kind, pos: p, mods: Mods::NONE, time_ms: t });
         app.flush();
+    }
+
+    /// Plegar, reordenar y ocultar pasan por acciones que escriben el estado (RFC 0008), y el
+    /// estado serializado lo conserva.
+    #[test]
+    fn plegar_reordenar_y_ocultar_viven_en_el_estado() {
+        let dir = std::env::temp_dir().join(format!("nido-w48-lateral-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut app, rx) = headless(Services::ListOnly, None, 1.0);
+        let w = app.open(vec![Location::Local(dir.clone())], None);
+        settle(&mut app, &rx, Duration::from_millis(60), Duration::from_secs(10));
+        let b = {
+            let ui = app.ui(w).unwrap();
+            ui.tree().get(ui.slot(Slot::Sidebar)).unwrap().bounds()
+        };
+        // Clic en el título «Lugares»: la sección queda plegada en el estado.
+        let titulo = Point::new(b.x + 60.0, b.y + 4.0 + 13.0);
+        pointer(&mut app, w, PointerKind::Move, titulo, 1);
+        pointer(&mut app, w, PointerKind::Down(Button::Left), titulo, 2);
+        pointer(&mut app, w, PointerKind::Up(Button::Left), titulo, 3);
+        assert_eq!(app.state.window(w).unwrap().sidebar.collapsed, vec![SidebarSection::Places]);
+        // Otro clic la despliega.
+        pointer(&mut app, w, PointerKind::Down(Button::Left), titulo, 12);
+        pointer(&mut app, w, PointerKind::Up(Button::Left), titulo, 13);
+        assert!(app.state.window(w).unwrap().sidebar.collapsed.is_empty());
+
+        // Arrastrar el lugar 1 más abajo: `place_order` cambia en el estado.
+        let place = |i: f32| Point::new(b.x + 60.0, b.y + 4.0 + 26.0 + i * 30.0 + 15.0);
+        pointer(&mut app, w, PointerKind::Move, place(1.0), 20);
+        pointer(&mut app, w, PointerKind::Down(Button::Left), place(1.0), 21);
+        pointer(&mut app, w, PointerKind::Move, place(4.0), 22);
+        pointer(&mut app, w, PointerKind::Up(Button::Left), place(4.0), 23);
+        let n = app.state.config.places.len();
+        let orden = app.state.window(w).unwrap().sidebar.order(n);
+        assert_ne!(orden, (0..n).collect::<Vec<_>>());
+        assert_eq!(orden[4], 1, "el lugar 1 quedó donde se soltó: {orden:?}");
+
+        // Ocultar: la fila desaparece y se avisa para guardar.
+        app.record_routed(true);
+        app.dispatch(
+            w,
+            nido_core::action::ActionId::new("sidebar.hide_place"),
+            nido_core::action::ActionArgs::new().with("place", 0),
+        );
+        app.flush();
+        assert!(app.state.config.places[0].hidden);
+
+        // Todo sobrevive a serializar el estado y leerlo de nuevo.
+        let otro: nido_core::State = toml::from_str(&toml::to_string(&app.state).unwrap()).unwrap();
+        assert_eq!(otro.windows[0].sidebar.order(n), orden);
+        assert!(otro.config.places[0].hidden);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// El clic izquierdo pasa por el módulo (no por `nav.open` del keymap): un lugar navega, un

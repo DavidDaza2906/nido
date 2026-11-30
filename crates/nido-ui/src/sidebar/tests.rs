@@ -156,16 +156,24 @@ fn plegar_y_desplegar_una_seccion() {
     let h = sb.content_height();
     let p = center(&sb, Kind::Header(SidebarSection::Places), b);
     let r = click(&mut sb, &mut k, b, p);
-    assert!(r.actions.is_empty() && r.relayout, "plegar no manda acciones, pide layout");
-    assert!(sb.is_collapsed(SidebarSection::Places));
+    // El widget no pliega por su cuenta: pide la acción (RFC 0008).
+    let (id, args) = one(&r);
+    assert_eq!((id, args.str("section")), ("sidebar.toggle_section", Some("places")));
+    assert!(!sb.is_collapsed(SidebarSection::Places));
+    // La acción escribe el estado y el widget lo lee en el siguiente layout.
+    let w = k.state.windows[0].id;
+    k.state.window_mut(w).unwrap().sidebar.collapsed = vec![SidebarSection::Places];
     let mut cx = k.cx();
     sb.layout(Constraints::loose(Size::new(W, 4000.0)), &mut cx);
+    assert!(sb.is_collapsed(SidebarSection::Places));
     assert!(sb.row_count() < antes && sb.content_height() < h);
     assert!(!sb.rows.iter().any(|r| matches!(r.kind, Kind::Place(_))));
     // De nuevo: se despliega.
     let b = Rect::new(0.0, 0.0, W, sb.content_height());
     let p = center(&sb, Kind::Header(SidebarSection::Places), b);
-    click(&mut sb, &mut k, b, p);
+    let r = click(&mut sb, &mut k, b, p);
+    assert_eq!(one(&r).0, "sidebar.toggle_section");
+    k.state.window_mut(w).unwrap().sidebar.collapsed.clear();
     let mut cx = k.cx();
     sb.layout(Constraints::loose(Size::new(W, 4000.0)), &mut cx);
     assert_eq!(sb.row_count(), antes);
@@ -179,6 +187,24 @@ fn las_secciones_plegadas_del_estado_se_respetan() {
     let (sb, _) = armar(&mut k);
     assert!(sb.is_collapsed(SidebarSection::Devices));
     assert!(!sb.rows.iter().any(|r| matches!(r.kind, Kind::Device(DeviceId(1)))));
+}
+
+#[test]
+fn el_orden_del_estado_manda_y_uno_invalido_se_ignora() {
+    let mut k = kit();
+    let w = k.state.windows[0].id;
+    let n = k.state.config.places.len();
+    let mut o: Vec<usize> = (0..n).collect();
+    o.swap(0, 2);
+    k.state.window_mut(w).unwrap().sidebar.place_order = o;
+    let (sb, _) = armar(&mut k);
+    let places: Vec<usize> =
+        sb.rows.iter().filter_map(|r| if let Kind::Place(i) = r.kind { Some(i) } else { None }).take(3).collect();
+    assert_eq!(places, [2, 1, 0]);
+    // Un orden que no es permutación (cambió `config.places`) se ignora.
+    k.state.window_mut(w).unwrap().sidebar.place_order = vec![1, 0];
+    let (sb, _) = armar(&mut k);
+    assert_eq!(&sb.place_order()[..3], &[0, 1, 2]);
 }
 
 #[test]
@@ -211,11 +237,20 @@ fn arrastrar_reordena_sin_disparar_acciones() {
     assert!(sb.press.is_some_and(|p| p.dragging));
     assert!(m.platform.contains(&PlatformRequest::Cursor("grabbing")));
     let r = sb.event(&up(to.x, to.y, 3), b, &mut cx);
-    assert!(r.actions.is_empty(), "soltar un arrastre no navega");
     assert!(r.relayout);
-    assert_eq!(&sb.place_order()[..4], &[1, 2, 0, 3]);
-    // Tras el relayout las filas siguen el orden nuevo.
+    // No navega: pide `sidebar.move_place` y el orden lo guarda el estado (RFC 0008).
+    let (id, args) = one(&r);
+    assert_eq!((id, args.int("place"), args.int("before")), ("sidebar.move_place", Some(0), Some(3)));
+    assert_eq!(&sb.place_order()[..4], &[0, 1, 2, 3], "el widget no reordena solo");
+    let w = k.state.windows[0].id;
+    let n = k.state.config.places.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.remove(0);
+    order.insert(2, 0);
+    k.state.window_mut(w).unwrap().sidebar.place_order = order;
+    let mut cx = k.cx();
     sb.layout(Constraints::loose(Size::new(W, 4000.0)), &mut cx);
+    assert_eq!(&sb.place_order()[..4], &[1, 2, 0, 3]);
     let places: Vec<usize> =
         sb.rows.iter().filter_map(|r| if let Kind::Place(i) = r.kind { Some(i) } else { None }).take(4).collect();
     assert_eq!(places, [1, 2, 0, 3]);
@@ -230,8 +265,27 @@ fn soltar_en_el_mismo_lugar_no_cambia_nada() {
     sb.event(&down(from.x, from.y, 1), b, &mut cx);
     sb.event(&moved(from.x, from.y + 6.0, 2), b, &mut cx);
     let r = sb.event(&up(from.x, from.y + 6.0, 3), b, &mut cx);
-    assert!(r.actions.is_empty());
+    assert!(r.actions.is_empty(), "soltar en el mismo sitio no pide nada");
     assert_eq!(&sb.place_order()[..3], &[0, 1, 2]);
+}
+
+#[test]
+fn soltar_al_final_manda_move_place_sin_before() {
+    let mut k = kit();
+    let (mut sb, b) = armar(&mut k);
+    let from = center(&sb, Kind::Place(0), b);
+    // Debajo del último lugar visible (todavía dentro de la sección).
+    let n = k.state.config.places.len();
+    let last = sb.rows.iter().rposition(|r| matches!(r.kind, Kind::Place(_))).expect("hay lugares");
+    let r_last = sb.row_rect(last, b);
+    let to = Point::new(from.x, r_last.bottom() - 1.0);
+    assert!(n > 2);
+    let mut cx = k.cx();
+    sb.event(&down(from.x, from.y, 1), b, &mut cx);
+    sb.event(&moved(to.x, to.y, 2), b, &mut cx);
+    let r = sb.event(&up(to.x, to.y, 3), b, &mut cx);
+    let (id, args) = one(&r);
+    assert_eq!((id, args.int("place"), args.int("before")), ("sidebar.move_place", Some(0), None));
 }
 
 #[test]

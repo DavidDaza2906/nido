@@ -15,6 +15,30 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act_if("pane.copy_to_other", "Copiar al otro panel", "edit-copy", copy_to_other, to_other_ok));
     r.replace(act_if("pane.move_to_other", "Mover al otro panel", "edit-cut", move_to_other, move_to_other_ok));
     r.replace(act_if("pane.swap", "Intercambiar los paneles", "view-split-left-right", swap, split_ok));
+    r.replace(act_if("pane.set_ratio", "Proporción de los paneles", "", set_ratio, ratio_ok).hidden_from_palette());
+}
+
+/// La proporción pedida, acotada a 0.1…0.9.
+fn ratio_arg(args: &ActionArgs) -> Option<f32> {
+    args.float("ratio").filter(|r| r.is_finite()).map(|r| (r as f32).clamp(0.1, 0.9))
+}
+
+fn ratio_ok(q: &Query) -> bool {
+    split_ok(q) && ratio_arg(q.args).is_some()
+}
+
+/// Fija el ancho de la izquierda en la vista dividida (el separador lo manda al soltarse;
+/// RFC 0009). Así la proporción vive en el estado y sobrevive a recrear la `Ui`.
+fn set_ratio(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let r = ratio_arg(args).ok_or_else(|| bad("pane.set_ratio", "ratio", "falta ratio (0.1…0.9)"))?;
+    let w = ctx.win_mut().ok_or_else(|| no_pane("pane.set_ratio"))?;
+    match &mut w.tab_mut().panes {
+        Panes::Split { ratio, .. } => {
+            *ratio = r;
+            Ok(())
+        }
+        Panes::Single(_) => Err(bad("pane.set_ratio", "ratio", "la pestaña no tiene vista dividida")),
+    }
 }
 
 fn split_ok(q: &Query) -> bool {
@@ -236,5 +260,27 @@ mod tests {
         assert_eq!((l2, r2), (r, l));
         assert_eq!(focus, Side::Right);
         assert_eq!(f.pane().id, focused);
+    }
+
+    #[test]
+    fn set_ratio_acota_y_exige_vista_dividida() {
+        let mut f = Fx::new("/a", &[]);
+        assert!(!f.enabled("pane.set_ratio", &ActionArgs::new().with("ratio", 0.3)));
+        f.ok("pane.toggle_split", none());
+        assert!(!f.enabled("pane.set_ratio", &none()), "sin ratio");
+        f.ok("pane.set_ratio", ActionArgs::new().with("ratio", 0.3));
+        let ratio = |f: &Fx| match &f.s.window(f.win).unwrap().tab().panes {
+            Panes::Split { ratio, .. } => *ratio,
+            _ => panic!("no está dividida"),
+        };
+        assert!((ratio(&f) - 0.3).abs() < 1e-6);
+        f.ok("pane.set_ratio", ActionArgs::new().with("ratio", 5));
+        assert!((ratio(&f) - 0.9).abs() < 1e-6);
+        f.ok("pane.set_ratio", ActionArgs::new().with("ratio", -1.0));
+        assert!((ratio(&f) - 0.1).abs() < 1e-6);
+        // Vive en el estado: sobrevive a serializarlo.
+        let text = toml::to_string(&f.s).expect("serializa");
+        let back: nido_core::State = toml::from_str(&text).expect("lee");
+        assert!(matches!(back.windows[0].tab().panes, Panes::Split { ratio, .. } if (ratio - 0.1).abs() < 1e-6));
     }
 }

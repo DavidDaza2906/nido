@@ -73,7 +73,7 @@ impl Source {
     }
 
     fn parse<T: serde::de::DeserializeOwned>(&self) -> Result<T, ConfigProblem> {
-        toml::from_str(&self.text).map_err(|e| {
+        nido_core::config::parse_toml(&self.text).map_err(|e| {
             let line = e.span().map(|s| self.line_of(s.start));
             self.problem(line, e.message().trim())
         })
@@ -223,6 +223,7 @@ pub(crate) fn menus(src: &mut Source) -> Result<Menus, Vec<ConfigProblem>> {
         ("sidebar", &m.sidebar),
         ("tab", &m.tab),
         ("trash", &m.trash),
+        ("header", &m.header),
     ] {
         check_items(src, name, list, &mut errs);
     }

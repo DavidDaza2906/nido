@@ -20,12 +20,18 @@
 //!   `external = true` (no se vuelve a publicar) y `ops.paste` lo usa como si fuera propio. Se lee
 //!   `x-special/gnome-copied-files` si está (`cut` o `copy`); si no, `text/uri-list`, y el corte
 //!   lo dice `application/x-kde-cutselection` (`1`). Cortar en otra app y pegar en nido = mover.
-//! - **Cortar**: `ops.paste` de un corte lanza el `Move` y vacía el portapapeles; la próxima
-//!   `sync` publica la selección vacía (se quita la oferta), como Dolphin y Nautilus. Un portapapeles
-//!   vacío que vuelve de afuera (el eco de nuestro propio vaciado) se ignora.
+//! - **Cortar**: `ops.paste` de un corte lanza el `Move` y **conserva** lo cortado
+//!   (`State::clipboard.moving`); solo cuando ese `Move` termina bien (`JobDone` con `Done`)
+//!   `State::apply` vacía el portapapeles y la próxima `sync` publica la selección vacía (se quita
+//!   la oferta), como Dolphin y Nautilus. Si el `Move` falla o se cancela, lo cortado sigue ahí
+//!   para reintentar. Un portapapeles vacío que vuelve de afuera (el eco de nuestro propio
+//!   vaciado) se ignora.
 //! - **Texto de los campos** (RFC 0003): `PlatformRequest::SetClipboardText` y `RequestPaste`
 //!   pasan por [`Module::request`]; el pegado vuelve como `UiEvent::Paste` a la superficie que lo
-//!   pidió. Con `primary`, la selección primaria (clic medio en los campos de texto).
+//!   pidió. Con `primary`, la selección primaria (clic medio en los campos de texto). Copiar
+//!   texto reemplaza lo que hubiera en el portapapeles del sistema, así que también se avisa al
+//!   estado (`Event::ClipboardExternal` sin archivos): `State::clipboard` queda vacío y marcado
+//!   como externo, y `ctrl+v` en el panel no pega archivos que ya no están.
 //!
 //! ## Pasos manuales de verificación (necesitan Dolphin o Nautilus)
 //!
@@ -97,6 +103,14 @@ impl Module for Clip {
                     hx.plat.set_primary_selection(Some(text));
                 } else {
                     hx.plat.set_clipboard(vec![], false, Some(text));
+                    // El texto reemplazó lo que hubiera: el estado ya no tiene archivos que pegar.
+                    // (No se hace mutando el estado: se manda el evento, que `State::apply`
+                    // aplica con `external = true` para que no se vuelva a publicar.)
+                    let c = &hx.state.clipboard;
+                    if !c.paths.is_empty() || c.text.is_some() {
+                        self.has_files = false;
+                        hx.events.send(Event::ClipboardExternal { paths: vec![], cut: false });
+                    }
                 }
                 None
             }
@@ -214,6 +228,119 @@ mod tests {
         // Otra app copia texto: el vacío sí limpia, una vez.
         assert_eq!(c.external(vec![], false), Some(Event::ClipboardExternal { paths: vec![], cut: false }));
         assert_eq!(c.external(vec![], false), None);
+    }
+
+    // -- el portapapeles en la app entera (sin compositor) ---------------------------------
+
+    use crate::app::{App, Msg, Services};
+    use crate::plat::Call;
+    use crate::shot::headless;
+    use nido_core::action::{ActionArgs, ActionId};
+    use nido_core::event::JobResult;
+    use nido_core::ids::JobId;
+    use nido_core::location::Location;
+    use nido_core::state::JobKind;
+    use std::sync::mpsc::Receiver;
+
+    /// Una app sin servicios con una ventana en una carpeta temporal propia.
+    fn app_en_tmp(nombre: &str) -> (App, Receiver<Msg>, WindowId, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("nido-w48-{nombre}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("crear carpeta de prueba");
+        let (mut app, rx) = headless(Services::None, None, 1.0);
+        let w = app.open(vec![Location::Local(dir.clone())], None);
+        app.flush();
+        (app, rx, w, dir)
+    }
+
+    /// Entrega a la app lo que sus módulos mandaron por el buzón (los eventos propios).
+    fn vaciar_buzon(app: &mut App, rx: &Receiver<Msg>) {
+        while let Ok(m) = rx.try_recv() {
+            app.on_msg(m);
+        }
+        app.flush();
+    }
+
+    fn ultimo_clipboard(app: &App) -> Option<(Vec<PathBuf>, bool, Option<String>)> {
+        app.plat.calls().iter().rev().find_map(|c| match c {
+            Call::Clipboard { paths, cut, text } => Some((paths.clone(), *cut, text.clone())),
+            _ => None,
+        })
+    }
+
+    /// Copiar texto desde un campo reemplaza el portapapeles del sistema: `State::clipboard` no
+    /// puede seguir ofreciendo los archivos viejos (`ctrl+v` los pegaría de la nada).
+    #[test]
+    fn copiar_texto_de_un_campo_vacia_los_archivos_del_estado() {
+        let (mut app, rx, w, dir) = app_en_tmp("texto");
+        app.state.clipboard.set_files(vec!["/x/viejo.txt".into()], ClipMode::Copy);
+        // Una acción cualquiera marca la app como sucia para que `flush` sincronice los módulos.
+        app.dispatch(w, ActionId::new("sel.none"), ActionArgs::new());
+        app.flush();
+        assert_eq!(ultimo_clipboard(&app), Some((vec!["/x/viejo.txt".into()], false, None)));
+        let pegar = |app: &App| {
+            use nido_core::action::ActionQuery;
+            let args = ActionArgs::new();
+            let q = nido_core::action::Query { state: &app.state, window: w, args: &args };
+            app.registry.is_enabled(&ActionId::new("ops.paste"), &q)
+        };
+        assert!(pegar(&app));
+
+        let r = Response {
+            platform: vec![PlatformRequest::SetClipboardText { text: "una ruta".into(), primary: false }],
+            ..Default::default()
+        };
+        app.respond(w, SurfaceId::Window(w), r);
+        vaciar_buzon(&mut app, &rx);
+
+        // El sistema tiene el texto, y el estado ya no tiene archivos (quedó como externo).
+        assert_eq!(ultimo_clipboard(&app), Some((vec![], false, Some("una ruta".into()))));
+        assert!(app.state.clipboard.paths.is_empty(), "{:?}", app.state.clipboard);
+        assert!(app.state.clipboard.external);
+        assert!(!pegar(&app), "ctrl+v ya no pega archivos que no están");
+        // No se volvió a publicar nada encima del texto.
+        let publicaciones = app.plat.calls().iter().filter(|c| matches!(c, Call::Clipboard { .. })).count();
+        app.flush();
+        assert_eq!(app.plat.calls().iter().filter(|c| matches!(c, Call::Clipboard { .. })).count(), publicaciones);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Cortar y pegar: lo cortado se queda hasta que el `Move` termina bien. Si falla, sigue en
+    /// el portapapeles (y en el del sistema) para reintentar.
+    #[test]
+    fn cortar_solo_vacia_cuando_el_move_termina_bien() {
+        let (mut app, rx, w, dir) = app_en_tmp("corte");
+        let lanzar = |app: &mut App| -> JobId {
+            app.state.clipboard.set_files(vec!["/x/cortado.txt".into()], ClipMode::Cut);
+            app.flush();
+            app.dispatch(w, ActionId::new("ops.paste"), ActionArgs::new());
+            app.flush();
+            app.state.clipboard.moving.expect("el Move quedó anotado")
+        };
+        let done = |job, result| Event::JobDone { job, kind: JobKind::Move, result };
+
+        // Lo recién lanzado todavía no vacía nada, ni en el estado ni en el sistema.
+        let job = lanzar(&mut app);
+        vaciar_buzon(&mut app, &rx);
+        assert_eq!(app.state.clipboard.paths, vec![PathBuf::from("/x/cortado.txt")]);
+        assert_eq!(ultimo_clipboard(&app), Some((vec!["/x/cortado.txt".into()], true, None)));
+
+        // El Move falla: lo cortado sigue ahí, también en el sistema, y se puede reintentar.
+        app.on_event(done(job, JobResult::Failed(nido_core::error::FsError::NoSpace)));
+        app.flush();
+        assert_eq!(app.state.clipboard.paths, vec![PathBuf::from("/x/cortado.txt")]);
+        assert_eq!(app.state.clipboard.mode, ClipMode::Cut);
+        assert_eq!(ultimo_clipboard(&app), Some((vec!["/x/cortado.txt".into()], true, None)));
+        assert_eq!(app.state.clipboard.moving, None);
+
+        // Reintento que termina bien: ahora sí se vacía y se publica el vaciado.
+        app.dispatch(w, ActionId::new("ops.paste"), ActionArgs::new());
+        let job = app.state.clipboard.moving.expect("segundo Move");
+        app.on_event(done(job, JobResult::Done { created: vec![] }));
+        app.flush();
+        assert!(app.state.clipboard.paths.is_empty());
+        assert_eq!(ultimo_clipboard(&app), Some((vec![], false, None)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // -- prueba real con wl-copy / wl-paste ----------------------------------------------

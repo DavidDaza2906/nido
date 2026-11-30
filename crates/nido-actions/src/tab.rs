@@ -4,7 +4,7 @@ use crate::common::*;
 use crate::{act, act_if};
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::location::Location;
-use nido_core::state::Window;
+use nido_core::state::{Panes, Side, Window};
 
 /// Cuántas pestañas cerradas se recuerdan para `tab.reopen`.
 const CLOSED_MAX: usize = 20;
@@ -18,6 +18,11 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act_if("tab.goto", "Ir a la pestaña…", "", goto, goto_ok).hidden_from_palette());
     r.replace(act_if("tab.move_left", "Mover la pestaña a la izquierda", "go-previous", move_left, left_ok));
     r.replace(act_if("tab.move_right", "Mover la pestaña a la derecha", "go-next", move_right, right_ok));
+    r.replace(act_if("tab.move_to", "Mover la pestaña a una posición", "", move_to, move_to_ok).hidden_from_palette());
+    r.replace(
+        act_if("tab.to_pane", "Llevar la pestaña a un panel", "view-split-left-right", to_pane, to_pane_ok)
+            .hidden_from_palette(),
+    );
 }
 
 /// El índice de la pestaña `tab` de los argumentos, o el de la activa.
@@ -97,8 +102,12 @@ fn reopen(ctx: &mut Ctx, args: &ActionArgs) -> R {
     Ok(())
 }
 
-/// A qué pestaña (0-based) lleva `n` (1-based). Como en los navegadores, el 9 es la última.
+/// A qué pestaña (0-based) lleva `tab` (el id, sin caso especial) o, si no hay, `n` (1-based;
+/// como en los navegadores, el 9 es la última).
 fn goto_index(w: &Window, args: &ActionArgs) -> Option<usize> {
+    if let Some(t) = args.tab() {
+        return w.tabs.iter().position(|x| x.id == t);
+    }
     let n = usize::try_from(args.int("n")?).ok()?;
     match n {
         0 => None,
@@ -144,6 +153,96 @@ fn move_left(ctx: &mut Ctx, args: &ActionArgs) -> R {
 
 fn move_right(ctx: &mut Ctx, args: &ActionArgs) -> R {
     shift(ctx, args, 1, "tab.move_right")
+}
+
+/// La posición de destino de `tab.move_to`: `to` (0-based) acotada a la última pestaña.
+fn move_target(w: &Window, args: &ActionArgs) -> Option<usize> {
+    let to = usize::try_from(args.int("to")?).ok()?;
+    Some(to.min(w.tabs.len().checked_sub(1)?))
+}
+
+fn move_to_ok(q: &Query) -> bool {
+    q.win().is_some_and(|w| index_of(w, q.args).is_some() && move_target(w, q.args).is_some())
+}
+
+/// Lleva la pestaña `tab` (o la activa) a la posición `to`. La activa sigue siendo la misma
+/// pestaña (RFC 0009).
+fn move_to(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let w = ctx.win_mut().ok_or_else(|| no_pane("tab.move_to"))?;
+    let i = index_of(w, args).ok_or_else(|| bad("tab.move_to", "tab", "esa pestaña no existe"))?;
+    let to = move_target(w, args).ok_or_else(|| bad("tab.move_to", "to", "falta la posición (≥ 0)"))?;
+    let active = w.tabs[w.active_tab.min(w.tabs.len() - 1)].id;
+    let t = w.tabs.remove(i);
+    w.tabs.insert(to, t);
+    w.active_tab = w.tabs.iter().position(|t| t.id == active).unwrap_or(0);
+    Ok(())
+}
+
+/// El lado de la pestaña activa al que apunta `pane` o `side`.
+fn to_pane_side(w: &Window, args: &ActionArgs) -> Option<Side> {
+    if let Some(id) = args.pane() {
+        return match &w.tab().panes {
+            Panes::Single(p) => (p.id == id).then_some(Side::Left),
+            Panes::Split { left, right, .. } => {
+                if left.id == id {
+                    Some(Side::Left)
+                } else {
+                    (right.id == id).then_some(Side::Right)
+                }
+            }
+        };
+    }
+    match args.str("side")? {
+        "left" => Some(Side::Left),
+        "right" => Some(Side::Right),
+        _ => None,
+    }
+}
+
+fn to_pane_ok(q: &Query) -> bool {
+    let Some(w) = q.win() else { return false };
+    let Some(t) = q.args.tab() else { return false };
+    t != w.tab().id && w.tabs.iter().any(|x| x.id == t) && to_pane_side(w, q.args).is_some()
+}
+
+/// Mueve el panel con foco de la pestaña `tab` a un panel de la pestaña activa (RFC 0009): la
+/// pestaña de origen desaparece pero el `Pane` se conserva entero (historial, selección,
+/// listado). Con un solo panel destino, `right` lo agrega como segundo panel y `left` reemplaza
+/// el que había; con dos, reemplaza el de ese lado. El panel movido queda con el foco.
+fn to_pane(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    // Un panel de relleno para sacar el par sin clonar listados.
+    let hueco = make_pane(ctx.state, Location::Trash, None);
+    let w = ctx.win_mut().ok_or_else(|| no_pane("tab.to_pane"))?;
+    let t = args.tab().ok_or_else(|| bad("tab.to_pane", "tab", "falta la pestaña"))?;
+    let side = to_pane_side(w, args).ok_or_else(|| bad("tab.to_pane", "pane", "falta el panel o el lado"))?;
+    let active = w.tab().id;
+    if t == active {
+        return Err(bad("tab.to_pane", "tab", "la pestaña activa ya está a la vista"));
+    }
+    let i = w.tabs.iter().position(|x| x.id == t).ok_or_else(|| bad("tab.to_pane", "tab", "esa pestaña no existe"))?;
+    let moved = match w.tabs.remove(i).panes {
+        Panes::Single(p) => p,
+        Panes::Split { left, right, focus, .. } => {
+            if focus == Side::Left {
+                left
+            } else {
+                right
+            }
+        }
+    };
+    w.active_tab = w.tabs.iter().position(|x| x.id == active).unwrap_or(0);
+    let tab = w.tab_mut();
+    tab.panes = match std::mem::replace(&mut tab.panes, Panes::Single(hueco)) {
+        Panes::Single(old) => match side {
+            Side::Left => Panes::Single(moved),
+            Side::Right => Panes::Split { left: old, right: moved, focus: Side::Right, ratio: 0.5 },
+        },
+        Panes::Split { left, right, ratio, .. } => match side {
+            Side::Left => Panes::Split { left: moved, right, focus: Side::Left, ratio },
+            Side::Right => Panes::Split { left, right: moved, focus: Side::Right, ratio },
+        },
+    };
+    Ok(())
 }
 
 #[cfg(test)]
@@ -276,5 +375,116 @@ mod tests {
         f.ok("tab.move_left", args);
         assert_eq!(locs(&f), vec![Location::local("/a"), Location::local("/c"), Location::local("/b")]);
         assert_eq!(active(&f), 0);
+    }
+
+    fn tab_id(f: &Fx, i: usize) -> nido_core::ids::TabId {
+        f.s.window(f.win).unwrap().tabs[i].id
+    }
+
+    fn id_arg(id: nido_core::ids::TabId) -> ActionArgs {
+        ActionArgs::new().with("tab", ActionArgs::id_value(id.0))
+    }
+
+    #[test]
+    fn goto_por_id_sin_caso_especial_del_nueve() {
+        let mut f = Fx::new("/a", &[]);
+        for i in 0..11 {
+            f.ok("tab.new", ActionArgs::new().with("path", format!("/t{i}")));
+        }
+        f.s.window_mut(f.win).unwrap().active_tab = 0;
+        // La novena (índice 8) de doce: con `n = 9` caería en la última, con `tab` no.
+        let novena = tab_id(&f, 8);
+        f.ok("tab.goto", id_arg(novena));
+        assert_eq!(active(&f), 8);
+        // `tab` gana sobre `n`.
+        let tercera = tab_id(&f, 2);
+        f.ok("tab.goto", id_arg(tercera).with("n", 9));
+        assert_eq!(active(&f), 2);
+        assert!(!f.enabled("tab.goto", &ActionArgs::new().with("tab", 999_999_999)));
+        assert!(matches!(f.run("tab.goto", ActionArgs::new().with("tab", 999_999_999)), Err(ActionError::Disabled(_))));
+    }
+
+    #[test]
+    fn move_to_lleva_a_una_posicion_y_la_activa_sigue() {
+        let mut f = fx3();
+        let a = tab_id(&f, 0);
+        f.ok("tab.move_to", id_arg(a).with("to", 2));
+        assert_eq!(locs(&f), vec![Location::local("/b"), Location::local("/c"), Location::local("/a")]);
+        assert_eq!(active(&f), 2, "la activa era /a y se fue con ella");
+        // Sin `tab` mueve la activa; una posición pasada del final se acota.
+        f.ok("tab.move_to", ActionArgs::new().with("to", 99));
+        assert_eq!(active(&f), 2);
+        // Mover otra no cambia cuál está activa.
+        let b = tab_id(&f, 0);
+        f.ok("tab.move_to", id_arg(b).with("to", 1));
+        assert_eq!(locs(&f), vec![Location::local("/c"), Location::local("/b"), Location::local("/a")]);
+        assert_eq!(active(&f), 2);
+        assert!(!f.enabled("tab.move_to", &ActionArgs::new()), "sin `to`");
+        assert!(!f.enabled("tab.move_to", &id_arg(nido_core::ids::TabId(1)).with("to", 0)));
+    }
+
+    #[test]
+    fn to_pane_agrega_o_reemplaza_conservando_el_panel() {
+        let mut f = fx3();
+        // El panel de /b tiene historial propio que no debe perderse.
+        let b = tab_id(&f, 1);
+        let b_pane = f.s.window(f.win).unwrap().tabs[1].panes.focused().id;
+        f.s.window_mut(f.win).unwrap().tabs[1].panes.focused_mut().history.back.push(Location::local("/viejo"));
+        // A la derecha de un solo panel: lo agrega como segundo y le da el foco.
+        f.ok("tab.to_pane", id_arg(b).with("side", "right"));
+        let w = f.s.window(f.win).unwrap();
+        assert_eq!(w.tabs.len(), 2);
+        match &w.tab().panes {
+            Panes::Split { left, right, focus, .. } => {
+                assert_eq!(left.location, Location::local("/a"));
+                assert_eq!((right.id, *focus), (b_pane, Side::Right));
+                assert_eq!(right.history.back, vec![Location::local("/viejo")]);
+            }
+            otro => panic!("{otro:?}"),
+        }
+        assert!(w.closed_tabs.is_empty(), "moverla no es cerrarla");
+        // Con dos paneles, por id de panel: reemplaza el de la izquierda.
+        let c = tab_id(&f, 1);
+        let left = f.s.window(f.win).unwrap().tab().panes.iter().next().unwrap().id;
+        f.ok("tab.to_pane", id_arg(c).with("pane", ActionArgs::id_value(left.0)));
+        let w = f.s.window(f.win).unwrap();
+        assert_eq!(w.tabs.len(), 1);
+        match &w.tab().panes {
+            Panes::Split { left, right, focus, .. } => {
+                assert_eq!(left.location, Location::local("/c"));
+                assert_eq!(right.id, b_pane);
+                assert_eq!(*focus, Side::Left);
+            }
+            otro => panic!("{otro:?}"),
+        }
+    }
+
+    #[test]
+    fn to_pane_con_un_solo_panel_a_la_izquierda_reemplaza() {
+        let mut f = fx3();
+        let c = tab_id(&f, 2);
+        f.ok("tab.to_pane", id_arg(c).with("side", "left"));
+        let w = f.s.window(f.win).unwrap();
+        assert_eq!(w.tabs.len(), 2);
+        assert_eq!(w.tab().panes.focused().location, Location::local("/c"));
+        assert!(matches!(w.tab().panes, Panes::Single(_)));
+        // La activa sigue siendo la misma pestaña aunque se quitó otra antes.
+        let mut g = fx3();
+        g.s.window_mut(g.win).unwrap().active_tab = 2;
+        let a = tab_id(&g, 0);
+        g.ok("tab.to_pane", id_arg(a).with("side", "right"));
+        assert_eq!(g.s.window(g.win).unwrap().active_tab, 1);
+    }
+
+    #[test]
+    fn to_pane_no_aplica_a_la_activa_ni_sin_destino() {
+        let f = fx3();
+        let activa = tab_id(&f, 0);
+        let otra = tab_id(&f, 1);
+        assert!(!f.enabled("tab.to_pane", &id_arg(activa).with("side", "left")));
+        assert!(!f.enabled("tab.to_pane", &id_arg(otra)), "sin lado ni panel");
+        assert!(!f.enabled("tab.to_pane", &id_arg(otra).with("side", "arriba")));
+        assert!(!f.enabled("tab.to_pane", &ActionArgs::new().with("side", "left")));
+        assert!(f.enabled("tab.to_pane", &id_arg(otra).with("side", "left")));
     }
 }

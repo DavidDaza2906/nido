@@ -1,6 +1,7 @@
 # 0009: acciones de pestañas por id y proporción de la vista dividida
 
 - Ola y tarea: W3-3
+- Estado: **aplicado** en W4-8
 - Qué contrato: `nido_actions` (`tab.*`, `pane.*`); la convención de argumentos de destino de
   `nido_core::action` (`tab`)
 
@@ -43,7 +44,21 @@ tab.to_pane   args: tab, pane | side      # mueve el `Pane` entero (historial, s
 - Sin cambios en `nido-core`: son acciones nuevas (más ids en `BUILTIN`) y un argumento que ya
   está en la convención.
 
-## Qué se hizo mientras tanto
+## Aplicado (W4-8)
+
+- `tab.goto { tab }` (el id gana sobre `n`, sin caso especial del 9), `tab.move_to { tab?, to }`
+  (la activa sigue siendo la misma pestaña), `pane.set_ratio { ratio }` (acotado a 0.1…0.9, solo
+  con vista dividida) y `tab.to_pane { tab, pane | side }` (mueve el panel con foco entero a la
+  pestaña activa: `right` con un solo panel lo agrega como segundo, `left` reemplaza; con dos
+  paneles reemplaza el de ese lado y le da el foco; no cuenta como cerrar la pestaña).
+- `nido_ui::tabs`: la barra manda `tab.goto { tab }` y `tab.move_to`; `drop_actions` devuelve
+  `tab.to_pane` (o `pane.toggle_split` para la pestaña activa). `activate_actions` y
+  `reorder_actions` se conservan como API sin ids.
+- `pane.set_ratio` no necesitó tocar `core/`: el módulo `tabs.rs` del binario compara, al soltar
+  el botón izquierdo, el `grow` de los dos paneles del árbol con `Panes::Split::ratio` y manda
+  la acción si difieren. La proporción sobrevive a recrear la `Ui`.
+
+## Qué se hizo mientras tanto (W3-3)
 
 - `nido_ui::tabs::{activate_actions, reorder_actions, drop_actions}` arman los rodeos de arriba
   como listas de acciones existentes; cuando existan las nuevas, cambia solo ese archivo.

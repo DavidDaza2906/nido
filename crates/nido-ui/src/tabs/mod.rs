@@ -2,13 +2,13 @@
 //!
 //! - Cada pestaña muestra el nombre de la carpeta del panel con foco, un icono y un botón de
 //!   cerrar; la activa lleva el fondo de la ventana y una raya de acento.
-//! - Clic (al soltar): activa (`tab.goto`). Botón de cerrar o clic medio (lo resuelve el keymap con
+//! - Clic (al soltar): activa (`tab.goto tab=<id>`). Botón de cerrar o clic medio (lo resuelve el keymap con
 //!   `mouse:middle@tab`, porque [`Widget::hit_args`] aporta `tab`): `tab.close tab=<id>`.
 //!   `+`: `tab.new`.
-//! - Arrastrar una pestaña dentro de la barra la reordena (`tab.move_left`/`tab.move_right`
-//!   con `tab=<id>`, tantas veces como lugares). Arrastrarla fuera de la barra, sobre una
-//!   mitad de los paneles, anota un soltar en el [`DropState`]; el binario lo convierte en
-//!   acciones con [`drop_actions`].
+//! - Arrastrar una pestaña dentro de la barra la reordena (`tab.move_to tab=<id> to=<posición>`).
+//!   Arrastrarla fuera de la barra, sobre una mitad de los paneles, anota un soltar en el
+//!   [`DropState`]; el binario lo convierte en acciones con [`drop_actions`]
+//!   (`tab.to_pane`, RFC 0009).
 //! - Si no caben (`TAB_MIN_W`), la tira se desplaza con la rueda y se asegura de que la
 //!   pestaña activa quede a la vista.
 //! - El modo `layout.tabs` (`auto`, `always`, `never`) lo aplica el esqueleto (oculta el nodo).
@@ -50,9 +50,20 @@ fn with_tab(id: &'static str, tab: TabId) -> Act {
     (ActionId::new(id), ActionArgs::new().with("tab", ActionArgs::id_value(tab.0)))
 }
 
-/// Activar la pestaña de posición `index` de `count`. `tab.goto n=9` es "la última" (como en los
-/// navegadores), así que la novena de una lista más larga se alcanza con `tab.goto 1` y ocho
-/// `tab.next` (ver `rfcs/0009`).
+/// Activar la pestaña `tab`: `tab.goto { tab }`, sin el caso especial del 9 (RFC 0009).
+pub fn goto_action(tab: TabId) -> Vec<Act> {
+    vec![with_tab("tab.goto", tab)]
+}
+
+/// Llevar la pestaña `tab` a la posición `to` (0-based): `tab.move_to` (RFC 0009).
+pub fn move_to_action(tab: TabId, to: usize) -> Vec<Act> {
+    let (id, args) = with_tab("tab.move_to", tab);
+    vec![(id, args.with("to", to as i64))]
+}
+
+/// Activar la pestaña de posición `index` de `count` **sin ids**, para quien no los tiene.
+/// `tab.goto n=9` es "la última" (como en los navegadores), así que la novena de una lista más
+/// larga se alcanza con `tab.goto 1` y ocho `tab.next`. La barra usa [`goto_action`].
 pub fn activate_actions(count: usize, index: usize) -> Vec<Act> {
     let goto = |n: usize| (ActionId::new("tab.goto"), ActionArgs::new().with("n", n as i64));
     if index == 8 && count > 9 {
@@ -64,62 +75,39 @@ pub fn activate_actions(count: usize, index: usize) -> Vec<Act> {
     }
 }
 
-/// Mover la pestaña `tab` de la posición `from` a la `to`.
+/// Mover la pestaña `tab` de la posición `from` a la `to` con pasos de un lugar (sin
+/// `tab.move_to`). La barra usa [`move_to_action`].
 pub fn reorder_actions(tab: TabId, from: usize, to: usize) -> Vec<Act> {
     let id = if to > from { "tab.move_right" } else { "tab.move_left" };
     (0..from.abs_diff(to)).map(|_| with_tab(id, tab)).collect()
 }
 
-/// Los argumentos para llevar un panel a `loc`, o `None` si `nav.go` no sabe ir ahí.
-fn go_args(loc: &Location) -> Option<ActionArgs> {
-    match loc {
-        Location::Local(p) => Some(ActionArgs::new().set_path("path", p)),
-        Location::Trash => Some(ActionArgs::new().with("path", "trash:")),
-        Location::Remote(u) => Some(ActionArgs::new().with("path", u.as_str())),
-        Location::Device(_) | Location::Search { .. } => None,
-    }
-}
-
 /// Qué hacer cuando se suelta la pestaña `tab` sobre la mitad `side` de los paneles.
 ///
-/// - Una pestaña que no es la activa: su ubicación (la del panel con foco) se abre en ese panel
-///   y la pestaña se cierra. Con un solo panel, la mitad derecha lo divide primero y abre ahí;
-///   la izquierda reemplaza lo que muestra.
+/// - Una pestaña que no es la activa: `tab.to_pane` (RFC 0009) mueve su panel con foco entero
+///   (historial, selección, listado) a esa mitad y la pestaña desaparece. Con un solo panel, la
+///   mitad derecha lo agrega como segundo panel; la izquierda reemplaza lo que muestra.
 /// - La pestaña activa: arrastrada a la derecha con un solo panel, divide la vista (el nuevo
 ///   panel muestra la misma carpeta); en cualquier otro caso no hay nada que hacer.
-/// - Ubicaciones a las que `nav.go` no sabe ir (dispositivos, búsquedas) no se sueltan.
 pub fn drop_actions(state: &State, window: nido_core::ids::WindowId, tab: TabId, side: Side) -> Vec<Act> {
     let Some(win) = state.window(window) else { return vec![] };
-    let Some(dragged) = win.tabs.iter().find(|t| t.id == tab) else { return vec![] };
-    let split = |_: ()| (ActionId::new("pane.toggle_split"), ActionArgs::new());
+    if !win.tabs.iter().any(|t| t.id == tab) {
+        return vec![];
+    }
+    let split = (ActionId::new("pane.toggle_split"), ActionArgs::new());
     let active = win.tab();
     if active.id == tab {
         return match (&active.panes, side) {
-            (Panes::Single(_), Side::Right) => vec![split(())],
+            (Panes::Single(_), Side::Right) => vec![split],
             _ => vec![],
         };
     }
-    let Some(args) = go_args(&dragged.panes.focused().location) else { return vec![] };
-    let go = |a: ActionArgs| (ActionId::new("nav.go"), a);
-    let mut out = vec![];
-    match &active.panes {
-        Panes::Single(p) => match side {
-            Side::Left => out.push(go(args.with("pane", ActionArgs::id_value(p.id.0)))),
-            Side::Right => {
-                out.push(split(()));
-                out.push((ActionId::new("pane.focus_other"), ActionArgs::new()));
-                out.push(go(args));
-            }
-        },
-        Panes::Split { left, right, .. } => {
-            let p = if side == Side::Left { left } else { right };
-            let pane = ActionArgs::id_value(p.id.0);
-            out.push(go(args.with("pane", pane.clone())));
-            out.push((ActionId::new("pane.focus"), ActionArgs::new().with("pane", pane)));
-        }
-    }
-    out.push(with_tab("tab.close", tab));
-    out
+    let side = match side {
+        Side::Left => "left",
+        Side::Right => "right",
+    };
+    let (id, args) = with_tab("tab.to_pane", tab);
+    vec![(id, args.with("side", side))]
 }
 
 struct TabInfo {
@@ -420,7 +408,10 @@ impl Widget for TabBar {
                 if let Some(d) = press.drag {
                     r.platform.push(PlatformRequest::Cursor("default"));
                     if Self::in_band(b, pos) {
-                        r.actions = reorder_actions(d.id, d.from, g.slot_for_x(pos.x));
+                        let to = g.slot_for_x(pos.x);
+                        if to != d.from {
+                            r.actions = move_to_action(d.id, to);
+                        }
                     } else if let Some(side) = self.shared.side_at(pos) {
                         self.shared.set_drop(d.id, side);
                     }
@@ -437,7 +428,7 @@ impl Widget for TabBar {
                     // El clic activa al soltar: así una pestaña inactiva se puede arrastrar
                     // (a otro lugar de la barra o a un panel) sin pasar a ser la activa.
                     (Spot::Tab(i), Spot::Tab(j)) if i == j && i != self.active => {
-                        r.actions = activate_actions(self.tabs.len(), i);
+                        r.actions = goto_action(self.tabs[i].id);
                     }
                     _ => {}
                 }

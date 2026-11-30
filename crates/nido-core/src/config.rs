@@ -40,12 +40,20 @@ pub fn expand_home(s: &str) -> PathBuf {
 
 // ---------------------------------------------------------------- config.toml
 
+/// Lee un TOML. Es el único sitio que instancia el lector de toml para cada tipo de configuración:
+/// con `toml::from_str` suelto en `nido-core` y en `nido-config` el código de lectura de `Config`,
+/// `Layout`, etc. salía duplicado en el binario (~50 KB; PLAN.md §1 casi sin margen).
+#[inline(never)]
+pub fn parse_toml<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, toml::de::Error> {
+    toml::from_str(text)
+}
+
 static DEF_CONFIG: LazyLock<Config> =
-    LazyLock::new(|| toml::from_str(DEFAULT_CONFIG).expect("defaults/config.toml debe ser válido y completo"));
+    LazyLock::new(|| parse_toml(DEFAULT_CONFIG).expect("defaults/config.toml debe ser válido y completo"));
 static DEF_LAYOUT: LazyLock<Layout> =
-    LazyLock::new(|| toml::from_str(DEFAULT_LAYOUT).expect("defaults/layout.toml debe ser válido y completo"));
+    LazyLock::new(|| parse_toml(DEFAULT_LAYOUT).expect("defaults/layout.toml debe ser válido y completo"));
 static DEF_MENUS: LazyLock<Menus> =
-    LazyLock::new(|| toml::from_str(DEFAULT_MENUS).expect("defaults/menus.toml debe ser válido y completo"));
+    LazyLock::new(|| parse_toml(DEFAULT_MENUS).expect("defaults/menus.toml debe ser válido y completo"));
 
 /// Genera las funciones `fn <campo>() -> T` que toman cada campo del default parseado.
 macro_rules! field_defaults {
@@ -457,26 +465,62 @@ pub struct MenuWhen {
     pub writable: Option<bool>,
 }
 
-field_defaults!(dm, DEF_MENUS: Menus {
-    file: Vec<MenuItem>, dir: Vec<MenuItem>, empty: Vec<MenuItem>, sidebar: Vec<MenuItem>, tab: Vec<MenuItem>, trash: Vec<MenuItem>,
-});
-
 /// Cada lista que el usuario define reemplaza entera a la de defaults.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+///
+/// `Deserialize` a mano (y no derivado): las siete listas son del mismo tipo y el derivado expande
+/// la lectura de `Vec<MenuItem>` una vez por campo (~45 KB de binario por contexto de menú; el
+/// presupuesto de PLAN.md §1 no tiene margen). Así hay un solo sitio donde se lee una lista.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Menus {
-    #[serde(default = "dm::file")]
     pub file: Vec<MenuItem>,
-    #[serde(default = "dm::dir")]
     pub dir: Vec<MenuItem>,
-    #[serde(default = "dm::empty")]
     pub empty: Vec<MenuItem>,
-    #[serde(default = "dm::sidebar")]
     pub sidebar: Vec<MenuItem>,
-    #[serde(default = "dm::tab")]
     pub tab: Vec<MenuItem>,
-    #[serde(default = "dm::trash")]
     pub trash: Vec<MenuItem>,
+    /// Encabezado de columnas de la vista de lista (RFC 0010).
+    pub header: Vec<MenuItem>,
+}
+
+impl<'de> Deserialize<'de> for Menus {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Menus;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("una tabla de menús")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Menus, A::Error> {
+                const CAMPOS: [&str; 7] = ["file", "dir", "empty", "sidebar", "tab", "trash", "header"];
+                let mut listas: [Option<Vec<MenuItem>>; 7] = Default::default();
+                while let Some(k) = m.next_key::<String>()? {
+                    let v: Vec<MenuItem> = m.next_value()?;
+                    match CAMPOS.iter().position(|c| *c == k) {
+                        Some(i) => listas[i] = Some(v),
+                        None => return Err(serde::de::Error::unknown_field(&k, &CAMPOS)),
+                    }
+                }
+                // Lo que no se nombra queda con el menú por defecto. Si no falta nada no se toca
+                // `DEF_MENUS`: al leer `defaults/menus.toml` esa estática se está construyendo y
+                // pedirla desde aquí se bloquearía a sí misma.
+                let def = if listas.iter().any(Option::is_none) { Some(Menus::default()) } else { None };
+                let [file, dir, empty, sidebar, tab, trash, header] = listas;
+                let d = |x: Option<Vec<MenuItem>>, f: fn(&Menus) -> &Vec<MenuItem>| {
+                    x.unwrap_or_else(|| def.as_ref().map(|d| f(d).clone()).unwrap_or_default())
+                };
+                Ok(Menus {
+                    file: d(file, |m| &m.file),
+                    dir: d(dir, |m| &m.dir),
+                    empty: d(empty, |m| &m.empty),
+                    sidebar: d(sidebar, |m| &m.sidebar),
+                    tab: d(tab, |m| &m.tab),
+                    trash: d(trash, |m| &m.trash),
+                    header: d(header, |m| &m.header),
+                })
+            }
+        }
+        d.deserialize_map(V)
+    }
 }
 
 impl Default for Menus {
@@ -495,6 +539,7 @@ impl Menus {
             M::Sidebar => &self.sidebar,
             M::Tab => &self.tab,
             M::Trash => &self.trash,
+            M::Header => &self.header,
         }
     }
 
@@ -511,7 +556,7 @@ impl Menus {
             }
         }
         let mut v = vec![];
-        for l in [&self.file, &self.dir, &self.empty, &self.sidebar, &self.tab, &self.trash] {
+        for l in [&self.file, &self.dir, &self.empty, &self.sidebar, &self.tab, &self.trash, &self.header] {
             walk(l, &mut v);
         }
         v

@@ -19,6 +19,7 @@
 //! | `device` | id de dispositivo | la barra lateral |
 //! | `tab` | id de pestaña | la barra de pestañas |
 //! | `place` | índice en `config.places` | la barra lateral |
+//! | `column` | id de columna (`name`, `size`…) | el encabezado de la lista (RFC 0010) |
 //! | `path` / `paths` | rutas (ver [`ActionArgs::set_path`]) | menús, D-Bus, plugins |
 //!
 //! Las acciones usan [`Ctx::target_pane`] y no `ctx.pane()` directamente, para actuar sobre el
@@ -506,18 +507,21 @@ pub const BUILTIN: &[&str] = &[
     "view.toggle_sidebar",
     "view.toggle_preview",
     "view.toggle_info",
-    "view.filter",       // args: text
-    "view.scroll",       // args: dy
-    "view.column_width", // args: column (id), width (lógico; 0 = flexible) (RFC 0002)
+    "view.filter",        // args: text
+    "view.scroll",        // args: dy
+    "view.column_width",  // args: column (id), width (lógico; 0 = flexible) (RFC 0002)
+    "view.toggle_column", // args: column (id): agrega o quita la columna de la vista de lista (RFC 0010)
     // pestañas
     "tab.new",
     "tab.close", // args: tab (opcional)
     "tab.next",
     "tab.prev",
     "tab.reopen",
-    "tab.goto", // args: n
+    "tab.goto", // args: n | tab (el id gana sobre `n`; con `tab` no hay caso especial del 9) (RFC 0009)
     "tab.move_left",
     "tab.move_right",
+    "tab.move_to", // args: tab (opcional), to (posición 0-based) (RFC 0009)
+    "tab.to_pane", // args: tab, pane | side ("left"|"right"): mueve el `Pane` entero (RFC 0009)
     // paneles
     "pane.focus", // args: pane
     "pane.toggle_split",
@@ -525,6 +529,11 @@ pub const BUILTIN: &[&str] = &[
     "pane.copy_to_other",
     "pane.move_to_other",
     "pane.swap",
+    "pane.set_ratio", // args: ratio (0.1…0.9, ancho de la izquierda); solo con vista dividida (RFC 0009)
+    // barra lateral (RFC 0008)
+    "sidebar.toggle_section", // args: section ("places"|"devices"|"network"), on (opcional: true = plegada)
+    "sidebar.move_place",     // args: place (índice en config.places), before (índice; sin él, al final)
+    "sidebar.hide_place",     // args: place, on (opcional: true = oculto; sin él, alterna)
     // ventana
     "win.new",
     "win.close",
