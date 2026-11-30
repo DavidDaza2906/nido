@@ -161,7 +161,9 @@ impl Fx {
 
     fn wheel(&mut self, v: &mut ListView, steps: i32, b: Rect) -> Response {
         let k = PointerKind::Scroll { dx: 0.0, dy: 0.0, discrete_x: 0, discrete_y: steps * 120 };
-        self.ev(v, k, b.x + 50.0, b.y + 100.0, b)
+        let r = self.ev(v, k, b.x + 50.0, b.y + 100.0, b);
+        v.settle();
+        r
     }
 
     fn paint(&mut self, v: &mut ListView, cv: &mut Canvas, b: Rect) {

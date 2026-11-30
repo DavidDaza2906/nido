@@ -364,6 +364,7 @@ pub(crate) fn scroll_speed(cx: &Cx) -> f32 {
 }
 
 pub mod fileicon;
+pub mod glide;
 pub mod grid;
 
 pub mod scrollbar;

@@ -402,6 +402,8 @@ pub struct GridView {
     shown_icon: f32,
     /// Animación del tamaño: `(desde, hasta, inicio en ms)`.
     anim: Option<(f32, f32, u32)>,
+    /// Lo dibujado alcanzando a la rueda.
+    glide: crate::glide::Glide,
     cursor_seen: Option<EntryId>,
     /// El cursor cambió y hay que traerlo a la vista.
     follow: bool,
@@ -449,6 +451,7 @@ impl GridView {
             target_icon: 0.0,
             shown_icon: 0.0,
             anim: None,
+            glide: crate::glide::Glide::default(),
             cursor_seen: None,
             follow: false,
             follow_scroll: 0.0,
@@ -782,11 +785,12 @@ fn name_size(theme: &Theme, zoom: u8) -> f32 {
 
 impl Widget for GridView {
     fn animating(&self) -> bool {
-        self.anim.is_some()
+        self.anim.is_some() || self.glide.active()
     }
 
     fn tick(&mut self, now: u32) -> bool {
-        let Some((from, to, start)) = self.anim else { return false };
+        let gliding = self.glide.tick(now);
+        let Some((from, to, start)) = self.anim else { return gliding };
         let t = (now.wrapping_sub(start) as f32 / ZOOM_ANIM_MS as f32).clamp(0.0, 1.0);
         // Sale rápido y frena al llegar.
         let e = 1.0 - (1.0 - t).powi(3);
@@ -795,7 +799,7 @@ impl Widget for GridView {
             self.shown_icon = to;
             self.anim = None;
         }
-        self.anim.is_some()
+        self.anim.is_some() || gliding
     }
 
     fn layout(&mut self, c: Constraints, cx: &mut Cx) -> Size {
@@ -820,7 +824,7 @@ impl Widget for GridView {
         let g = self.geo.unwrap_or(g);
         self.frame += 1;
         let scale = canvas.scale();
-        let scroll = self.scroll_for(pane, &g, bounds.h);
+        let scroll = (self.scroll_for(pane, &g, bounds.h) - self.glide.lag()).max(0.0);
         self.last_scroll = scroll;
 
         let style = self.name_style(name_size(cx.theme, self.zoom));
@@ -1091,6 +1095,11 @@ impl Widget for GridView {
                 if step.abs() < 0.01 {
                     return Response::consumed();
                 }
+                if *discrete_y != 0 {
+                    self.glide.push(to - cur, cx.now_ms);
+                } else {
+                    self.glide.stop();
+                }
                 let (id, args) = self.scroll_action(step);
                 Response { actions: vec![(id, args)], damage: Some(bounds), consumed: true, ..Default::default() }
             }
@@ -1136,6 +1145,8 @@ impl Widget for GridView {
         }
         let print = Fingerprint::of(p);
         if self.print.as_ref() != Some(&print) {
+            // Otro contenido (otra carpeta, otra lista): nada que alcanzar.
+            self.glide.stop();
             let throttled = print.loading
                 && self.print.is_some()
                 && self.last_build_ms.is_some_and(|t| {

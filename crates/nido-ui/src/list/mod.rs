@@ -197,6 +197,8 @@ pub struct ListView {
     generation: Option<u64>,
     // Scroll.
     scroll: f32,
+    /// Lo dibujado alcanzando a la rueda.
+    glide: crate::glide::Glide,
     /// El último `Pane::scroll` visto en `sync`.
     state_scroll: f32,
     /// A dónde pedimos llevar `Pane::scroll` con cada `view.scroll` que todavía no llegó, en
@@ -242,6 +244,7 @@ impl ListView {
             order_key: None,
             generation: None,
             scroll: 0.0,
+            glide: crate::glide::Glide::default(),
             state_scroll: 0.0,
             sent: vec![],
             last_cursor: None,
@@ -940,6 +943,11 @@ impl ListView {
                 if (self.scroll - before).abs() < 0.01 {
                     return Response::consumed();
                 }
+                if discrete_y != 0 {
+                    self.glide.push(self.scroll - before, cx.now_ms);
+                } else {
+                    self.glide.stop();
+                }
                 let mut r = Response::repaint(bounds);
                 let (id, args) = self.scroll_args(self.scroll - self.expected_state_scroll());
                 if self.sent.len() >= 64 {
@@ -965,6 +973,14 @@ impl ListView {
             r = r.merge(Response::repaint(self.row_rect_at(i, bounds).intersection(&self.body(bounds))));
         }
         r
+    }
+}
+
+#[cfg(test)]
+impl ListView {
+    /// Termina de golpe la animación de la rueda (las pruebas miran el resultado).
+    pub(crate) fn settle(&mut self) {
+        self.glide.stop();
     }
 }
 
@@ -1008,6 +1024,9 @@ impl Widget for ListView {
         }
         let placed = self.place(bounds.w);
         let body = self.body(bounds);
+        // Se dibuja donde va la animación de la rueda; la posición de verdad vuelve al final.
+        let real = self.scroll;
+        self.scroll = (real - self.glide.lag()).max(0.0);
         canvas.clip_push(bounds, 0.0);
         canvas.clip_push(body, 0.0);
         if self.ids.is_empty() {
@@ -1020,6 +1039,15 @@ impl Widget for ListView {
         canvas.clip_pop();
         self.paint_header(canvas, bounds, &placed, pane, cx);
         canvas.clip_pop();
+        self.scroll = real;
+    }
+
+    fn animating(&self) -> bool {
+        self.glide.active()
+    }
+
+    fn tick(&mut self, now: u32) -> bool {
+        self.glide.tick(now)
     }
 
     fn event(&mut self, ev: &UiEvent, bounds: Rect, cx: &mut Cx) -> Response {
@@ -1077,6 +1105,8 @@ impl Widget for ListView {
         }
         if self.generation != Some(pane.listing.generation) {
             self.generation = Some(pane.listing.generation);
+            // Otro listado: nada que alcanzar.
+            self.glide.stop();
             self.rows.clear();
             self.hover = None;
             self.scroll = pane.scroll;
