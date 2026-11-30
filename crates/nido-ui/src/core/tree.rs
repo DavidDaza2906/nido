@@ -40,6 +40,10 @@ pub enum Fill {
     Bg,
     Surface,
     SurfaceAlt,
+    /// La cabecera: un poco más clara que `Surface`.
+    Header,
+    /// La barra lateral: más clara todavía.
+    Sidebar,
 }
 
 /// Qué parte del estado muestra un nodo. [`crate::Ui::sync`] compara una huella barata de esa

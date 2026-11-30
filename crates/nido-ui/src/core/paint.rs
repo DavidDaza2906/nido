@@ -29,7 +29,23 @@ pub(crate) fn fill_color(f: Fill, t: &Theme) -> Color {
         Fill::Bg => t.colors.bg,
         Fill::Surface => t.colors.surface,
         Fill::SurfaceAlt => t.colors.surface_alt,
+        Fill::Header => header_color(t),
+        Fill::Sidebar => sidebar_color(t),
     }
+}
+
+/// `surface` llevado hacia el texto en `k` (más claro en tema oscuro), con su misma opacidad.
+fn lift(t: &Theme, k: f32) -> nido_px::Color {
+    let s = t.colors.surface;
+    s.mix(t.colors.fg, k).with_alpha(s.a)
+}
+
+pub(crate) fn header_color(t: &Theme) -> nido_px::Color {
+    lift(t, 0.035)
+}
+
+pub(crate) fn sidebar_color(t: &Theme) -> nido_px::Color {
+    lift(t, 0.07)
 }
 
 fn touches(clip: &Rect, damage: &[Rect]) -> bool {
@@ -62,7 +78,7 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             if sp.drag.is_none() && !sp.hover && !matches!(sp.mode, super::tree::SplitMode::Ratio { .. }) =>
         {
             // Del color de la barra lateral: sin franja ni raya entre ella y lo demás.
-            canvas.fill_rect(bounds, cx.theme.colors.surface);
+            canvas.fill_rect(bounds, sidebar_color(cx.theme));
         }
         Some(Kind::Splitter(sp)) => {
             let c = if sp.drag.is_some() || sp.hover { cx.theme.colors.accent } else { cx.theme.colors.border };

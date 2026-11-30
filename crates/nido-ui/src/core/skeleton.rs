@@ -125,7 +125,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
             .width(layout.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
             .min(SIDEBAR_MIN, 0.0)
             .max(SIDEBAR_MAX, f32::INFINITY)
-            .fill(Fill::Surface)
+            .fill(Fill::Sidebar)
             .zone(HitTarget::Sidebar),
     );
     let sidebar = t.leaf(
@@ -145,7 +145,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     );
     let root = t.add(win_root, Kind::Column, Props::named("principal").grow(1.0));
     let header =
-        t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(8.0).gap(6.0).fill(Fill::Surface));
+        t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(8.0).gap(6.0).fill(Fill::Header));
     // Con la ruta abajo (como Finder), los botones y el título ocupan toda la cabecera.
     let bottom = layout.pathbar_position == PathbarPosition::Bottom;
     let toolbar = t.add(
@@ -161,7 +161,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         t.leaf(header, Box::new(Placeholder::new(PlaceholderKind::PathBar)), path_props.clone())
     };
     // Sin raya visible: del color de la cabecera (como la barra lateral, sin bordes).
-    let header_rule = t.leaf(root, Box::new(Seam), Props::named("raya-cabecera").height(1.0));
+    let header_rule = t.leaf(root, Box::new(Seam(Fill::Header)), Props::named("raya-cabecera").height(1.0));
     let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0));
     let center = t.add(body, Kind::Column, Props::named("centro").grow(1.0));
     let tabs = t.leaf(
@@ -213,7 +213,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         )),
         Props::named("separador-previa"),
     );
-    let status_rule = t.leaf(root, Box::new(Seam), Props::named("raya-estado").height(1.0));
+    let status_rule = t.leaf(root, Box::new(Seam(Fill::Surface)), Props::named("raya-estado").height(1.0));
     let status_row = t.add(
         root,
         Kind::Row,
@@ -533,7 +533,7 @@ impl Widget for Spacer {
 }
 
 /// Un hueco de 1 px del color de la cabecera y del estado: separa sin dibujar una raya.
-pub struct Seam;
+pub struct Seam(pub Fill);
 
 impl Widget for Seam {
     fn layout(&mut self, c: Constraints, _cx: &mut Cx) -> Size {
@@ -541,7 +541,7 @@ impl Widget for Seam {
     }
 
     fn paint(&mut self, canvas: &mut Canvas, bounds: Rect, cx: &mut Cx) {
-        canvas.fill_rect(bounds, cx.theme.colors.surface);
+        canvas.fill_rect(bounds, super::paint::fill_color(self.0, cx.theme));
     }
 
     fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
