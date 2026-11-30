@@ -589,6 +589,7 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `view.filter` | filtrar el listado por nombre | `text` (obligatorio) |
 | `view.scroll` | desplazar la vista | `dy` (número, obligatorio) |
 | `view.column_width` | cambiar el ancho de una columna de la lista | `column` (id), `width` (≥ 0; `0` = flexible) |
+| `view.toggle_column` | agregar o quitar una columna de la lista (la de nombre no se quita; si se quita la columna por la que se ordena, el orden vuelve al nombre) | `column` (id) |
 
 ### Pestañas
 
@@ -598,8 +599,10 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `tab.close` | cerrar la pestaña (la última cierra la ventana) | `tab` (opcional) |
 | `tab.next`, `tab.prev` | pestaña siguiente / anterior | |
 | `tab.reopen` | reabrir la última pestaña cerrada | |
-| `tab.goto` | ir a la pestaña número `n` | `n` (1…8; `9` es la última) |
+| `tab.goto` | ir a una pestaña por número o por id | `n` (1…8; `9` es la última) o `tab` (id; gana sobre `n`) |
 | `tab.move_left`, `tab.move_right` | mover la pestaña | `tab` (opcional) |
+| `tab.move_to` | mover la pestaña a una posición (la activa no cambia) | `tab` (opcional), `to` (posición) |
+| `tab.to_pane` | llevar el panel de una pestaña a la pestaña activa, como panel izquierdo o derecho | `tab`, `pane` o `side` (`left` / `right`) |
 
 ### Paneles (vista dividida)
 
@@ -611,6 +614,15 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `pane.copy_to_other` | copiar lo seleccionado al otro panel | |
 | `pane.move_to_other` | mover lo seleccionado al otro panel | |
 | `pane.swap` | intercambiar los dos paneles | |
+| `pane.set_ratio` | proporción de la vista dividida (solo con dos paneles) | `ratio` (0.1…0.9) |
+
+### Barra lateral
+
+| Acción | Qué hace | Argumentos |
+|---|---|---|
+| `sidebar.toggle_section` | plegar o desplegar una sección | `section`, `on` (booleano opcional: `true` pliega, `false` despliega; sin él alterna) |
+| `sidebar.move_place` | cambiar el orden de un lugar (se guarda en el estado de la sesión) | `place`, `before` (opcional; sin él va al final) |
+| `sidebar.hide_place` | ocultar o mostrar un lugar. Hoy solo dura la sesión: todavía no se escribe en `config.toml` | `place`, `on` (booleano opcional; sin él alterna) |
 
 ### Ventana
 

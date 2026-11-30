@@ -1,4 +1,4 @@
-# 0011: los arreglos de seguridad no entran en el presupuesto de binario
+# RFC 0013 —: los arreglos de seguridad no entran en el presupuesto de binario
 
 - Ola y tarea: W4-4
 - Qué contrato: PLAN.md §1 (presupuesto de binario, 13 MB tras el RFC 0007) y

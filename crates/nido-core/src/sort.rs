@@ -68,11 +68,9 @@ pub fn fold_str(s: &str) -> String {
 /// desempate estable por bytes. Si algún nombre no es UTF-8 válido, compara por bytes con
 /// plegado ASCII.
 pub fn natural_cmp(a: &OsStr, b: &OsStr) -> Ordering {
-    match (a.to_str(), b.to_str()) {
-        (Some(x), Some(y)) => natural_chars(x, y),
-        _ => natural_bytes(a.as_bytes(), b.as_bytes()),
-    }
-    .then_with(|| a.as_bytes().cmp(b.as_bytes()))
+    // Siempre la misma clave (lossy, sin copia si es UTF-8 válido) y desempate por bytes:
+    // así es un orden total aun mezclando nombres válidos e inválidos (RFC 0011).
+    natural_chars(&a.to_string_lossy(), &b.to_string_lossy()).then_with(|| a.as_bytes().cmp(b.as_bytes()))
 }
 
 fn natural_chars(a: &str, b: &str) -> Ordering {
@@ -117,35 +115,6 @@ fn cmp_numbers(a: &[u8], b: &[u8]) -> Ordering {
     let a = trim_zeros(a);
     let b = trim_zeros(b);
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
-}
-
-fn natural_bytes(a: &[u8], b: &[u8]) -> Ordering {
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        let (x, y) = (a[i], b[j]);
-        if x.is_ascii_digit() && y.is_ascii_digit() {
-            let si = i;
-            while i < a.len() && a[i].is_ascii_digit() {
-                i += 1;
-            }
-            let sj = j;
-            while j < b.len() && b[j].is_ascii_digit() {
-                j += 1;
-            }
-            let o = cmp_numbers(&a[si..i], &b[sj..j]);
-            if o != Ordering::Equal {
-                return o;
-            }
-        } else {
-            let o = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
-            if o != Ordering::Equal {
-                return o;
-            }
-            i += 1;
-            j += 1;
-        }
-    }
-    (a.len() - i).cmp(&(b.len() - j))
 }
 
 fn trim_zeros(s: &[u8]) -> &[u8] {

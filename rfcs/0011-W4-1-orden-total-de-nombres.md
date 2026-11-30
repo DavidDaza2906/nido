@@ -1,6 +1,6 @@
 # RFC 0011 — W4-1: `natural_cmp` no es un orden total con nombres UTF-8 inválidos
 
-Estado: propuesta (sin aplicar). Se rodeó dejando el test que lo reproduce como `#[ignore]`.
+Estado: aplicado en la integración de la ola 4 (los dos tests que lo reproducen ya no son `#[ignore]`).
 
 ## Problema
 

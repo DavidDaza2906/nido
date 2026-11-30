@@ -1,4 +1,4 @@
-# 0011: el presupuesto de binario no tiene margen y su medida depende del `target/`
+# RFC 0012 —: el presupuesto de binario no tiene margen y su medida depende del `target/`
 
 - Ola y tarea: W4-3
 - Qué contrato: PLAN.md §1 (binario ≤ 13 MB) y el último paso de `check.sh`

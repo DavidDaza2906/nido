@@ -218,7 +218,6 @@ fn carpeta_adversaria_de_punta_a_punta() {
 /// comparison function does not correctly implement a total order"): es el bug del RFC 0011
 /// (`natural_cmp` en `nido-core`). Con el parche del RFC pasa; quitar el `ignore` al aplicarlo.
 #[test]
-#[ignore = "RFC 0011-W4-1: natural_cmp no es un orden total con UTF-8 inválido (pánico al ordenar)"]
 fn ordenar_carpeta_adversaria_en_el_estado() {
     let mut w = Mundo::new("fs-e2e-orden");
     let src = w.fx.dir("carpeta");

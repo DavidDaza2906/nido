@@ -111,7 +111,6 @@ fn nombres_raros_se_listan_exactos_y_se_ordenan_sin_panico() {
 /// pánico. El arreglo está en `nido-core` (fuera de los paths de W4-1); por eso el test queda
 /// `ignore` hasta que se aplique el parche del RFC. Se corre con `--ignored`.
 #[test]
-#[ignore = "RFC 0011-W4-1: pendiente del parche en nido-core/src/sort.rs"]
 fn orden_por_nombre_es_total_con_utf8_invalido() {
     let mut nombres: Vec<OsString> = nombres_raros().into_iter().map(|(n, _)| os(&n)).collect();
     for extra in [&b"f"[..], "é".as_bytes(), b"g\xff", b"e1", b"E10", b"e2\xfe", "é2".as_bytes(), b"\xc3", b"a\xc3\xa9"]
