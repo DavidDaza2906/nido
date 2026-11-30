@@ -298,6 +298,27 @@ pub(crate) fn fill_toolbar(t: &mut Tree, toolbar: NodeId, items: &[ToolbarItem],
                 t.leaf(toolbar, Box::new(Title), Props::named("titulo").grow(1.0).height(32.0).watch(Watch::Path));
                 continue;
             }
+            "ui.search" => {
+                t.leaf(
+                    toolbar,
+                    Box::new(crate::controls::search::SearchField::new()),
+                    Props::named("buscar")
+                        .width(crate::controls::search::SEARCH_W)
+                        .height(30.0)
+                        .align(Align::Center)
+                        .focusable()
+                        .watch(Watch::Path),
+                );
+                continue;
+            }
+            "ui.view" => {
+                t.leaf(
+                    toolbar,
+                    Box::new(ViewSwitch::default()),
+                    Props::named("vista").width(VIEW_W).height(28.0).align(Align::Center).watch(Watch::Toolbar),
+                );
+                continue;
+            }
             "ui.spacer" => {
                 t.leaf(toolbar, Box::new(Spacer), Props::named("hueco").grow(1.0));
                 continue;
@@ -392,7 +413,13 @@ impl Widget for Title {
 
     fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
         let Some(win) = cx.state.window(cx.window) else { return };
-        let txt = short_label(&win.pane().location);
+        let txt = match &win.pane().location {
+            Location::Search { root, query } => {
+                let dir = root.file_name().map_or_else(|| root.to_string_lossy(), |n| n.to_string_lossy());
+                format!("«{query}» en {dir}")
+            }
+            l => short_label(l),
+        };
         let st = text_style(cx.theme.font.size + 2.0, Weight::BOLD);
         let l = cx.text.layout(&txt, &st, Some((b.w - 20.0).max(1.0)), canvas.scale());
         canvas.text(&l, Point::new(b.x + 10.0, b.y + (b.h - l.size.h) / 2.0), cx.theme.colors.fg);
@@ -400,6 +427,89 @@ impl Widget for Title {
 
     fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
         Response::default()
+    }
+}
+
+/// Ancho del selector de vista.
+const VIEW_W: f32 = 68.0;
+
+/// El selector de vista unido (`ui.view`): iconos | lista, con la mitad elegida resaltada.
+#[derive(Default)]
+pub struct ViewSwitch {
+    hover: Option<usize>,
+}
+
+impl ViewSwitch {
+    fn half(b: Rect, i: usize) -> Rect {
+        let w = (b.w - 4.0) / 2.0;
+        Rect::new(b.x + 2.0 + w * i as f32, b.y + 2.0, w, b.h - 4.0)
+    }
+
+    fn at(b: Rect, p: Point) -> Option<usize> {
+        b.contains(p).then(|| if p.x < b.x + b.w / 2.0 { 0 } else { 1 })
+    }
+}
+
+impl Widget for ViewSwitch {
+    fn layout(&mut self, c: Constraints, _cx: &mut Cx) -> Size {
+        c.clamp(Size::new(VIEW_W, 28.0))
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
+        let Some(win) = cx.state.window(cx.window) else { return };
+        let k = &cx.theme.colors;
+        let r = cx.theme.metrics.radius;
+        let on = match win.pane().view {
+            ViewMode::Grid { .. } => 0,
+            ViewMode::List { .. } => 1,
+        };
+        canvas.fill_rounded(b, r, k.hover);
+        for (i, names) in [["view-grid", "view-list-icons"], ["view-list-details", "view-list"]].iter().enumerate() {
+            let h = Self::half(b, i);
+            if i == on {
+                canvas.fill_rounded(h.translate(0.0, 1.0), r - 2.0, k.shadow);
+                canvas.fill_rounded(h, r - 2.0, k.bg);
+            } else if self.hover == Some(i) {
+                canvas.fill_rounded(h, r - 2.0, k.hover);
+            }
+            let side = 16.0;
+            let px = (side * canvas.scale()).round() as u32;
+            let c = if i == on { k.accent } else { k.fg_dim };
+            let img = names.iter().find_map(|n| cx.icons.get_mono(n, px, [c.r, c.g, c.b]));
+            if let Some(img) = img {
+                let hd = canvas.upload(&img);
+                let ir = Rect::new(h.x + (h.w - side) / 2.0, h.y + (h.h - side) / 2.0, side, side);
+                canvas.image(&hd, ir, Filter::Smooth, 1.0);
+            }
+        }
+    }
+
+    fn event(&mut self, ev: &UiEvent, b: Rect, _cx: &mut Cx) -> Response {
+        let UiEvent::Pointer { kind, pos, .. } = ev else { return Response::default() };
+        match kind {
+            PointerKind::Enter | PointerKind::Move => {
+                let h = Self::at(b, *pos);
+                if h == self.hover {
+                    return Response::default();
+                }
+                self.hover = h;
+                Response::repaint(b)
+            }
+            PointerKind::Leave => {
+                self.hover = None;
+                Response::repaint(b)
+            }
+            PointerKind::Up(Button::Left) => match Self::at(b, *pos) {
+                Some(i) => Response::action(ActionId::new(["view.grid", "view.list"][i]), ActionArgs::new()),
+                None => Response::default(),
+            },
+            PointerKind::Down(Button::Left) => Response::consumed(),
+            _ => Response::default(),
+        }
+    }
+
+    fn hit(&self, _p: Point, _bounds: Rect) -> Option<HitTarget> {
+        None
     }
 }
 

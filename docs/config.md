@@ -322,17 +322,22 @@ mouse.
 | `statusbar` | booleano | `true` | barra de estado (con la ruta abajo, sin ella queda la fila solo con la ruta) |
 | `tabs` | `"auto"` \| `"always"` \| `"never"` | `"auto"` | mostrar las pestañas solo si hay más de una, siempre o nunca |
 | `list_columns` | lista de `{ id, width }` | nombre, tamaño, fecha, tipo | columnas de la vista de lista, en orden. Necesita al menos una |
-| `toolbar` | lista de `{ action, args?, icon?, label? }` | atrás, adelante, título, vista, dividir, buscar | botones de la barra de herramientas. `[]` = sin barra |
+| `toolbar` | lista de `{ action, args?, icon?, label? }` | atrás, adelante, título, selector de vista, dividir, campo de búsqueda | botones de la barra de herramientas. `[]` = sin barra |
 
 **Columnas.** `id` es una de las integradas, `name`, `size`, `mtime`, `kind` y `perms`, o una de
 un plugin, `"plugin:<plugin>.<columna>"`. `width` es el ancho en píxeles lógicos; `0` ocupa lo
 que sobra. No se puede repetir una columna ni poner un ancho negativo.
 
 **Barra de herramientas.** Cada botón dispara una acción (con `args` si hace falta). `icon` es
-un nombre de icono del tema; `label` reemplaza al título de la acción. Dos elementos especiales
-no son botones: `{ action = "ui.title" }` muestra el nombre de la carpeta actual en negrita y
-ocupa lo que sobra (los botones que van después quedan a la derecha), y `{ action = "ui.spacer" }`
-es un hueco que también ocupa lo que sobra.
+un nombre de icono del tema; `label` reemplaza al título de la acción. Cuatro elementos especiales
+no son botones:
+
+- `{ action = "ui.title" }`: el nombre de la carpeta actual en negrita; ocupa lo que sobra (lo que
+  va después queda a la derecha).
+- `{ action = "ui.view" }`: el selector unido iconos | lista, con la vista actual resaltada.
+- `{ action = "ui.search" }`: el campo «Buscar». Escribir busca en vivo dentro de la carpeta;
+  borrar todo o escape vuelve a la carpeta. ctrl+f le da el foco.
+- `{ action = "ui.spacer" }`: un hueco que ocupa lo que sobra.
 
 ### Ejemplo
 

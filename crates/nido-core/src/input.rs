@@ -412,6 +412,8 @@ pub enum UiEvent {
         action: Option<DndAction>,
     },
     Focus(bool),
+    /// Esta hoja ganó (`true`) o perdió (`false`) el foco del teclado dentro de la ventana.
+    LeafFocus(bool),
     /// Escala fraccional nueva (1.0, 1.25, 2.0…).
     Scale(f32),
     /// Tamaño lógico nuevo de la ventana.

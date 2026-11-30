@@ -663,7 +663,11 @@ mod tests {
         for a in m.actions() {
             assert!(known(a), "menus.toml usa una acción que no existe: {a}");
         }
-        for t in l.toolbar.iter().filter(|t| !matches!(t.action.as_str(), "ui.title" | "ui.spacer")) {
+        for t in l
+            .toolbar
+            .iter()
+            .filter(|t| !matches!(t.action.as_str(), "ui.title" | "ui.spacer" | "ui.search" | "ui.view"))
+        {
             assert!(known(&t.action), "layout.toml usa una acción que no existe: {}", t.action);
         }
     }

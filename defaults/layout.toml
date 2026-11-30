@@ -25,14 +25,15 @@ list_columns = [
 ]
 
 # Barra de herramientas. Vacía = sin barra.
-# `ui.title` es el nombre de la carpeta actual (ocupa lo que sobra); `ui.spacer`, un hueco.
+# Especiales (no son botones): `ui.title` el nombre de la carpeta (ocupa lo que sobra),
+# `ui.view` el selector iconos | lista, `ui.search` el campo de búsqueda, `ui.spacer` un hueco.
 # `icon` es un nombre del tema de iconos; si el tema no lo tiene, el botón muestra `label`
 # (un símbolo corto que cabe en el botón de 32 px). El tooltip es el título de la acción.
 toolbar = [
   { action = "nav.back", icon = "go-previous", label = "←" },
   { action = "nav.forward", icon = "go-next", label = "→" },
   { action = "ui.title" },
-  { action = "view.toggle_mode", icon = "view-grid", label = "▦" },
+  { action = "ui.view" },
   { action = "pane.toggle_split", icon = "view-split-left-right", label = "◫" },
-  { action = "nav.search", icon = "edit-find", label = "⌕" },
+  { action = "ui.search" },
 ]

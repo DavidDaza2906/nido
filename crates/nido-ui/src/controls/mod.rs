@@ -12,6 +12,7 @@
 
 pub mod menu;
 pub mod pathbar;
+pub mod search;
 pub mod textfield;
 
 #[cfg(test)]

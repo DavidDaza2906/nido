@@ -52,6 +52,9 @@ pub(crate) struct Inner {
     toolbar: Vec<(ActionId, Option<String>)>,
     last_ratio: Option<f32>,
     last_sidebar_width: f32,
+    /// Si el panel con foco estaba buscando (al entrar en una búsqueda vacía, ctrl+f, el campo
+    /// de búsqueda de la cabecera toma el foco).
+    was_searching: bool,
     panes: [Option<(PaneId, ViewKind)>; 2],
     pane_factory: Option<Box<PaneFactory>>,
     menu_factory: Option<Box<MenuFactory>>,
@@ -173,6 +176,7 @@ impl Inner {
             toolbar: skeleton::toolbar_key(&state.layout.toolbar),
             last_ratio: None,
             last_sidebar_width: f32::NAN,
+            was_searching: false,
             panes: [None, None],
             pane_factory: None,
             menu_factory: None,
@@ -189,11 +193,17 @@ impl Inner {
 
     pub(crate) fn event(&mut self, surface: SurfaceId, ev: &UiEvent, cx: &mut Cx) -> Response {
         let pending = std::mem::take(&mut self.pending);
+        // El foco que se movió desde afuera (`Ui::focus`) se avisa antes de la tecla que sigue.
+        let before = self.main.deliver_focus(cx);
         let r = match surface {
             SurfaceId::Window(_) => self.window_event(ev, cx),
             SurfaceId::Popup { key, .. } => self.popup_event(key, ev, cx),
         };
-        pending.merge(r)
+        let after = self.main.deliver_focus(cx);
+        let consumed = r.consumed;
+        let mut out = pending.merge(before).merge(r).merge(after);
+        out.consumed = consumed;
+        out
     }
 
     fn window_event(&mut self, ev: &UiEvent, cx: &mut Cx) -> Response {
@@ -213,6 +223,8 @@ impl Inner {
                 self.main.full = true;
                 Response::default()
             }
+            // Lo genera la propia superficie al mover el foco; no llega de afuera.
+            UiEvent::LeafFocus(_) => Response::default(),
             UiEvent::Focus(_) => {
                 self.main.full = true;
                 self.tooltip.dismiss();
@@ -451,6 +463,14 @@ impl Inner {
         }
         // El ancho de la barra lateral: el del estado manda cuando cambia; mientras tanto vale
         // lo que el usuario arrastró.
+        let searching = crate::controls::search::current_query(state, self.window);
+        if searching.as_deref() == Some("")
+            && !self.was_searching
+            && let Some(id) = self.main.tree.find("buscar")
+        {
+            self.main.set_focus(Some(id));
+        }
+        self.was_searching = searching.is_some();
         if win.sidebar.width != self.last_sidebar_width {
             self.last_sidebar_width = win.sidebar.width;
             if let Some(p) = self.main.tree.props_mut(s.sidebar_scroll) {

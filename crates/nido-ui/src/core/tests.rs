@@ -869,3 +869,59 @@ fn ruta_abajo_con_el_estado_y_se_mueve_en_vivo() {
     assert!(p.y < 45.0, "{p:?}");
     assert!(rect_eq(s, Rect::new(0.0, 774.0, 1280.0, 26.0)), "{s:?}");
 }
+
+fn barra_finder(kit: &mut Kit) {
+    use nido_core::action::ActionId;
+    use nido_core::config::ToolbarItem;
+    kit.state.layout.pathbar_position = nido_core::config::PathbarPosition::Bottom;
+    kit.state.layout.toolbar = ["nav.back", "ui.title", "ui.view", "ui.search"]
+        .into_iter()
+        .map(|a| ToolbarItem { action: ActionId::owned(a), args: ActionArgs::new(), icon: None, label: None })
+        .collect();
+}
+
+#[test]
+fn el_campo_de_busqueda_busca_al_escribir_y_escape_vuelve() {
+    use nido_core::location::Location;
+    let mut kit = Kit::new();
+    barra_finder(&mut kit);
+    let mut ui = new_ui(&mut kit, 1100.0, 700.0);
+    sync(&mut ui, &mut kit);
+    let id = node(&ui, "buscar");
+    let b = bounds(&mut ui, &mut kit, id);
+    assert!(b.w > 150.0 && b.right() > 1000.0, "a la derecha de la cabecera: {b:?}");
+    let (x, y) = center(b);
+    send(&mut ui, &mut kit, down(x, y, Button::Left, 1));
+    send(&mut ui, &mut kit, up(x, y, Button::Left, 2));
+    assert_eq!(ui.focused(), Some(id));
+    let r = send(&mut ui, &mut kit, key("n", Mods::default(), Some("n")));
+    let busca: Vec<_> = r.actions.iter().filter(|(a, _)| a.as_str() == "nav.search").collect();
+    assert_eq!(busca.len(), 1, "{:?}", r.actions);
+    assert_eq!(busca[0].1.str("query"), Some("n"));
+
+    // Ya buscando: escape vuelve a la carpeta y vacía el campo.
+    kit.state.windows[0].pane_mut().location = Location::Search { root: "/home/nido".into(), query: "n".into() };
+    sync(&mut ui, &mut kit);
+    let r = send(&mut ui, &mut kit, key("escape", Mods::default(), None));
+    assert!(r.actions.iter().any(|(a, _)| a.as_str() == "nav.back"), "{:?}", r.actions);
+}
+
+#[test]
+fn ctrl_f_da_el_foco_al_campo_y_el_selector_cambia_la_vista() {
+    use nido_core::location::Location;
+    let mut kit = Kit::new();
+    barra_finder(&mut kit);
+    let mut ui = new_ui(&mut kit, 1100.0, 700.0);
+    sync(&mut ui, &mut kit);
+    // nav.search sin texto (ctrl+f) deja una búsqueda vacía: el campo toma el foco.
+    kit.state.windows[0].pane_mut().location = Location::Search { root: "/home/nido".into(), query: String::new() };
+    sync(&mut ui, &mut kit);
+    assert_eq!(ui.focused(), Some(node(&ui, "buscar")));
+
+    let vista = node(&ui, "vista");
+    let v = bounds(&mut ui, &mut kit, vista);
+    let (x, y) = (v.x + v.w * 0.75, v.y + v.h / 2.0);
+    send(&mut ui, &mut kit, down(x, y, Button::Left, 1));
+    let r = send(&mut ui, &mut kit, up(x, y, Button::Left, 2));
+    assert!(r.actions.iter().any(|(a, _)| a.as_str() == "view.list"), "{:?}", r.actions);
+}

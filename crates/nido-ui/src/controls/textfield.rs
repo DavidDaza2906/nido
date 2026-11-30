@@ -86,6 +86,8 @@ pub struct TextField {
     out: Vec<PlatformRequest>,
     signals: Vec<FieldSignal>,
     placeholder: String,
+    /// Dibuja su propio fondo y borde (sin él lo pone el dueño, como el campo de búsqueda).
+    frame: bool,
     /// Texto sugerido que se muestra atenuado después del cursor (autocompletado).
     ghost: Option<String>,
     /// Dónde se pintó por última vez.
@@ -132,11 +134,18 @@ impl TextField {
             out: Vec::new(),
             signals: vec![],
             placeholder: String::new(),
+            frame: true,
             ghost: None,
             last_bounds: Rect::default(),
             caret: None,
             font_size: None,
         }
+    }
+
+    /// Sin fondo ni borde propios.
+    pub fn without_frame(mut self) -> Self {
+        self.frame = false;
+        self
     }
 
     pub fn with_placeholder(mut self, p: impl Into<String>) -> Self {
@@ -714,9 +723,11 @@ impl Widget for TextField {
         let t = cx.theme;
         let colors = &t.colors;
         let m = &t.metrics;
-        canvas.fill_rounded(bounds, m.radius_small, colors.surface_alt);
-        let border = if self.focused { colors.accent } else { colors.border };
-        canvas.stroke_rounded(bounds, m.radius_small, m.border_width.max(1.0), border);
+        if self.frame {
+            canvas.fill_rounded(bounds, m.radius_small, colors.surface_alt);
+            let border = if self.focused { colors.accent } else { colors.border };
+            canvas.stroke_rounded(bounds, m.radius_small, m.border_width.max(1.0), border);
+        }
 
         let inner = self.inner(bounds, cx);
         let scale = canvas.scale();

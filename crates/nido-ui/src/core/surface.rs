@@ -30,6 +30,8 @@ pub(crate) struct Surface {
     pub needs_layout: bool,
     laid_out: bool,
     pub focus: Option<NodeId>,
+    /// Hojas que ganaron o perdieron el foco y todavía no lo saben ([`UiEvent::LeafFocus`]).
+    pub(crate) focus_moves: Vec<(NodeId, bool)>,
     /// La hoja o el contenedor que agarró el puntero con un botón.
     pub capture: Option<(NodeId, Button)>,
     /// Un botón cuyo `Down` lo consumió el keymap: su `Up` no va a nadie.
@@ -58,6 +60,7 @@ impl Surface {
             needs_layout: true,
             laid_out: false,
             focus: None,
+            focus_moves: vec![],
             capture: None,
             swallow_up: None,
             hover: None,
@@ -140,6 +143,16 @@ impl Surface {
     }
 
     /// Manda un evento a una hoja (si `id` es una hoja) y anota su respuesta.
+    /// Avisa a cada hoja que ganó o perdió el foco desde la última vez.
+    pub(crate) fn deliver_focus(&mut self, cx: &mut Cx) -> Response {
+        let mut out = Response::default();
+        for (id, on) in std::mem::take(&mut self.focus_moves) {
+            out = out.merge(self.send(id, &UiEvent::LeafFocus(on), cx));
+        }
+        out.consumed = false;
+        out
+    }
+
     pub fn send(&mut self, id: NodeId, ev: &UiEvent, cx: &mut Cx) -> Response {
         let Some(n) = self.tree.get_mut(id) else { return Response::default() };
         let b = n.bounds;
@@ -191,10 +204,12 @@ impl Surface {
         }
         if let Some(old) = self.focus {
             self.damage_node(old);
+            self.focus_moves.push((old, false));
         }
         self.focus = id;
         if let Some(new) = id {
             self.damage_node(new);
+            self.focus_moves.push((new, true));
         }
         true
     }
