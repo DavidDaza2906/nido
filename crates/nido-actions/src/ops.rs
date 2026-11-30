@@ -819,6 +819,9 @@ mod tests {
         assert_eq!(f.s.clipboard.paths.len(), 1);
         assert_eq!(f.s.clipboard.moving, Some(*id));
         assert!(!f.enabled("ops.paste", &none()), "no se pega dos veces mientras el Move sigue");
+        // Un estado guardado y leído de nuevo no arrastra el Move (su `JobDone` no llegaría).
+        let back: nido_core::State = toml::from_str(&toml::to_string(&f.s).expect("serializa")).expect("lee");
+        assert_eq!((back.clipboard.moving, back.clipboard.paths.len()), (None, 1));
     }
 
     #[test]

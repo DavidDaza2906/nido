@@ -216,8 +216,10 @@ pub struct Clip {
     pub serial: u64,
     /// El `Move` lanzado al pegar un corte, mientras no termine. Lo cortado se conserva hasta
     /// que ese trabajo termina bien (`JobDone` con `Done`): si falla o se cancela sigue en el
-    /// portapapeles para reintentar. Mientras tanto no se puede pegar otra vez.
-    #[serde(default)]
+    /// portapapeles para reintentar. Mientras tanto no se puede pegar otra vez. No se serializa:
+    /// en un estado leído de nuevo ese trabajo ya no existe y su `JobDone` no llegaría nunca, así
+    /// que pegar quedaría bloqueado.
+    #[serde(skip)]
     pub moving: Option<JobId>,
 }
 

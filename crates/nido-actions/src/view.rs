@@ -18,7 +18,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act_if("view.zoom_out", "Alejar", "zoom-out", zoom_out, zoom_out_ok));
     r.replace(act_if("view.zoom_reset", "Zoom normal", "zoom-original", zoom_reset, grid_ok));
     r.replace(act("view.toggle_hidden", "Mostrar archivos ocultos", "view-hidden", toggle_hidden));
-    r.replace(act("view.sort", "Ordenar por…", "view-sort", sort).hidden_from_palette());
+    r.replace(act_if("view.sort", "Ordenar por…", "view-sort", sort, sort_ok).hidden_from_palette());
     r.replace(act("view.sort_desc", "Orden descendente", "view-sort-descending", sort_desc));
     r.replace(act("view.toggle_folders_first", "Carpetas primero", "folder", folders_first));
     r.replace(act("view.toggle_sidebar", "Barra lateral", "view-sidetree", toggle_sidebar));
@@ -128,15 +128,23 @@ fn parse_key(s: &str) -> SortKey {
     }
 }
 
+/// La clave de `view.sort`: `key` o, sin ella, `column` (el menú del encabezado). `None` si
+/// falta o es la de permisos, por la que no se ordena.
+fn sort_arg(args: &ActionArgs) -> Option<&str> {
+    args.str("key").or_else(|| args.str("column")).filter(|k| !k.is_empty() && *k != "perms")
+}
+
+/// Atenúa «Ordenar por esta columna» en el menú del encabezado cuando no hay columna (clic a la
+/// derecha de la última) o es la de permisos, en vez de ofrecerla y fallar.
+fn sort_ok(q: &Query) -> bool {
+    sort_arg(q.args).is_some() && q.target_pane().is_some()
+}
+
 /// Ordena por `key` (o, sin ella, por la columna `column` que aporta el menú del encabezado).
 /// Si ya se ordenaba por esa clave invierte el sentido (clic en el encabezado de la columna);
 /// `desc` lo fija explícitamente.
 fn sort(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let k = args.str("key").or_else(|| args.str("column")).filter(|k| !k.is_empty());
-    let k = k.ok_or_else(|| bad("view.sort", "key", "falta la clave"))?;
-    if k == "perms" {
-        return Err(bad("view.sort", "column", "no se ordena por permisos"));
-    }
+    let k = sort_arg(args).ok_or_else(|| bad("view.sort", "key", "falta la clave (o es la de permisos)"))?;
     let key = parse_key(k);
     let p = pane(ctx, args, "view.sort")?;
     p.sort.desc = match args.bool("desc") {
@@ -363,7 +371,8 @@ mod tests {
             f.ok("view.sort", ActionArgs::new().with("key", k));
             assert_eq!(f.pane().sort.key, want);
         }
-        assert!(matches!(f.run("view.sort", none()), Err(ActionError::BadArgs { .. })));
+        assert!(!f.enabled("view.sort", &none()));
+        assert!(matches!(f.run("view.sort", none()), Err(ActionError::Disabled(_))));
     }
 
     #[test]
@@ -472,6 +481,8 @@ mod tests {
         f.ok("view.sort", col("mtime"));
         assert_eq!(f.pane().sort.key, SortKey::Mtime);
         assert!(f.run("view.sort", col("perms")).is_err());
+        assert!(!f.enabled("view.sort", &col("perms")), "el menú la atenúa");
+        assert!(!f.enabled("view.sort", &col("")));
         // `key` gana sobre `column`.
         f.ok("view.sort", col("mtime").with("key", "size"));
         assert_eq!(f.pane().sort.key, SortKey::Size);

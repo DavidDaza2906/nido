@@ -349,7 +349,13 @@ mod tests {
     #[test]
     fn arrastrar_el_separador_guarda_la_proporcion_en_el_estado() {
         let d = Dir::new();
-        let (mut app, rx, w) = abrir(&d.0);
+        // Una carpeta de configuración propia (vacía = defaults): sin ella `reload_all` no hace
+        // nada y la `Ui` no se recrea.
+        let cfg = d.0.join("cfg");
+        std::fs::create_dir_all(&cfg).expect("carpeta de configuración");
+        let (mut app, rx) = headless(Services::ListOnly, Some(cfg.clone()), 1.0);
+        let w = app.open(vec![Location::Local(d.0.clone())], None);
+        settle(&mut app, &rx, Duration::from_millis(60), Duration::from_secs(10));
         accion(&mut app, &rx, w, "pane.toggle_split", ActionArgs::new());
         assert_eq!(ratio_del_estado(&app, w), 0.5);
         let area = paneles(&app, w);
@@ -373,8 +379,11 @@ mod tests {
         evento(&mut app, w, PointerKind::Down(Button::Left), c, 60);
         evento(&mut app, w, PointerKind::Up(Button::Left), c, 70);
         assert_eq!(ratio_del_estado(&app, w), r);
-        // Al recrear la `Ui` (recargar el layout) el panel izquierdo conserva su ancho.
+        // Al recrear la `Ui` (un `layout.toml` distinto obliga a rehacer el esqueleto) el panel
+        // izquierdo conserva su ancho.
+        std::fs::write(cfg.join("layout.toml"), "sidebar_width = 230.0\n").expect("layout.toml");
         app.reload_all();
+        assert_eq!(app.state.layout.sidebar_width, 230.0, "se recargó el layout (y se recreó la Ui)");
         settle(&mut app, &rx, Duration::from_millis(60), Duration::from_secs(10));
         assert_eq!(ratio_del_estado(&app, w), r);
         let area = paneles(&app, w);
