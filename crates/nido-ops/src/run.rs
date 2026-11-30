@@ -1097,8 +1097,11 @@ impl<'a> Run<'a> {
                 if fs::symlink_metadata(path).is_ok() {
                     return Err(Fail::Err(path.into(), FsError::AlreadyExists(path.into())));
                 }
-                // Con el contenido y los permisos de la plantilla, pero con fecha de ahora.
-                self.copy_file(t, &tm, path, Place::New, false)?;
+                // Con el contenido y los permisos de la plantilla, pero con fecha de ahora. Las
+                // plantillas suelen ser enlaces (a /usr/share): se resuelven antes, porque
+                // `copy_file` abre con `O_NOFOLLOW`.
+                let real = fs::canonicalize(t).map_err(|e| io_fail(&e, t))?;
+                self.copy_file(&real, &tm, path, Place::New, false)?;
             }
         }
         self.created.push(path.into());

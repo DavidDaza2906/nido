@@ -525,3 +525,25 @@ fn crear_carpeta_y_archivo_con_nombres_imposibles() {
     let id = h.send(JobSpec::Mkdir { path: d.join("y".repeat(256)) });
     assert!(matches!(h.wait(id), JobResult::Failed(_) | JobResult::Partial { .. }));
 }
+
+#[test]
+fn plantilla_que_es_un_enlace_se_sigue_y_una_fifo_no_cuelga() {
+    // Las plantillas de ~/Plantillas suelen ser enlaces a /usr/share: `Touch` las sigue.
+    let fx = Fx::new("ops-plantilla");
+    let real = fx.join("real.odt");
+    fs::write(&real, b"plantilla").unwrap();
+    let tpl = fx.join("enlace.odt");
+    symlink(&real, &tpl).unwrap();
+    let mut h = H::new();
+    let (_, _) = h.ok(JobSpec::Touch { path: fx.join("nuevo.odt"), template: Some(tpl) });
+    assert_eq!(fs::read(fx.join("nuevo.odt")).unwrap(), b"plantilla");
+    assert!(!fs::symlink_metadata(fx.join("nuevo.odt")).unwrap().file_type().is_symlink());
+    // Una plantilla que es un enlace a una FIFO se rechaza sin abrirla para leer.
+    mkfifo(&fx.join("tuberia"));
+    let tf = fx.join("enlace-fifo");
+    symlink(fx.join("tuberia"), &tf).unwrap();
+    let t = Instant::now();
+    let id = h.send(JobSpec::Touch { path: fx.join("otro"), template: Some(tf) });
+    assert!(matches!(h.wait(id), JobResult::Failed(_) | JobResult::Partial { .. }));
+    assert!(t.elapsed() < Duration::from_secs(5));
+}

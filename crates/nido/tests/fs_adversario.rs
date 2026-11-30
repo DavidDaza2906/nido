@@ -163,16 +163,10 @@ fn carpeta_adversaria_de_punta_a_punta() {
     let _sock = socket(&src.join("sock"));
     let antes = foto(&src);
 
-    // Listar y ordenar con todas las claves en el estado.
-    let mut st = w.listar(&src);
+    // Listar en el estado (ordenar va en `ordenar_carpeta_adversaria_en_el_estado`).
+    let st = w.listar(&src);
     let en_raiz = antes.keys().filter(|k| !k.contains(&b'/')).count();
     assert_eq!(st.windows[0].pane().listing.entries.len(), en_raiz);
-    for key in [SortKey::Name, SortKey::Size, SortKey::Mtime, SortKey::Kind, SortKey::Extension] {
-        for desc in [false, true] {
-            let pane = st.windows[0].pane_mut();
-            pane.sort = Sort { key: key.clone(), desc, folders_first: true };
-        }
-    }
 
     // Abrir (resolver el tipo por contenido) de todo, FIFO y socket incluidos: no se cuelga.
     let paths: Vec<PathBuf> = st.windows[0].pane().listing.entries.iter().map(|e| e.path.clone()).collect();
@@ -218,4 +212,28 @@ fn carpeta_adversaria_de_punta_a_punta() {
     // Lo de afuera de `dst` quedó como estaba.
     assert_eq!(foto(&src), antes);
     symlink("x", w.fx.join("fin")).unwrap();
+}
+
+/// Ordenar de verdad la carpeta adversaria con todas las claves. Hoy entra en pánico ("user-provided
+/// comparison function does not correctly implement a total order"): es el bug del RFC 0011
+/// (`natural_cmp` en `nido-core`). Con el parche del RFC pasa; quitar el `ignore` al aplicarlo.
+#[test]
+#[ignore = "RFC 0011-W4-1: natural_cmp no es un orden total con UTF-8 inválido (pánico al ordenar)"]
+fn ordenar_carpeta_adversaria_en_el_estado() {
+    let mut w = Mundo::new("fs-e2e-orden");
+    let src = w.fx.dir("carpeta");
+    crear_nombres_raros(&src);
+    crear_enlaces(&src);
+    mkfifo(&src.join("tuberia"));
+    let _sock = socket(&src.join("sock"));
+    let mut st = w.listar(&src);
+    for key in [SortKey::Name, SortKey::Size, SortKey::Mtime, SortKey::Kind, SortKey::Extension] {
+        for desc in [false, true] {
+            let pane = st.windows[0].pane_mut();
+            pane.sort = Sort { key: key.clone(), desc, folders_first: true };
+            let idx = pane.visible_unsorted();
+            let n = idx.len();
+            assert_eq!(nido_core::sort::sorted(&pane.listing.entries, idx, &pane.sort).len(), n);
+        }
+    }
 }

@@ -207,11 +207,12 @@ fn same(a: &Entry, b: &Entry) -> bool {
         && a.trash == b.trash
 }
 
-/// Diferencias entre dos fotos. `None` si no cambió nada.
-pub fn por_ruta(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+/// Orden por ruta (un solo comparador para `added` y `modified`, ver [`diff`]).
+fn por_ruta(a: &Entry, b: &Entry) -> std::cmp::Ordering {
     a.path.cmp(&b.path)
 }
 
+/// Diferencias entre dos fotos. `None` si no cambió nada.
 fn diff(old: &HashMap<PathBuf, Entry>, new: &HashMap<PathBuf, Entry>) -> Option<Diff> {
     let mut d = Diff::default();
     for (p, e) in new {

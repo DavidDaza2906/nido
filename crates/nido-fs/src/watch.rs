@@ -278,12 +278,13 @@ impl Gate {
         self.open.store(true, Ordering::Release);
     }
 
-    /// Espera hasta `max` a que se abra (sondeando cada milisegundo). Devuelve si está abierta.
+    /// Espera hasta `max` a que se abra (sondeando cada 50 µs: en el hilo de la UI, un sueño de
+    /// 1 ms costaba ~1 ms por cada `Watch` en discos locales). Devuelve si está abierta.
     #[inline(never)]
     pub fn wait(&self, max: Duration) -> bool {
         let fin = Instant::now() + max;
         while !self.open.load(Ordering::Acquire) && Instant::now() < fin {
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_micros(50));
         }
         self.open.load(Ordering::Acquire)
     }
@@ -442,8 +443,9 @@ fn add_watch(mut watches: Watches, registry: Arc<Mutex<Registry>>, out: EventSin
         }
         Ok(wd) => {
             // Cancelada con `Unwatch` mientras se agregaba: se suelta, salvo que el mismo inodo
-            // lo vigile otra ruta.
-            if !reg.paths.contains_key(&wd.get_watch_descriptor_id()) {
+            // lo vigile otra ruta o que un `Watch` nuevo de la misma ruta esté en curso (su
+            // `inotify_add_watch` devuelve este mismo descriptor: soltarlo lo dejaría muerto).
+            if !reg.paths.contains_key(&wd.get_watch_descriptor_id()) && !reg.pending.iter().any(|(d, _)| *d == dir) {
                 let _ = watches.remove(wd);
             }
         }
