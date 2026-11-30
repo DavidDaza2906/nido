@@ -200,6 +200,8 @@ pub struct App {
     opts: Options,
     config_dir: Option<PathBuf>,
     loaded: nido_config::Loaded,
+    /// El orden guardado en `orden.toml` (el último que se eligió).
+    saved_sort: Option<nido_core::sort::Sort>,
     t0: Instant,
     dirty: bool,
     /// Trabajos que avisaron `UndoPushed` (su dueño en el `Router` se recuerda para `Undo`).
@@ -232,10 +234,16 @@ impl App {
     /// Una app sin ventanas. Después: [`App::open`] o [`App::set_state`], y [`App::flush`].
     pub fn new(opts: Options, plat: Box<dyn Plat>, mailbox: Mailbox) -> App {
         let t0 = Instant::now();
-        let (loaded, problems) = match &opts.config_dir {
+        let (mut loaded, problems) = match &opts.config_dir {
             Some(d) => nido_config::load(d),
             None => (nido_config::Loaded::default(), vec![]),
         };
+        // El último orden que se eligió (Ordenar por, ascendente/descendente) manda sobre el
+        // de `config.toml`.
+        let saved_sort = opts.config_dir.as_deref().and_then(crate::orden::leer);
+        if let Some(s) = &saved_sort {
+            loaded.config.general.sort = s.clone();
+        }
         let cmds: Arc<Mutex<VecDeque<Command>>> = Arc::default();
         let q = cmds.clone();
         let cmd = CommandSink::new(move |c| {
@@ -331,6 +339,7 @@ impl App {
             config_dir: opts.config_dir.clone(),
             opts,
             loaded,
+            saved_sort,
             t0,
             dirty: true,
             undoable: HashSet::new(),
@@ -440,6 +449,22 @@ impl App {
 
     fn win_idx(&self, w: WindowId) -> Option<usize> {
         self.wins.iter().position(|x| x.id == w)
+    }
+
+    /// Si cambió el orden del panel con foco, lo recuerda para las próximas veces (y para las
+    /// pestañas nuevas).
+    fn save_sort(&mut self) {
+        let Some(dir) = self.config_dir.clone() else { return };
+        let Some(s) = self.focused_window().and_then(|w| self.state.window(w)).map(|w| w.pane().sort.clone()) else {
+            return;
+        };
+        let current = self.saved_sort.as_ref().unwrap_or(&self.loaded.config.general.sort);
+        if *current == s {
+            return;
+        }
+        self.saved_sort = Some(s.clone());
+        self.state.config.general.sort = s.clone();
+        crate::orden::guardar(dir, s);
     }
 
     fn focused_window(&self) -> Option<WindowId> {
@@ -877,6 +902,9 @@ impl App {
     }
 
     fn apply_loaded(&mut self) {
+        if let Some(s) = &self.saved_sort {
+            self.loaded.config.general.sort = s.clone();
+        }
         let l = &self.loaded;
         let layout_changed = self.state.layout != l.layout || self.res.theme != l.theme;
         self.state.config = l.config.clone();
@@ -991,6 +1019,7 @@ impl App {
                 break;
             }
         }
+        self.save_sort();
         self.render();
         // Lo que se pidió al pintar (miniaturas, MIME de lo visible, previews).
         self.route_commands();

@@ -70,6 +70,19 @@ fn is_tar_name(name: &OsStr) -> bool {
     matches!(format_of(name), Some(Fmt::Tar(_)))
 }
 
+/// Cuánto lleva leído el proceso `pid` del archivo `file` (Linux: la posición del descriptor
+/// que lo tiene abierto). `None` si no lo tiene abierto o no se puede mirar.
+fn read_position(pid: u32, file: &Path) -> Option<u64> {
+    for fd in fs::read_dir(format!("/proc/{pid}/fd")).ok()?.flatten() {
+        if fs::read_link(fd.path()).ok().as_deref() != Some(file) {
+            continue;
+        }
+        let info = fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", fd.file_name().to_string_lossy())).ok()?;
+        return info.lines().find_map(|l| l.strip_prefix("pos:")).and_then(|v| v.trim().parse().ok());
+    }
+    None
+}
+
 fn os(s: &str) -> OsString {
     OsString::from(s)
 }
@@ -97,6 +110,13 @@ impl Run<'_> {
     /// Lanza un programa y espera a que termine (el hilo duerme, sin sondeo). Cancelar mata a
     /// su grupo de procesos.
     fn run_tool(&mut self, prog: &Path, args: &[OsString], cwd: Option<&Path>) -> R {
+        self.run_tool_watching(prog, args, cwd, None)
+    }
+
+    /// Como `run_tool`, y mientras corre va contando como hecho cuánto lleva leído del archivo
+    /// `watch` (la posición de su descriptor en `/proc/<pid>/fdinfo`): una barra de progreso
+    /// real sin que el programa tenga que informar nada.
+    fn run_tool_watching(&mut self, prog: &Path, args: &[OsString], cwd: Option<&Path>, watch: Option<&Path>) -> R {
         let mut cmd = std::process::Command::new(prog);
         cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).process_group(0);
         if let Some(c) = cwd {
@@ -108,7 +128,10 @@ impl Run<'_> {
         // instante apuntaría a un grupo que ya no existe (kill falla sin efecto) salvo que el
         // sistema haya reciclado justo ese número como líder de otro grupo.
         self.ctl.set_child(i32::try_from(child.id()).ok());
-        let out = child.wait_with_output();
+        let out = match watch {
+            None => child.wait_with_output(),
+            Some(w) => self.wait_watching(child, w),
+        };
         self.ctl.set_child(None);
         let out = out.map_err(|e| other(prog, format!("{shown}: {e}")))?;
         if self.ctl.is_cancelled() {
@@ -122,6 +145,39 @@ impl Run<'_> {
             return Err(other(prog, format!("{shown} falló ({code}): {tail}")));
         }
         Ok(())
+    }
+
+    /// Espera al hijo mirando cada 50 ms cuánto lleva leído de `file`.
+    fn wait_watching(&mut self, mut child: std::process::Child, file: &Path) -> std::io::Result<std::process::Output> {
+        use std::io::Read;
+        // La salida de error se junta en otro hilo (si se llenara el tubo, el hijo se trabaría).
+        let mut err = child.stderr.take();
+        let reader = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(e) = err.as_mut() {
+                let _ = e.read_to_end(&mut v);
+            }
+            v
+        });
+        let pid = child.id();
+        let mut shown = 0u64;
+        let status = loop {
+            if let Some(s) = child.try_wait()? {
+                break s;
+            }
+            // La posición puede volver atrás (unzip lee primero el índice, al final): se muestra
+            // tal cual.
+            if let Some(pos) = read_position(pid, file)
+                && pos != shown
+            {
+                shown = pos;
+                self.view.done_bytes = pos.min(self.view.total_bytes.unwrap_or(u64::MAX));
+                self.emit(false);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let stderr = reader.join().unwrap_or_default();
+        Ok(std::process::Output { status, stdout: Vec::new(), stderr })
     }
 
     /// Carpeta temporal oculta dentro de `dest` (mismo disco, así el `rename` final es atómico).
@@ -140,8 +196,10 @@ impl Run<'_> {
         if !dm.is_dir() {
             return Err(Fail::Err(dest.into(), nido_core::FsError::NotADirectory(dest.into())));
         }
-        self.set_totals(1, None);
+        // El progreso es cuánto lleva leído el programa del archivo comprimido.
+        self.set_totals(1, Some(am.len()));
         let archive = std::path::absolute(archive).map_err(|e| io_fail(&e, archive))?;
+        let archive = fs::canonicalize(&archive).unwrap_or(archive);
         let name = archive.file_name().unwrap_or_default().to_owned();
         let lower = name.as_bytes().to_ascii_lowercase();
         let stem = names::archive_stem(&archive);
@@ -169,7 +227,10 @@ impl Run<'_> {
                 "No hay con qué extraer: instala libarchive (bsdtar), o tar, unzip o 7zip.".to_string(),
             ));
         };
-        self.run_tool(&prog, &args, in_tmp.then_some(tmp.0.as_path()))?;
+        self.run_tool_watching(&prog, &args, in_tmp.then_some(tmp.0.as_path()), Some(&archive))?;
+        // Leído entero (un programa que salta el final, como el índice de un zip, no llega).
+        let rest = am.len().saturating_sub(self.view.done_bytes);
+        self.add_bytes(rest);
 
         let mut items: Vec<_> = fs::read_dir(&tmp.0).map_err(|e| io_fail(&e, &tmp.0))?.flatten().collect();
         if items.is_empty() {
@@ -393,5 +454,27 @@ mod tests {
         assert_eq!(arg(Path::new("@lista")), OsString::from("./@lista"));
         assert_eq!(arg(Path::new("/a/@b")), OsString::from("/a/@b"));
         assert_eq!(arg(Path::new("normal")), OsString::from("normal"));
+    }
+}
+
+#[cfg(test)]
+mod progreso {
+    use super::read_position;
+    use std::io::{Read, Seek, SeekFrom};
+
+    #[test]
+    fn lee_la_posicion_de_un_archivo_abierto() {
+        let p = std::env::temp_dir().join(format!("nido-pos-{}", std::process::id()));
+        std::fs::write(&p, vec![7u8; 10_000]).unwrap();
+        let p = std::fs::canonicalize(&p).unwrap();
+        let mut f = std::fs::File::open(&p).unwrap();
+        let mut b = [0u8; 1234];
+        f.read_exact(&mut b).unwrap();
+        assert_eq!(read_position(std::process::id(), &p), Some(1234));
+        f.seek(SeekFrom::Start(8000)).unwrap();
+        assert_eq!(read_position(std::process::id(), &p), Some(8000));
+        drop(f);
+        assert_eq!(read_position(std::process::id(), &p), None);
+        let _ = std::fs::remove_file(&p);
     }
 }
