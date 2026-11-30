@@ -313,7 +313,7 @@ mouse.
 |---|---|---|---|
 | `sidebar` | booleano | `true` | mostrar la barra lateral |
 | `sidebar_width` | número > 0 | `200.0` | ancho de la barra lateral (se limita a 120…480) |
-| `info_panel` | booleano | `false` | panel de información |
+| `info_panel` | booleano | `false` | sin efecto (los detalles están en la vista previa, F11); se acepta por compatibilidad |
 | `preview_panel` | booleano | `false` | panel de vista previa |
 | `preview_width` | número > 0 | `320.0` | ancho del panel de vista previa (se limita a 160…900) |
 | `pathbar` | `"crumbs"` \| `"text"` | `"crumbs"` | barra de ruta: migas clicables, o siempre un campo de texto |
@@ -597,7 +597,6 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `view.toggle_folders_first` | carpetas primero, sí o no | |
 | `view.toggle_sidebar` | mostrar u ocultar la barra lateral | |
 | `view.toggle_preview` | mostrar u ocultar el panel de vista previa | |
-| `view.toggle_info` | mostrar u ocultar el panel de información | |
 | `view.filter` | filtrar el listado por nombre | `text` (obligatorio) |
 | `view.scroll` | desplazar la vista | `dy` (número, obligatorio) |
 | `view.column_width` | cambiar el ancho de una columna de la lista | `column` (id), `width` (≥ 0; `0` = flexible) |

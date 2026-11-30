@@ -242,9 +242,6 @@ action = "view.toggle_sidebar"
 [[bind]]
 keys = "f11"
 action = "view.toggle_preview"
-[[bind]]
-keys = "ctrl+shift+i"
-action = "view.toggle_info"
 
 # ---- pestañas
 [[bind]]

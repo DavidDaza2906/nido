@@ -53,6 +53,73 @@ pub fn current_entry(state: &State, window: WindowId) -> Option<&Entry> {
     pane.listing.by_id(pane.cursor?)
 }
 
+/// Alto mínimo del panel para mostrar los detalles debajo de la vista previa.
+const DETAILS_MIN_PANEL_H: f32 = 320.0;
+
+/// `1234567` → `"1.234.567"`.
+fn grouped(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `0o754` → `"rwxr-xr--"`.
+fn perms(mode: u32) -> String {
+    (0..9)
+        .map(|i| {
+            let bit = 1 << (8 - i);
+            if mode & bit == 0 { '-' } else { ['r', 'w', 'x'][i % 3] }
+        })
+        .collect()
+}
+
+/// Los detalles que se muestran bajo la vista previa: del elemento con el cursor y, si hay
+/// varios seleccionados, cuántos son y cuánto suman.
+pub fn details(state: &State, window: WindowId) -> Vec<(String, String)> {
+    let Some(w) = state.window(window) else { return vec![] };
+    let pane = w.pane();
+    let Some(e) = current_entry(state, window) else { return vec![] };
+    let mut rows = vec![("Tipo".to_owned(), crate::list::kind_cell(e))];
+    if !e.is_dir_like()
+        && let Some(sz) = e.size
+    {
+        let exact = if sz >= 1024 { format!(" ({} bytes)", grouped(sz)) } else { String::new() };
+        rows.push(("Tamaño".into(), format!("{}{exact}", crate::sidebar::human_size(sz))));
+    }
+    if let Some(t) = e.mtime {
+        rows.push(("Modificado".into(), format_time(t)));
+    }
+    if let EntryKind::Symlink { target, .. } = &e.kind {
+        rows.push(("Enlace a".into(), target.display().to_string()));
+    }
+    if e.mode != 0 {
+        rows.push(("Permisos".into(), perms(e.mode)));
+    }
+    if let Some(dir) = e.path.parent() {
+        rows.push(("Ubicación".into(), dir.display().to_string()));
+    }
+    let sel = &pane.selection.ids;
+    if sel.len() > 1 {
+        let (mut n, mut bytes) = (0usize, 0u64);
+        for id in sel {
+            if let Some(x) = pane.listing.by_id(*id) {
+                n += 1;
+                if !x.is_dir_like() {
+                    bytes += x.size.unwrap_or(0);
+                }
+            }
+        }
+        rows.push(("Selección".into(), format!("{n} elementos · {}", crate::sidebar::human_size(bytes))));
+    }
+    rows
+}
+
 /// El destino del preview de `window` (ver [`current_entry`]).
 pub fn target(state: &State, window: WindowId) -> Option<Target> {
     let e = current_entry(state, window)?;
@@ -161,6 +228,12 @@ impl PreviewPane {
         let l = cx.text.layout(&name, &st, Some(w), s);
         canvas.text(&l, Point::new(b.x + pad, b.y + pad), k.fg);
         let mut y = b.y + pad + l.size.h + 2.0;
+        if b.h >= DETAILS_MIN_PANEL_H {
+            // Tipo, tamaño y fecha ya van en los detalles de abajo.
+            y += pad * 0.5;
+            canvas.fill_rect(Rect::new(b.x + pad, y, w, 1.0), k.border);
+            return y + 1.0 + pad * 0.5;
+        }
         let mut info = crate::list::kind_cell(e);
         if !e.is_dir_like()
             && let Some(sz) = e.size
@@ -327,6 +400,38 @@ impl PreviewPane {
         canvas.clip_pop();
     }
 
+    fn details_layout(&self, cx: &mut Cx, rows: &[(String, String)], w: f32, s: f32) -> Vec<(f32, f32)> {
+        let size = cx.theme.font.size_small;
+        let kw = (w * 0.34).min(96.0);
+        let st = wrapped(size, Weight::REGULAR, 2);
+        rows.iter()
+            .map(|(_, v)| {
+                let h = cx.text.layout(v, &st, Some((w - kw - 8.0).max(10.0)), s).size.h.max(size * 1.4) + 4.0;
+                (kw, h)
+            })
+            .collect()
+    }
+
+    fn details_height(&self, cx: &mut Cx, rows: &[(String, String)], w: f32, s: f32) -> f32 {
+        self.details_layout(cx, rows, w, s).iter().map(|(_, h)| h).sum()
+    }
+
+    fn paint_details(&self, canvas: &mut Canvas, r: Rect, cx: &mut Cx, rows: &[(String, String)]) {
+        let s = canvas.scale();
+        let size = cx.theme.font.size_small;
+        let (fg, dim) = (cx.theme.colors.fg, cx.theme.colors.fg_dim);
+        let key_st = TextStyle { overflow: Overflow::EllipsisEnd, ..text_style(size, Weight::REGULAR) };
+        let val_st = wrapped(size, Weight::REGULAR, 2);
+        let mut y = r.y;
+        for ((k, v), (kw, h)) in rows.iter().zip(self.details_layout(cx, rows, r.w, s)) {
+            let kl = cx.text.layout(k, &key_st, Some(kw), s);
+            canvas.text(&kl, Point::new(r.x, y), dim);
+            let vl = cx.text.layout(v, &val_st, Some((r.w - kw - 8.0).max(10.0)), s);
+            canvas.text(&vl, Point::new(r.x + kw + 8.0, y), fg);
+            y += h;
+        }
+    }
+
     fn paint_table(&self, canvas: &mut Canvas, body: Rect, cx: &mut Cx, rows: &[(String, String)]) -> f32 {
         let k = &cx.theme.colors;
         let s = canvas.scale();
@@ -432,7 +537,17 @@ impl Widget for PreviewPane {
             self.parsed = None;
         }
         let top = self.paint_header(canvas, b, e, cx);
-        let body = Rect::new(b.x + pad, top, (b.w - 2.0 * pad).max(1.0), (b.bottom() - top - pad).max(1.0));
+        // Los detalles, fijos abajo; la vista previa ocupa lo que queda arriba.
+        let mut bottom = b.bottom() - pad;
+        if b.h >= DETAILS_MIN_PANEL_H {
+            let rows = details(cx.state, cx.window);
+            let h = self.details_height(cx, &rows, b.w - 2.0 * pad, canvas.scale());
+            let y = bottom - h;
+            canvas.fill_rect(Rect::new(b.x + pad, y - pad * 0.5, b.w - 2.0 * pad, 1.0), theme.colors.border);
+            self.paint_details(canvas, Rect::new(b.x + pad, y, b.w - 2.0 * pad, h), cx, &rows);
+            bottom = y - pad;
+        }
+        let body = Rect::new(b.x + pad, top, (b.w - 2.0 * pad).max(1.0), (bottom - top).max(1.0));
         let k = &theme.colors;
         let mut total = 0.0;
         match cx.previews.get(&e.path) {

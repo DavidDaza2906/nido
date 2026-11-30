@@ -99,7 +99,6 @@ buscan por nombre.
 | `ctrl+equal` | `view.zoom_in` | acercar (`ctrl+minus` aleja, `ctrl+0` restablece; también `ctrl` y la rueda) |
 | `f9` | `view.toggle_sidebar` | barra lateral |
 | `f11` | `view.toggle_preview` | panel de vista previa |
-| `ctrl+shift+i` | `view.toggle_info` | panel de información |
 | `ctrl+t` | `tab.new` | pestaña nueva |
 | `ctrl+w` | `tab.close` | cerrar la pestaña |
 | `ctrl+tab` | `tab.next` | pestaña siguiente (`ctrl+shift+tab` la anterior) |

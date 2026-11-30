@@ -24,7 +24,6 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act("view.toggle_folders_first", "Carpetas primero", "folder", folders_first));
     r.replace(act("view.toggle_sidebar", "Barra lateral", "view-sidetree", toggle_sidebar));
     r.replace(act("view.toggle_preview", "Panel de vista previa", "view-preview", toggle_preview));
-    r.replace(act("view.toggle_info", "Panel de información", "dialog-information", toggle_info));
     r.replace(act("view.filter", "Filtrar por nombre", "view-filter", filter).hidden_from_palette());
     r.replace(act("view.scroll", "Desplazar", "", scroll).hidden_from_palette());
     r.replace(act("view.column_width", "Ancho de columna", "", column_width).hidden_from_palette());
@@ -212,11 +211,6 @@ fn toggle_sidebar(ctx: &mut Ctx, _args: &ActionArgs) -> R {
 
 fn toggle_preview(ctx: &mut Ctx, _args: &ActionArgs) -> R {
     ctx.state.layout.preview_panel = !ctx.state.layout.preview_panel;
-    Ok(())
-}
-
-fn toggle_info(ctx: &mut Ctx, _args: &ActionArgs) -> R {
-    ctx.state.layout.info_panel = !ctx.state.layout.info_panel;
     Ok(())
 }
 
@@ -472,14 +466,11 @@ mod tests {
     #[test]
     fn paneles_laterales() {
         let mut f = fx();
-        let (sb, pv, inf) =
-            (f.s.window(f.win).unwrap().sidebar.visible, f.s.layout.preview_panel, f.s.layout.info_panel);
+        let (sb, pv) = (f.s.window(f.win).unwrap().sidebar.visible, f.s.layout.preview_panel);
         f.ok("view.toggle_sidebar", none());
         f.ok("view.toggle_preview", none());
-        f.ok("view.toggle_info", none());
         assert_eq!(f.s.window(f.win).unwrap().sidebar.visible, !sb);
         assert_eq!(f.s.layout.preview_panel, !pv);
-        assert_eq!(f.s.layout.info_panel, !inf);
         f.ok("view.toggle_sidebar", none());
         assert_eq!(f.s.window(f.win).unwrap().sidebar.visible, sb);
     }
