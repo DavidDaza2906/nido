@@ -279,6 +279,7 @@ impl App {
             thumbs,
             previews,
         );
+        res.icons.set_folder_tint(folder_tint(&loaded.config, &loaded.theme));
 
         // Plugins: solo si existe la carpeta (LuaJIT no se carga si no hay nada que correr).
         if opts.plugins
@@ -881,6 +882,7 @@ impl App {
         self.state.config = l.config.clone();
         self.state.layout = l.layout.clone();
         self.res.theme = l.theme.clone();
+        self.res.icons.set_folder_tint(folder_tint(&l.config, &l.theme));
         self.res.menus = l.menus.clone();
         let plugins = self.res.plugins.host.as_ref().map(|h| h.keybinds()).unwrap_or_default();
         self.res.keymap = l.keymap.combined(plugins);
@@ -1389,6 +1391,12 @@ fn title_of(w: &Window) -> String {
 /// `$HOME`, o `/` si no está.
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// El color de las carpetas: el acento del tema, si está activado.
+fn folder_tint(c: &nido_core::config::Config, t: &nido_theme::Theme) -> Option<[u8; 3]> {
+    let a = t.colors.accent;
+    c.general.folder_color.then_some([a.r, a.g, a.b])
 }
 
 #[cfg(test)]

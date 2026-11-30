@@ -56,6 +56,7 @@ comentado** (no pisa los que ya existan); se descomenta solo lo que se quiere ca
 | `drag_other_fs` | `"move"` \| `"copy"` \| `"ask"` | `"copy"` | lo mismo hacia **otro disco** |
 | `language` | texto | `""` | idioma de la interfaz (`es`, `en`); vacío = el del sistema. **Reservada: por ahora no tiene efecto**, la interfaz está solo en español |
 | `zoxide` | bool | `true` | si `zoxide` está instalado: en la barra de ruta, una palabra sin `/` sugiere las carpetas que recuerda (`nido` → `~/nido`) y Enter va a la primera, como `z nido`; cada carpeta que abres en nido se le avisa (`zoxide add`), así `cd` en la terminal también la conoce |
+| `folder_color` | bool | `true` | teñir los iconos de carpeta con el color `accent` del tema; con la plantilla de matugen, las carpetas cambian de color con el fondo de pantalla |
 
 ### `[general.sort]`
 

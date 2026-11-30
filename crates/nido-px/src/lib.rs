@@ -198,6 +198,11 @@ impl Icons {
         self.inner.get(name, size_px)
     }
 
+    /// Tiñe los iconos de carpeta con este color (el del tema), o los deja como vienen (`None`).
+    pub fn set_folder_tint(&mut self, rgb: Option<[u8; 3]>) {
+        self.inner.set_folder_tint(rgb);
+    }
+
     /// El icono de un MIME (`image/png` → `image-png` → `image-x-generic`).
     pub fn for_mime(&mut self, mime: &str, size_px: u32) -> Option<SharedImage> {
         self.inner.for_mime(mime, size_px)

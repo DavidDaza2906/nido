@@ -431,6 +431,87 @@ pub(crate) struct IconsInner {
     cache: HashMap<(Box<str>, u32), (Option<SharedImage>, u64)>,
     tick: u64,
     limit: usize,
+    /// Color con que se tiñen las carpetas (el del tema), o `None` para dejarlas como vienen.
+    folder_tint: Option<[u8; 3]>,
+}
+
+/// Si la clave de la caché es un icono de carpeta (`folder`, `folder-download`, el MIME).
+fn is_folder_key(k: &str) -> bool {
+    k == "mime:inode/directory" || k.starts_with("folder")
+}
+
+fn rgb_to_hsl(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (mx + mn) / 2.0;
+    if mx - mn < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = mx - mn;
+    let s = if l > 0.5 { d / (2.0 - mx - mn) } else { d / (mx + mn) };
+    let h = if mx == r {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if mx == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h / 6.0, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
+    if s <= 0.0 {
+        return (l, l, l);
+    }
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let f = |mut t: f32| {
+        t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    (f(h + 1.0 / 3.0), f(h), f(h - 1.0 / 3.0))
+}
+
+/// Tiñe un icono de carpeta con `tint`: las partes de color toman el tono del tema y se corren
+/// en saturación y luz lo mismo que su color medio (las sombras y brillos se conservan); lo
+/// gris o blanco (los símbolos de Descargas, Música…) queda igual.
+pub(crate) fn tint(img: &nido_core::image::Rgba, tint: [u8; 3]) -> Option<nido_core::image::Rgba> {
+    let (th, ts, tl) = rgb_to_hsl(tint[0] as f32 / 255.0, tint[1] as f32 / 255.0, tint[2] as f32 / 255.0);
+    let (mut ss, mut sl, mut n) = (0.0f32, 0.0f32, 0.0f32);
+    for p in img.data.chunks_exact(4) {
+        let a = p[3] as f32 / 255.0;
+        let (_, s, l) = rgb_to_hsl(p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0);
+        if s > 0.25 && a > 0.5 {
+            ss += s * a;
+            sl += l * a;
+            n += a;
+        }
+    }
+    if n < 1.0 {
+        return None;
+    }
+    let (rs, rl) = (ss / n, sl / n);
+    let mut data = img.data.clone();
+    for p in data.chunks_exact_mut(4) {
+        let (_, s, l) = rgb_to_hsl(p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0);
+        if s <= 0.2 {
+            continue;
+        }
+        let ns = (s * ts / rs.max(0.01)).clamp(0.0, 1.0);
+        let nl = (l + tl - rl).clamp(0.0, 1.0);
+        let (r, g, b) = hsl_to_rgb(th, ns, nl);
+        p[0] = (r * 255.0).round() as u8;
+        p[1] = (g * 255.0).round() as u8;
+        p[2] = (b * 255.0).round() as u8;
+    }
+    nido_core::image::Rgba::new(img.width, img.height, data)
 }
 
 const EXTS: &[&str] = if cfg!(feature = "svg") { &["png", "svg"] } else { &["png"] };
@@ -446,11 +527,28 @@ impl IconsInner {
             .spawn(move || build_chain(&t, &s))
             .map_err(|e| log::debug!("nido-px: sin hilo para el tema de iconos: {e}"))
             .ok();
-        IconsInner { theme, search, chain: None, pending, cache: HashMap::new(), tick: 0, limit: DEFAULT_LIMIT }
+        IconsInner {
+            theme,
+            search,
+            chain: None,
+            pending,
+            cache: HashMap::new(),
+            tick: 0,
+            limit: DEFAULT_LIMIT,
+            folder_tint: None,
+        }
     }
 
     pub fn theme_name(&self) -> &str {
         &self.theme
+    }
+
+    /// Cambia el color de las carpetas: suelta de la caché las ya teñidas.
+    pub fn set_folder_tint(&mut self, c: Option<[u8; 3]>) {
+        if self.folder_tint != c {
+            self.folder_tint = c;
+            self.cache.retain(|(k, _), _| !is_folder_key(k));
+        }
     }
 
     /// La cadena de temas (la del hilo, o leída ahora si el hilo no está o falló).
@@ -545,7 +643,13 @@ impl IconsInner {
             e.1 = tick;
             return e.0.clone();
         }
-        let img = fetch(self);
+        let mut img = fetch(self);
+        if let (Some(t), Some(i)) = (self.folder_tint, &img)
+            && is_folder_key(key)
+            && let Some(x) = tint(i, t)
+        {
+            img = Some(Arc::new(x));
+        }
         if self.cache.len() >= self.limit {
             let mut ticks: Vec<u64> = self.cache.values().map(|e| e.1).collect();
             ticks.sort_unstable();
@@ -787,5 +891,24 @@ mod tests {
         let t = "[Settings]\ngtk-icon-theme-name=Papirus-Dark\n[Otro]\nx=1\n";
         assert_eq!(ini_value(t, "Settings", "gtk-icon-theme-name").as_deref(), Some("Papirus-Dark"));
         assert_eq!(ini_value(t, "Otro", "gtk-icon-theme-name"), None);
+    }
+}
+
+#[cfg(test)]
+mod tinte {
+    use super::tint;
+    use nido_core::image::Rgba;
+
+    #[test]
+    fn la_carpeta_toma_el_tono_y_lo_blanco_queda() {
+        // Dos azules (frente y fondo de la carpeta) y un blanco (el símbolo).
+        let img = Rgba::new(3, 1, vec![82, 148, 226, 255, 60, 110, 180, 255, 255, 255, 255, 255]).unwrap();
+        let t = tint(&img, [220, 80, 120]).unwrap();
+        let d = &t.data;
+        assert!(d[0] > d[2] && d[0] > d[1], "el frente queda rosado: {:?}", &d[0..3]);
+        assert!(d[4] < d[0], "el fondo sigue más oscuro que el frente");
+        assert_eq!(&d[8..12], &[255, 255, 255, 255], "el blanco no cambia");
+        // Un icono sin color (gris) no se toca.
+        assert!(tint(&Rgba::new(1, 1, vec![128, 128, 128, 255]).unwrap(), [220, 80, 120]).is_none());
     }
 }
