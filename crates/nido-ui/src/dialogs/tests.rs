@@ -257,9 +257,14 @@ fn rename_many_con_patron_y_vista_previa() {
     let entries: Vec<EntryId> = ["a.jpg", "b.jpg", "c.png"].iter().map(|n| eid(&kit, n)).collect();
     let mut d = dialog_for(&mut kit, &Modal::RenameMany { pane, entries: entries.clone() });
     size_of(&mut d, &mut kit);
-    assert_eq!(d.live_state().preview.len(), 3);
-    assert_eq!(d.live_state().preview[0], ("a.jpg".into(), "a.jpg".into()));
-    // Patrón nuevo.
+    // Vacío: no se puede aceptar todavía.
+    assert!(d.live_state().error.is_some());
+    // Un nombre simple: se numeran solos y conservan su extensión.
+    for c in "viaje".chars() {
+        send(&mut d, &mut kit, typed(&c.to_string()));
+    }
+    assert_eq!(d.live_state().preview[2], ("c.png".into(), "viaje 3.png".into()));
+    // Con marcas, avanzado.
     send(&mut d, &mut kit, key("a", nido_core::input::Mods::CTRL, None));
     for c in "viaje-{n:2}{ext}".chars() {
         send(&mut d, &mut kit, typed(&c.to_string()));
@@ -281,7 +286,7 @@ fn rename_many_rechaza_repetidos() {
     let entries = vec![eid(&kit, "a.jpg"), eid(&kit, "b.jpg")];
     let mut d = dialog_for(&mut kit, &Modal::RenameMany { pane, entries });
     send(&mut d, &mut kit, key("a", nido_core::input::Mods::CTRL, None));
-    for c in "igual".chars() {
+    for c in "igual{ext}".chars() {
         send(&mut d, &mut kit, typed(&c.to_string()));
     }
     assert!(d.live_state().error.as_deref().unwrap().contains("repetido"));
@@ -863,4 +868,14 @@ fn paleta_filtra_y_ejecuta() {
     d.paint(&mut c, Rect::new(24.0, 24.0, s.w, s.h), &mut cx);
     c.finish();
     c.save_png(&shots().join("W3-6-paleta.png")).expect("guardar png");
+}
+
+#[test]
+fn renombrar_varios_simple_como_dolphin() {
+    use super::names::{expand, simple_pattern};
+    let x = |p: &str, n| expand(&simple_pattern(p), "foto.png", false, n);
+    assert_eq!(x("vacaciones", 1), "vacaciones 1.png");
+    assert_eq!(x("viaje-##", 3), "viaje-03.png");
+    assert_eq!(x("# de junio", 2), "2 de junio.png");
+    assert_eq!(x("{name}-{n}{ext}", 4), "foto-4.png");
 }

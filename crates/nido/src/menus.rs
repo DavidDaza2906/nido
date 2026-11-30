@@ -724,6 +724,24 @@ mod tests {
     }
 
     #[test]
+    fn nuevo_carpeta_desde_el_menu_abre_el_dialogo() {
+        let tmp = Tmp::new("nuevo-carpeta");
+        let (mut app, w) = app_with(&tmp, Location::local(tmp.0.join("d")), false, files());
+        menu_at(&mut app, w, ActionArgs::new().with("empty", true));
+        key(&mut app, w, "down");
+        key(&mut app, w, "right");
+        let menus: Vec<u32> = app.popups(w).iter().map(|(k, ..)| *k).collect();
+        key(&mut app, w, "return");
+        // El compositor avisa tarde que cerró los popups del menú: el diálogo sigue abierto.
+        for k in menus {
+            app.on_wl(nido_wl::WlEvent::PopupClosed(SurfaceId::Popup { window: w, key: k }));
+        }
+        app.flush();
+        let ms = app.state.window(w).unwrap().modals.clone();
+        assert!(matches!(&ms[..], [nido_core::state::Modal::NewFolder { .. }]), "{ms:?}");
+    }
+
+    #[test]
     fn carpeta_de_plantillas_xdg() {
         let home = Path::new("/home/u");
         let dirs = "# comentario\nXDG_DESKTOP_DIR=\"$HOME/Escritorio\"\nXDG_TEMPLATES_DIR=\"$HOME/Modelos\"\n";

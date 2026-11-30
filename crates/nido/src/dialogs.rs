@@ -45,7 +45,15 @@ struct Active {
     key: u32,
     dialog: nido_ui::dialogs::Dialog,
     size: Size,
+    /// Cuándo se abrió (`Hx::now_ms`).
+    opened_ms: u32,
+    /// Ya se reabrió una vez por un cierre inmediato (no se insiste más).
+    reopened: bool,
 }
+
+/// Si el compositor cierra el diálogo antes de esto, no fue un clic afuera de la persona (nadie
+/// es tan rápido): p. ej. rechazó el grab porque venía de un clic en un menú. Se vuelve a abrir.
+const DISMISS_GRACE_MS: u32 = 400;
 
 #[derive(Default)]
 pub struct Dialogs {
@@ -102,7 +110,8 @@ impl Dialogs {
             size,
             placement: PopupPlacement::Below,
         });
-        self.active.insert(hx.window, Active { modal, extras, key, dialog, size });
+        self.active
+            .insert(hx.window, Active { modal, extras, key, dialog, size, opened_ms: hx.now_ms, reopened: false });
         out
     }
 
@@ -223,10 +232,18 @@ impl Module for Dialogs {
     fn popup_closed(&mut self, key: u32, _ui: &mut Ui, hx: &mut Hx) -> Response {
         let Some(a) = self.active.get(&hx.window).filter(|a| a.key == key) else { return Response::default() };
         // Un conflicto es una pregunta de un trabajo detenido: no se cancela por un clic perdido.
-        if matches!(a.modal, Modal::Conflict { .. }) {
+        let early = !a.reopened && hx.now_ms.wrapping_sub(a.opened_ms) < DISMISS_GRACE_MS;
+        if early {
+            log::debug!("dialogs: el compositor cerró el diálogo al abrirlo; se reabre");
+        }
+        if early || matches!(a.modal, Modal::Conflict { .. }) {
             let (m, e) = (a.modal.clone(), a.extras.clone());
             self.active.remove(&hx.window);
-            return Response { platform: self.open(hx, m, e), ..Default::default() };
+            let platform = self.open(hx, m, e);
+            if early && let Some(a) = self.active.get_mut(&hx.window) {
+                a.reopened = true;
+            }
+            return Response { platform, ..Default::default() };
         }
         self.active.remove(&hx.window);
         Response { actions: vec![escape()], ..Default::default() }

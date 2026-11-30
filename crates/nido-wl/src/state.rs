@@ -956,6 +956,7 @@ impl WlState {
         {
             popup.xdg_popup().grab(&seat.seat, self.press_serial);
         }
+        log::debug!("nido-wl: popup {sid:?} abierto (grab con serial {})", self.press_serial);
         let k = self.new_key();
         let (viewport, frac) = self.scale_objects(popup.wl_surface(), k);
         popup.wl_surface().commit();
@@ -1477,6 +1478,7 @@ impl PopupHandler for WlState {
 
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
         if let Some(sid) = self.sid_of(popup.wl_surface()) {
+            log::debug!("nido-wl: el compositor cerró el popup {sid:?}");
             self.drop_surfaces(&|s| *s == sid);
             self.out.push(WlEvent::PopupClosed(sid));
         }

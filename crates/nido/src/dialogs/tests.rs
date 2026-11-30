@@ -272,6 +272,13 @@ fn un_clic_fuera_cancela_salvo_en_un_conflicto() {
     let (mut app, _rx, w) = abrir(&d.0);
     dispatch(&mut app, w, "win.help", ActionArgs::new());
     let k = dialog_popups(&app, w)[0];
+    // Cerrado en el mismo instante en que se abrió: no fue la persona (rechazo del grab), se
+    // reabre una vez.
+    app.on_wl(nido_wl::WlEvent::PopupClosed(SurfaceId::Popup { window: w, key: k }));
+    app.flush();
+    assert!(matches!(&modals(&app, w)[..], [Modal::Help]));
+    let k = dialog_popups(&app, w)[0];
+    std::thread::sleep(Duration::from_millis(450));
     // El compositor cierra el popup por un clic fuera: equivale a Escape.
     app.on_wl(nido_wl::WlEvent::PopupClosed(SurfaceId::Popup { window: w, key: k }));
     app.flush();
@@ -442,4 +449,25 @@ fn la_ayuda_trae_los_atajos_reales() {
     dispatch(&mut app, w, "win.help", ActionArgs::new());
     let (_, _, size) = opened(&app)[0];
     assert!(size.h > 300.0, "la ayuda con todos los atajos es alta: {size:?}");
+}
+
+#[test]
+fn f2_con_varios_renombra_todos() {
+    let d = Dir::new("rename-many");
+    let (mut app, _rx, w) = abrir(&d.0);
+    let a = entry_id(&app, w, "foto.png");
+    let b = entry_id(&app, w, "notas.txt");
+    dispatch(&mut app, w, "sel.set", ActionArgs::new().with("entry", a as i64));
+    dispatch(&mut app, w, "sel.toggle", ActionArgs::new().with("entry", b as i64));
+    key(&mut app, w, "f2", Mods::NONE, None);
+    app.flush();
+    assert!(matches!(&modals(&app, w)[..], [Modal::RenameMany { .. }]), "{:?}", modals(&app, w));
+    shot_with_popup(&mut app, w, "ventana-rename-many");
+    typed(&mut app, w, "viaje");
+    app.flush();
+    key(&mut app, w, "return", Mods::NONE, None);
+    let r = routed(&mut app);
+    let jobs: Vec<&JobSpec> =
+        r.iter().filter_map(|c| if let Command::Job { spec, .. } = c { Some(spec) } else { None }).collect();
+    assert_eq!(jobs.len(), 1, "{r:?} modales {:?}", modals(&app, w));
 }

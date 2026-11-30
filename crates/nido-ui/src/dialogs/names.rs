@@ -111,6 +111,43 @@ pub fn expand(pattern: &str, name: &str, is_dir: bool, n: u64) -> String {
     out
 }
 
+/// Lo que se escribe en "Renombrar varios", a un patrón de [`expand`]. Con marcas (`{…}`)
+/// se usa tal cual. Si no, como en Dolphin: cada `#` seguido marca dónde va el número (`##` =
+/// `01`), sin `#` el número va al final (`vacaciones 1`), y se conserva la extensión.
+pub fn simple_pattern(p: &str) -> String {
+    if p.contains('{') {
+        return p.to_string();
+    }
+    let mut out = String::with_capacity(p.len() + 12);
+    let mut hashes = 0usize;
+    let mut numbered = false;
+    let flush = |out: &mut String, h: &mut usize, numbered: &mut bool| {
+        if *h > 0 {
+            if *h == 1 {
+                out.push_str("{n}")
+            } else {
+                out.push_str(&format!("{{n:{h}}}"))
+            }
+            *numbered = true;
+            *h = 0;
+        }
+    };
+    for c in p.chars() {
+        if c == '#' {
+            hashes += 1;
+        } else {
+            flush(&mut out, &mut hashes, &mut numbered);
+            out.push(c);
+        }
+    }
+    flush(&mut out, &mut hashes, &mut numbered);
+    if !numbered {
+        out.push_str(" {n}");
+    }
+    out.push_str("{ext}");
+    out
+}
+
 /// `1 elemento` / `3 elementos`.
 pub fn count_label(n: usize) -> String {
     if n == 1 { "1 elemento".into() } else { format!("{n} elementos") }

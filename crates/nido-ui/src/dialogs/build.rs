@@ -159,18 +159,22 @@ fn rename_many(cx: &Cx, pane: PaneId, entries: &[EntryId]) -> Dialog {
     let n = items.len();
     let olds: Vec<String> = items.iter().map(|(n, _)| n.clone()).collect();
     let compute = std::rc::Rc::new(move |v: &Values| -> Result<Vec<String>, String> {
+        if v.fields[0].trim().is_empty() {
+            return Err(String::new());
+        }
         let start: u64 = v.fields[1].trim().parse().map_err(|_| "El número inicial no es válido".to_string())?;
+        let pattern = names::simple_pattern(&v.fields[0]);
         Ok(items
             .iter()
             .enumerate()
-            .map(|(i, (name, is_dir))| names::expand(&v.fields[0], name, *is_dir, start + i as u64))
+            .map(|(i, (name, is_dir))| names::expand(&pattern, name, *is_dir, start + i as u64))
             .collect())
     });
     let c1 = compute.clone();
     Dialog::new("Renombrar varios")
         .width(500.0)
         .text(format!("Renombrar {}", names::count_label(n)), Tone::Dim)
-        .field("Patrón", "{name}{ext}", "")
+        .field("Nombre nuevo", "", "vacaciones")
         .field("Empezar a contar en", "1", "")
         .live(n.min(6), move |v: &Values, cx: &Cx| {
             let mut l = Live::default();
@@ -203,11 +207,9 @@ fn rename_many(cx: &Cx, pane: PaneId, entries: &[EntryId]) -> Dialog {
                     }
                 }
             }
-            l.note = Some(if olds.len() > 6 {
-                format!("… y {} más. Marcas: {{name}} {{ext}} {{n}} {{n:3}}", olds.len() - 6)
-            } else {
-                "Marcas: {name} {ext} {n} {n:3}".into()
-            });
+            const HINT: &str = "Se numeran solos y conservan su extensión. # marca dónde va el número (## = 01). \
+                                Avanzado: {name} {ext} {n}";
+            l.note = Some(if olds.len() > 6 { format!("… y {} más. {HINT}", olds.len() - 6) } else { HINT.into() });
             l
         })
         .button(
