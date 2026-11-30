@@ -462,6 +462,8 @@ pub enum Modal {
     },
     /// La ayuda de atajos (`win.help`).
     Help,
+    /// La paleta de comandos: buscar una acción por su nombre y ejecutarla.
+    Palette,
 }
 
 /// Dónde se abrió un menú contextual.

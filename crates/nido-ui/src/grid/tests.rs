@@ -763,3 +763,60 @@ fn carpetas_con_fotos_apiladas() {
     frame(&mut g, &mut env, &s, &mut cv, b);
     assert!(env.thumbs.folder_asks.borrow().is_empty());
 }
+
+#[test]
+fn lo_cortado_se_ve_atenuado() {
+    let (mut s, pid) = state_with(12, 2);
+    let mut env = Env::new();
+    let b = Rect::new(0.0, 0.0, 720.0, 300.0);
+    let mut g = ready(&mut env, &s, pid, b);
+    let mut cv = Canvas::new(Backend::Vello, 720, 300, 1.0);
+    frame(&mut g, &mut env, &s, &mut cv, b);
+    let antes = cv.pixels().to_vec();
+    let i = g.order[1];
+    let path = s.pane(pid).unwrap().listing.entries[i as usize].path.clone();
+    s.clipboard.set_files(vec![path], nido_core::state::ClipMode::Cut);
+    frame(&mut g, &mut env, &s, &mut cv, b);
+    let celda = g.geometry().unwrap().cell(1);
+    let w = 720usize;
+    let cambio = |y0: f32, y1: f32, x0: f32, x1: f32| {
+        (y0 as usize..y1 as usize)
+            .flat_map(|y| (x0 as usize..x1 as usize).map(move |x| (y * w + x) * 4))
+            .filter(|&k| antes[k..k + 4] != cv.pixels()[k..k + 4])
+            .count()
+    };
+    assert!(cambio(celda.y, celda.bottom(), celda.x, celda.right()) > 200, "la celda cortada cambia");
+    let otra = g.geometry().unwrap().cell(3);
+    assert_eq!(cambio(otra.y, otra.bottom(), otra.x, otra.right()), 0, "las demás no");
+}
+
+#[test]
+fn arrastrar_la_barra_desplaza() {
+    let (s, pid) = state_with(2000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let mut cv = Canvas::new(Backend::Vello, 1000, 600, 1.0);
+    frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
+    let ev = |kind, y: f32| UiEvent::Pointer { kind, pos: Point::new(995.0, y), mods: Mods::NONE, time_ms: 0 };
+    let dy = |r: &Response| r.actions.first().and_then(|a| a.1.float("dy")).unwrap_or(0.0);
+    // Agarrar la barra (arriba) no salta; arrastrarla hasta abajo lleva al final.
+    let r = g.event(&ev(PointerKind::Down(nido_core::input::Button::Left), 10.0), BOUNDS, &mut env.cx(&s));
+    assert!(r.consumed && dy(&r).abs() < 1.0, "{r:?}");
+    let r = g.event(&ev(PointerKind::Move, 2000.0), BOUNDS, &mut env.cx(&s));
+    let max = g.geometry().unwrap().max_scroll(BOUNDS.h) as f64;
+    assert!((dy(&r) - max).abs() < 1.0, "{} vs {max}", dy(&r));
+    let r = g.event(&ev(PointerKind::Up(nido_core::input::Button::Left), 2000.0), BOUNDS, &mut env.cx(&s));
+    assert!(r.consumed && r.actions.is_empty());
+    // Un clic a mitad del recorrido salta hacia ahí.
+    let r = g.event(&ev(PointerKind::Down(nido_core::input::Button::Left), 300.0), BOUNDS, &mut env.cx(&s));
+    assert!((dy(&r) - max / 2.0).abs() < max * 0.05, "{} de {max}", dy(&r));
+    // Lejos de la barra, los clics siguen siendo de la selección.
+    let lejos = UiEvent::Pointer {
+        kind: PointerKind::Down(nido_core::input::Button::Left),
+        pos: Point::new(300.0, 300.0),
+        mods: Mods::NONE,
+        time_ms: 0,
+    };
+    g.event(&ev(PointerKind::Up(nido_core::input::Button::Left), 300.0), BOUNDS, &mut env.cx(&s));
+    assert!(!g.event(&lejos, BOUNDS, &mut env.cx(&s)).consumed);
+}

@@ -236,6 +236,23 @@ pub struct Dialog {
     last_click: Option<(u32, usize)>,
     /// Hay un `live` por calcular con el primer `Cx`.
     live_dirty: bool,
+    /// La lista se filtra con lo escrito en un campo ([`Dialog::filter_list`]).
+    filter: Option<ListFilter>,
+}
+
+/// Lista filtrada por un campo: todas las filas, las que se muestran y el texto con que se
+/// filtró por última vez.
+struct ListFilter {
+    field: usize,
+    all: Vec<ListItem>,
+    shown: Vec<usize>,
+    last: String,
+}
+
+/// Si `item` pasa el filtro `q` (todas sus palabras, sin importar mayúsculas).
+fn matches_filter(item: &ListItem, q: &str) -> bool {
+    let hay = format!("{} {}", item.label, item.detail.as_deref().unwrap_or("")).to_lowercase();
+    q.to_lowercase().split_whitespace().all(|w| hay.contains(w))
 }
 
 impl Dialog {
@@ -250,6 +267,7 @@ impl Dialog {
             item: 0,
             buttons: vec![],
             live: None,
+            filter: None,
             live_now: Live::default(),
             order: vec![],
             focus: 0,
@@ -324,6 +342,40 @@ impl Dialog {
         self.item = selected.min(items.len().saturating_sub(1));
         self.blocks.push(Block::List { items, visible: visible.max(1), empty: empty.to_string() });
         self
+    }
+
+    /// Filtra la lista con lo que se escribe en el campo `field` (las flechas, escribiendo,
+    /// mueven la fila elegida). `Values::item` sigue siendo el índice en la lista completa
+    /// (`usize::MAX` si no queda ninguna).
+    pub fn filter_list(mut self, field: usize) -> Self {
+        let all =
+            self.blocks.iter().find_map(|b| if let Block::List { items, .. } = b { Some(items.clone()) } else { None });
+        if let Some(all) = all {
+            self.filter = Some(ListFilter { field, shown: (0..all.len()).collect(), all, last: String::new() });
+        }
+        self
+    }
+
+    fn apply_filter(&mut self) {
+        let Some(f) = &mut self.filter else { return };
+        let q = match self.fields.get(f.field).map(|x| &x.input) {
+            Some(Input::Text(t)) => t.text().to_string(),
+            _ => return,
+        };
+        if q == f.last {
+            return;
+        }
+        f.shown = (0..f.all.len()).filter(|&i| matches_filter(&f.all[i], &q)).collect();
+        let items: Vec<ListItem> = f.shown.iter().map(|&i| f.all[i].clone()).collect();
+        f.last = q;
+        for b in &mut self.blocks {
+            if let Block::List { items: it, .. } = b {
+                *it = items;
+                break;
+            }
+        }
+        self.item = 0;
+        self.list_scroll = 0;
     }
 
     pub fn sections(mut self, s: Vec<Section>) -> Self {
@@ -415,7 +467,10 @@ impl Dialog {
                 .collect(),
             checks: self.checks.iter().map(|c| c.1).collect(),
             choice: self.choice,
-            item: self.item,
+            item: match &self.filter {
+                Some(f) => f.shown.get(self.item).copied().unwrap_or(usize::MAX),
+                None => self.item,
+            },
         }
     }
 
@@ -427,6 +482,7 @@ impl Dialog {
     /// Recalcula el mensaje y la vista previa con lo que hay escrito.
     pub fn refresh(&mut self, cx: &Cx) {
         self.live_dirty = false;
+        self.apply_filter();
         if let Some(f) = &self.live {
             self.live_now = f(&self.values(), cx);
         }
@@ -746,6 +802,20 @@ impl Dialog {
         let focus = self.focused();
         // Los campos primero: escriben casi todo.
         if let Some(Focus::Field(i)) = focus {
+            // El campo que filtra la lista: las flechas mueven la fila elegida.
+            if self.filter.as_ref().is_some_and(|f| f.field == i)
+                && matches!(k, "up" | "down" | "page_up" | "page_down")
+            {
+                let (cur, vis) = (self.item, self.list_visible());
+                let to = match k {
+                    "up" => cur.saturating_sub(1),
+                    "down" => cur + 1,
+                    "page_up" => cur.saturating_sub(vis),
+                    _ => cur + vis,
+                };
+                self.select_item(to, cx);
+                return Response::repaint(bounds);
+            }
             if matches!(k, "return" | "kp_enter") {
                 let edited = self.values().fields.get(i).is_some_and(|t| *t != self.fields[i].initial);
                 if edited && let Some(b) = self.buttons.iter().position(|b| b.role == Role::Edited) {

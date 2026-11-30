@@ -81,7 +81,7 @@ fn perms(mode: u32) -> String {
 
 /// Los detalles que se muestran bajo la vista previa: del elemento con el cursor y, si hay
 /// varios seleccionados, cuántos son y cuánto suman.
-pub fn details(state: &State, window: WindowId) -> Vec<(String, String)> {
+pub fn details(state: &State, window: WindowId, image: Option<(u32, u32)>) -> Vec<(String, String)> {
     let Some(w) = state.window(window) else { return vec![] };
     let pane = w.pane();
     let Some(e) = current_entry(state, window) else { return vec![] };
@@ -91,6 +91,9 @@ pub fn details(state: &State, window: WindowId) -> Vec<(String, String)> {
     {
         let exact = if sz >= 1024 { format!(" ({} bytes)", grouped(sz)) } else { String::new() };
         rows.push(("Tamaño".into(), format!("{}{exact}", crate::sidebar::human_size(sz))));
+    }
+    if let Some((w, h)) = image {
+        rows.push(("Resolución".into(), format!("{w} × {h} px")));
     }
     if let Some(t) = e.mtime {
         rows.push(("Modificado".into(), format_time(t)));
@@ -540,7 +543,7 @@ impl Widget for PreviewPane {
         // Los detalles, fijos abajo; la vista previa ocupa lo que queda arriba.
         let mut bottom = b.bottom() - pad;
         if b.h >= DETAILS_MIN_PANEL_H {
-            let rows = details(cx.state, cx.window);
+            let rows = details(cx.state, cx.window, cx.previews.image_size(&e.path));
             let h = self.details_height(cx, &rows, b.w - 2.0 * pad, canvas.scale());
             let y = bottom - h;
             canvas.fill_rect(Rect::new(b.x + pad, y - pad * 0.5, b.w - 2.0 * pad, 1.0), theme.colors.border);

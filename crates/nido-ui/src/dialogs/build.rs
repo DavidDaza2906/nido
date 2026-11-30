@@ -99,6 +99,7 @@ pub fn build(modal: &Modal, cx: &mut Cx, ex: &Extras) -> Dialog {
         Modal::Compress { pane, paths } => compress(cx, *pane, paths),
         Modal::DropAsk { pane, dest, paths } => drop_ask(*pane, dest, paths),
         Modal::Help => help(cx),
+        Modal::Palette => palette(cx),
     };
     d.done()
 }
@@ -748,6 +749,47 @@ fn group_of(id: &str) -> (usize, String) {
         _ => return (9, "Otros".into()),
     };
     (n, name.into())
+}
+
+/// La paleta de comandos: todas las acciones que se pueden usar ahora, con su atajo. Se
+/// escribe para filtrar, flechas para elegir y Enter para ejecutar.
+fn palette(cx: &Cx) -> Dialog {
+    let none = ActionArgs::new();
+    let q = nido_core::action::Query { state: cx.state, window: cx.window, args: &none };
+    let mut acts: Vec<(ListItem, ActionId)> = cx
+        .actions
+        .list()
+        .into_iter()
+        .filter(|i| i.in_palette && i.id.as_str() != "win.palette" && cx.actions.is_enabled(&i.id, &q))
+        .map(|i| {
+            let keys: Vec<String> = cx
+                .keymap
+                .keys
+                .iter()
+                .filter(|(_, b)| b.action == i.id && b.when == InputContext::List)
+                .map(|(c, _)| chord_label(c))
+                .collect();
+            let detail = (!keys.is_empty()).then(|| keys.join("  ·  "));
+            (ListItem { label: i.title, detail, icon: i.icon }, i.id)
+        })
+        .collect();
+    acts.sort_by_key(|a| a.0.label.to_lowercase());
+    let ids: Vec<ActionId> = acts.iter().map(|a| a.1.clone()).collect();
+    let items: Vec<ListItem> = acts.into_iter().map(|a| a.0).collect();
+    Dialog::new("Paleta de comandos")
+        .width(520.0)
+        .field("", "", "Escribe lo que quieres hacer…")
+        .list(items, 0, 10, "Ninguna acción coincide")
+        .filter_list(0)
+        .live(0, |v, _| Live { error: (v.item == usize::MAX).then(String::new), ..Default::default() })
+        .button(
+            DialogButton::new("Ejecutar", BtnStyle::Primary, Role::Default, move |v| {
+                let Some(id) = ids.get(v.item) else { return vec![] };
+                vec![escape(), (id.clone(), ActionArgs::new())]
+            })
+            .needs_valid(),
+        )
+        .button(DialogButton::close("Cerrar"))
 }
 
 fn help(cx: &Cx) -> Dialog {

@@ -62,6 +62,13 @@ pub struct Previews {
     by_reply: HashMap<ReplyId, PathBuf>,
     /// Si las imágenes se muestran por la caché de miniaturas (si están apagadas, solo metadatos).
     pub images: bool,
+    /// Resolución de las imágenes ya miradas (se lee solo el encabezado del archivo).
+    sizes: RefCell<HashMap<PathBuf, (u32, u32)>>,
+}
+
+/// Rutas de red montadas por gvfs: ahí leer aunque sea el encabezado puede tardar.
+fn is_remote(p: &Path) -> bool {
+    p.to_str().is_some_and(|s| s.contains("/gvfs/"))
 }
 
 fn approx_bytes(c: &PreviewContent) -> usize {
@@ -87,6 +94,7 @@ impl Previews {
             asked: RefCell::new(HashMap::new()),
             by_reply: HashMap::new(),
             images: true,
+            sizes: RefCell::default(),
         }
     }
 
@@ -233,6 +241,16 @@ impl Previews {
     fn builtin(&self, path: &Path, mime: Option<&str>, reply: ReplyId) -> PreviewContent {
         let Some(out) = self.out.clone() else { return PreviewContent::Empty };
         if self.images && mime.is_some_and(|m| m.starts_with("image/")) {
+            // Solo el encabezado: una fracción de milisegundo en un disco local.
+            if !is_remote(path)
+                && let Some(wh) = nido_thumbs::dimensiones(path)
+            {
+                let mut s = self.sizes.borrow_mut();
+                if s.len() >= MAX_PREVIEWS {
+                    s.clear();
+                }
+                s.insert(path.to_path_buf(), wh);
+            }
             return PreviewContent::ImagePath(path.to_path_buf());
         }
         let p = path.to_path_buf();
@@ -251,6 +269,10 @@ impl Previews {
 impl PreviewSource for Previews {
     fn get(&self, path: &Path) -> Option<PreviewContent> {
         self.got.get(path).map(|c| c.content.clone())
+    }
+
+    fn image_size(&self, path: &Path) -> Option<(u32, u32)> {
+        self.sizes.borrow().get(path).copied()
     }
 
     fn want(&self, path: &Path, mime: Option<&str>, width: u32, height: u32) {

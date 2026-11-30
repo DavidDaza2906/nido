@@ -227,6 +227,11 @@ fn bucle(c: &Compartido, cfg: &Config, out: &EventSink) {
     }
 }
 
+/// Ancho y alto de una imagen, leyendo solo su encabezado (no la decodifica).
+pub fn dimensiones(ruta: &Path) -> Option<(u32, u32)> {
+    image::ImageReader::open(ruta).ok()?.with_guessed_format().ok()?.into_dimensions().ok()
+}
+
 /// `$XDG_RUNTIME_DIR` (0700, del usuario), si existe.
 fn runtime_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir())

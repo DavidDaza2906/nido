@@ -426,6 +426,11 @@ pub struct GridView {
     drawn: Vec<(EntryId, SharedImage)>,
     /// Las imágenes de las carpetas cercanas (fotos apiladas): también cuentan como visibles.
     folder_imgs: Vec<std::path::PathBuf>,
+    /// Arrastrando la barra de desplazamiento: distancia del puntero al borde de arriba de la
+    /// barra cuando se agarró.
+    bar_drag: Option<f32>,
+    /// El puntero está sobre la zona de la barra (se dibuja más ancha).
+    bar_hot: bool,
 }
 
 impl GridView {
@@ -458,6 +463,8 @@ impl GridView {
             wants_sent: 0,
             drawn: Vec::new(),
             folder_imgs: Vec::new(),
+            bar_drag: None,
+            bar_hot: false,
         }
     }
 
@@ -835,6 +842,8 @@ impl Widget for GridView {
             (col.selection, col.selection_fg, col.fg, col.hover, col.accent, col.fg_dim);
         let radius = cx.theme.metrics.radius;
         self.drawn.clear();
+        let clip = &state.clipboard;
+        let cutting = clip.mode == nido_core::state::ClipMode::Cut && !clip.paths.is_empty();
         for i in vis.clone() {
             let Some(e) = self.entry(pane, i) else { continue };
             let cell = g.cell(i).translate(bounds.x, bounds.y - scroll);
@@ -852,7 +861,15 @@ impl Widget for GridView {
 
             // Icono o miniatura.
             let ibox = Rect::new(cell.x + (cell.w - g.icon) / 2.0, cell.y + CELL_PAD, g.icon, g.icon);
-            let opacity = if e.hidden { 0.55 } else { 1.0 };
+            // Lo cortado (ctrl+x) se ve atenuado hasta que se pega.
+            let cut = cutting && clip.paths.contains(&e.path);
+            let opacity = if cut {
+                0.45
+            } else if e.hidden {
+                0.55
+            } else {
+                1.0
+            };
             let img = if thumbable(e) { any_thumb(cx, &e.path, thumb) } else { None };
             let img = match img {
                 Some(t) => Some(t),
@@ -884,6 +901,7 @@ impl Widget for GridView {
             let tx = cell.x + (cell.w - text_w) / 2.0;
             let ty = ibox.bottom() + ICON_GAP;
             let c: Color = if selected { sel_fg } else { fg };
+            let c = if cut { cx.theme.dimmed(c) } else { c };
             canvas.text(&t, Point::new(tx, ty), c);
         }
 
@@ -934,7 +952,8 @@ impl Widget for GridView {
             canvas.text(&t, p, dim);
         }
         canvas.clip_pop();
-        paint_scrollbar(canvas, bounds, &g, scroll, cx.theme);
+        let wide = self.bar_hot || self.bar_drag.is_some();
+        paint_scrollbar(canvas, bounds, &g, scroll, cx.theme, wide);
 
         // Caché de textos acotada: suelta lo que no se usó en este cuadro.
         if self.texts.len() > TEXT_CACHE_MAX {
@@ -953,6 +972,66 @@ impl Widget for GridView {
         let Some(p) = cx.state.pane(self.pane) else { return Response::default() };
         if !matches!(p.view, ViewMode::Grid { .. }) {
             return Response::default();
+        }
+        // La barra de desplazamiento: agarrarla y arrastrar, o un clic en el recorrido salta ahí.
+        if let Some(g) = self.geo_for(bounds.w) {
+            let scroll = self.scroll_for(p, &g, bounds.h);
+            let bar = scrollbar_geo(bounds, &g, scroll);
+            let in_zone = bar.is_some() && bounds.contains(*pos) && pos.x >= bounds.right() - BAR_ZONE;
+            let to_scroll = |grab: f32, (top, track, h, _): (f32, f32, f32, f32)| {
+                let t = ((pos.y - grab - top) / (track - h).max(1.0)).clamp(0.0, 1.0);
+                t * g.max_scroll(bounds.h)
+            };
+            match kind {
+                PointerKind::Down(nido_core::input::Button::Left) if in_zone => {
+                    let Some(b @ (_, _, h, y)) = bar else { return Response::default() };
+                    let grab = if pos.y >= y && pos.y <= y + h { pos.y - y } else { h / 2.0 };
+                    self.bar_drag = Some(grab);
+                    let step = to_scroll(grab, b) - p.scroll;
+                    let mut r = Response { damage: Some(bounds), consumed: true, ..Default::default() };
+                    if step.abs() >= 0.01 {
+                        r.actions.push(self.scroll_action(step));
+                    }
+                    return r;
+                }
+                PointerKind::Move if self.bar_drag.is_some() => {
+                    let (Some(grab), Some(b)) = (self.bar_drag, bar) else { return Response::consumed() };
+                    let step = to_scroll(grab, b) - p.scroll;
+                    if step.abs() < 0.01 {
+                        return Response::consumed();
+                    }
+                    let (id, args) = self.scroll_action(step);
+                    return Response {
+                        actions: vec![(id, args)],
+                        damage: Some(bounds),
+                        consumed: true,
+                        ..Default::default()
+                    };
+                }
+                PointerKind::Up(nido_core::input::Button::Left) if self.bar_drag.is_some() => {
+                    self.bar_drag = None;
+                    self.bar_hot = in_zone;
+                    return Response { damage: Some(bounds), consumed: true, ..Default::default() };
+                }
+                PointerKind::Move | PointerKind::Enter | PointerKind::Leave => {
+                    let hot = in_zone && !matches!(kind, PointerKind::Leave);
+                    if hot != self.bar_hot {
+                        self.bar_hot = hot;
+                        let strip = Rect::new(bounds.right() - BAR_ZONE, bounds.y, BAR_ZONE, bounds.h);
+                        if hot {
+                            // Sin hover de celdas mientras se está sobre la barra.
+                            return Response { damage: Some(strip), consumed: true, ..Default::default() };
+                        }
+                        // Salió de la barra: se redibuja angosta, y el hover de celdas sigue abajo.
+                        self.hover = None;
+                        return Response { damage: Some(bounds), ..Default::default() };
+                    }
+                    if hot {
+                        return Response::consumed();
+                    }
+                }
+                _ => {}
+            }
         }
         match kind {
             PointerKind::Move | PointerKind::Enter => {
@@ -1064,15 +1143,26 @@ impl Widget for GridView {
     }
 }
 
-fn paint_scrollbar(canvas: &mut Canvas, bounds: Rect, g: &GridGeometry, scroll: f32, theme: &Theme) {
+/// Ancho de la zona de la barra de desplazamiento que se puede agarrar (a la derecha).
+const BAR_ZONE: f32 = 14.0;
+
+/// La barra de desplazamiento: `(arriba del recorrido, largo del recorrido, alto de la barra,
+/// y de la barra)`. `None` si todo cabe.
+fn scrollbar_geo(bounds: Rect, g: &GridGeometry, scroll: f32) -> Option<(f32, f32, f32, f32)> {
     let content = g.content_height();
     if content <= bounds.h || bounds.h < 24.0 {
-        return;
+        return None;
     }
     let track = bounds.h - 8.0;
     let h = (track * bounds.h / content).max(24.0).min(track);
     let y = bounds.y + 4.0 + (track - h) * (scroll / (content - bounds.h)).clamp(0.0, 1.0);
-    canvas.fill_rounded(Rect::new(bounds.right() - 7.0, y, 4.0, h), 2.0, theme.colors.fg_dim.with_alpha(110));
+    Some((bounds.y + 4.0, track, h, y))
+}
+
+fn paint_scrollbar(canvas: &mut Canvas, bounds: Rect, g: &GridGeometry, scroll: f32, theme: &Theme, wide: bool) {
+    let Some((_, _, h, y)) = scrollbar_geo(bounds, g, scroll) else { return };
+    let (w, a) = if wide { (8.0, 170) } else { (4.0, 110) };
+    canvas.fill_rounded(Rect::new(bounds.right() - 3.0 - w, y, w, h), w / 2.0, theme.colors.fg_dim.with_alpha(a));
 }
 
 #[cfg(test)]

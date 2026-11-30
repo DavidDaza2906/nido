@@ -108,6 +108,10 @@ pub trait PreviewSource {
     fn get(&self, path: &std::path::Path) -> Option<PreviewContent>;
     /// Pedirlo si no está (manda `Command::Preview`). Idempotente.
     fn want(&self, path: &std::path::Path, mime: Option<&str>, width: u32, height: u32);
+    /// Ancho y alto de la imagen, si se conocen.
+    fn image_size(&self, _path: &std::path::Path) -> Option<(u32, u32)> {
+        None
+    }
 }
 
 /// Una columna de plugin, como la ve la UI.

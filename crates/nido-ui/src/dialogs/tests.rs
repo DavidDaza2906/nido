@@ -811,3 +811,56 @@ fn cambiar_nombre_de_un_servidor() {
     send(&mut d, &mut kit, plain("backspace"));
     assert!(send(&mut d, &mut kit, plain("return")).actions.is_empty());
 }
+
+#[test]
+fn paleta_filtra_y_ejecuta() {
+    let mut kit = Kit::new();
+    kit.bind("ctrl+c", "ops.copy");
+    kit.bind("f2", "ops.rename");
+    let acts = Acts;
+    let mut cx = Cx {
+        state: &kit.state,
+        window: kit.state.windows[0].id,
+        theme: &kit.theme,
+        layout: &kit.layout,
+        menus: &kit.menus,
+        keymap: &kit.keymap,
+        text: &mut kit.text,
+        icons: &mut kit.icons,
+        actions: &acts,
+        thumbs: &NoThumbs,
+        previews: &NoPreviews,
+        plugins: &mut kit.plugins,
+        now_ms: 0,
+    };
+    let mut d = build(&Modal::Palette, &mut cx, &Extras::default());
+    let s = d.layout(Constraints::loose(Size::new(900.0, 900.0)), &mut cx);
+    let b = Rect::new(0.0, 0.0, s.w, s.h);
+    for c in ["r", "e", "n"] {
+        d.event(&typed(c), b, &mut cx);
+    }
+    d.refresh(&cx);
+    // Solo "Renombrar"; Intro lo ejecuta después de cerrar la paleta.
+    let r = d.event(&plain("return"), b, &mut cx);
+    assert_eq!(r.actions.len(), 2, "{:?}", r.actions);
+    assert_eq!(r.actions[0].0.as_str(), "win.escape");
+    assert_eq!(r.actions[1].0.as_str(), "ops.rename");
+    // Nada coincide: Intro no hace nada.
+    for c in ["z", "z", "z"] {
+        d.event(&typed(c), b, &mut cx);
+    }
+    d.refresh(&cx);
+    let r = d.event(&plain("return"), b, &mut cx);
+    assert!(r.actions.is_empty());
+    let (w, h) = (s.w + 48.0, s.h + 48.0);
+    let mut c = Canvas::new(Backend::Vello, w as u32, h as u32, 1.0);
+    for _ in 0..3 {
+        d.event(&plain("backspace"), b, &mut cx);
+    }
+    d.refresh(&cx);
+    c.begin(&[]);
+    c.fill_rect(Rect::new(0.0, 0.0, w, h), cx.theme.colors.surface);
+    d.paint(&mut c, Rect::new(24.0, 24.0, s.w, s.h), &mut cx);
+    c.finish();
+    c.save_png(&shots().join("W3-6-paleta.png")).expect("guardar png");
+}

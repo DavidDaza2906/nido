@@ -51,7 +51,11 @@ fn close(ctx: &mut Ctx, _args: &ActionArgs) -> R {
 
 fn palette(ctx: &mut Ctx, _args: &ActionArgs) -> R {
     let w = ctx.win_mut().ok_or_else(|| no_pane("win.palette"))?;
-    w.palette = if w.palette.is_some() { None } else { Some(String::new()) };
+    if matches!(w.modals.last(), Some(nido_core::state::Modal::Palette)) {
+        w.modals.pop();
+    } else {
+        w.modals.push(nido_core::state::Modal::Palette);
+    }
     Ok(())
 }
 
@@ -247,9 +251,9 @@ mod tests {
     fn palette_y_help_abren_la_paleta() {
         let mut f = fx();
         f.ok("win.palette", none());
-        assert_eq!(f.s.window(f.win).unwrap().palette.as_deref(), Some(""));
+        assert!(matches!(f.s.window(f.win).unwrap().modals.last(), Some(nido_core::state::Modal::Palette)));
         f.ok("win.palette", none());
-        assert_eq!(f.s.window(f.win).unwrap().palette, None);
+        assert!(f.s.window(f.win).unwrap().modals.is_empty());
         f.ok("win.help", none());
         assert!(matches!(f.s.window(f.win).unwrap().modals.last(), Some(nido_core::state::Modal::Help)));
     }
