@@ -31,6 +31,8 @@ local_only = true
 disabled = []
 call_timeout_ms = 200
 
+# `xdg:NOMBRE` es la carpeta de usuario de ~/.config/user-dirs.dirs (Downloads, Descargas…,
+# según el idioma del sistema).
 [[places]]
 label = "Inicio"
 path = "~"
@@ -38,32 +40,32 @@ icon = "user-home"
 
 [[places]]
 label = "Escritorio"
-path = "~/Escritorio"
+path = "xdg:DESKTOP"
 icon = "user-desktop"
 
 [[places]]
 label = "Documentos"
-path = "~/Documentos"
+path = "xdg:DOCUMENTS"
 icon = "folder-documents"
 
 [[places]]
 label = "Descargas"
-path = "~/Descargas"
+path = "xdg:DOWNLOAD"
 icon = "folder-download"
 
 [[places]]
 label = "Imágenes"
-path = "~/Imágenes"
+path = "xdg:PICTURES"
 icon = "folder-pictures"
 
 [[places]]
 label = "Música"
-path = "~/Música"
+path = "xdg:MUSIC"
 icon = "folder-music"
 
 [[places]]
 label = "Videos"
-path = "~/Vídeos"
+path = "xdg:VIDEOS"
 icon = "folder-videos"
 
 [[places]]

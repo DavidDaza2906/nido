@@ -92,7 +92,7 @@ Videos y Papelera; míralos con `nido defaults config`).
 | Clave | Tipo | Por defecto | Qué hace |
 |---|---|---|---|
 | `label` | texto (no vacío) | obligatoria | lo que se muestra |
-| `path` | texto (no vacío) | obligatoria | ruta absoluta o con `~`; `trash:` es la papelera; también valen direcciones de red como `smb://servidor/recurso` |
+| `path` | texto (no vacío) | obligatoria | ruta absoluta o con `~`; `xdg:DOWNLOAD` (y `DESKTOP`, `DOCUMENTS`, `MUSIC`, `PICTURES`, `VIDEOS`, `TEMPLATES`, `PUBLICSHARE`) es la carpeta de usuario de `~/.config/user-dirs.dirs`, en el idioma de tu sistema (se puede seguir con `/sub`); `trash:` es la papelera; también valen direcciones de red como `smb://servidor/recurso` |
 | `icon` | texto | ninguno | nombre de icono del tema |
 | `hidden` | booleano | `false` | no mostrarlo en la barra lateral |
 

@@ -759,6 +759,14 @@ impl Widget for GridView {
         // Lo que salió de la ventana se olvida: si vuelve y no llegó, se pide otra vez.
         self.requested = keep;
 
+        if self.order.is_empty() {
+            // Sin celdas: el mismo aviso que la lista (cargando, no existe, vacía…).
+            let msg = crate::list::status_message(pane);
+            let st = self.name_style(name_size(cx.theme, 1));
+            let t = cx.text.layout(&msg, &st, Some((bounds.w - 32.0).max(1.0)), scale);
+            let p = Point::new(bounds.x + (bounds.w - t.size.w) / 2.0, bounds.y + (bounds.h - t.size.h) / 3.0);
+            canvas.text(&t, p, dim);
+        }
         canvas.clip_pop();
         paint_scrollbar(canvas, bounds, &g, scroll, cx.theme);
 

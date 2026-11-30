@@ -163,6 +163,23 @@ struct OrderKey {
 }
 
 /// La vista de lista de un panel.
+/// Lo que se muestra en un panel sin filas (lista y cuadrícula): cargando, carpeta que no
+/// existe o no se puede abrir, vacía o sin coincidencias con el filtro.
+pub fn status_message(pane: &Pane) -> String {
+    use nido_core::error::FsError;
+    match &pane.listing.status {
+        ListStatus::Loading => "Cargando…".to_string(),
+        ListStatus::Error(FsError::NotFound(p)) => format!("Carpeta no encontrada\n{}", p.display()),
+        ListStatus::Error(FsError::PermissionDenied(p)) => {
+            format!("No tienes permiso para abrir esta carpeta\n{}", p.display())
+        }
+        ListStatus::Error(FsError::NotADirectory(p)) => format!("No es una carpeta\n{}", p.display()),
+        ListStatus::Error(e) => format!("No se pudo abrir la carpeta\n{e}"),
+        ListStatus::Ready if pane.listing.entries.is_empty() => "Carpeta vacía".to_string(),
+        ListStatus::Ready => "Nada coincide con el filtro".to_string(),
+    }
+}
+
 pub struct ListView {
     pane: PaneId,
     size: Size,
@@ -710,12 +727,7 @@ impl ListView {
 
     /// Texto centrado cuando no hay filas: cargando, error o carpeta vacía.
     fn paint_placeholder(&mut self, canvas: &mut Canvas, bounds: Rect, pane: &Pane, cx: &mut Cx) {
-        let msg = match &pane.listing.status {
-            ListStatus::Loading => "Cargando…".to_string(),
-            ListStatus::Error(e) => format!("No se pudo listar: {e}"),
-            ListStatus::Ready if pane.listing.entries.is_empty() => "Carpeta vacía".to_string(),
-            ListStatus::Ready => "Nada coincide con el filtro".to_string(),
-        };
+        let msg = status_message(pane);
         let body = self.body(bounds);
         let st = TextStyle { align: Align::Center, ..Self::name_style(cx) };
         let t = cx.text.layout(&msg, &st, Some((body.w - 32.0).max(1.0)), canvas.scale());

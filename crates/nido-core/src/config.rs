@@ -29,13 +29,67 @@ pub const DEFAULT_KEYMAP: &str = include_str!("../../../defaults/keymap.toml");
 pub const DEFAULT_MENUS: &str = include_str!("../../../defaults/menus.toml");
 pub const DEFAULT_LAYOUT: &str = include_str!("../../../defaults/layout.toml");
 
-/// `~/x` → `$HOME/x`. Lo demás queda igual.
+/// `~/x` → `$HOME/x`; `xdg:DOWNLOAD` (o `xdg:DOWNLOAD/sub`) → la carpeta de usuario XDG, en el
+/// idioma que tenga el sistema (ver [`xdg_user_dir`]). Lo demás queda igual.
 pub fn expand_home(s: &str) -> PathBuf {
+    if let Some(rest) = s.strip_prefix("xdg:") {
+        let (name, sub) = rest.split_once('/').unwrap_or((rest, ""));
+        if let Some(d) = xdg_user_dir(name) {
+            return if sub.is_empty() { d } else { d.join(sub) };
+        }
+    }
     match (s.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(h)) => PathBuf::from(h).join(rest),
         _ if s == "~" => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| s.into()),
         _ => PathBuf::from(s),
     }
+}
+
+/// Las carpetas de usuario XDG y su nombre por defecto (el de la especificación, en inglés).
+const XDG_DIRS: [(&str, &str); 8] = [
+    ("DESKTOP", "Desktop"),
+    ("DOCUMENTS", "Documents"),
+    ("DOWNLOAD", "Downloads"),
+    ("MUSIC", "Music"),
+    ("PICTURES", "Pictures"),
+    ("VIDEOS", "Videos"),
+    ("TEMPLATES", "Templates"),
+    ("PUBLICSHARE", "Public"),
+];
+
+/// `~/.config/user-dirs.dirs` (o `$XDG_CONFIG_HOME/user-dirs.dirs`), leído una vez.
+static USER_DIRS: LazyLock<String> = LazyLock::new(|| {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let cfg = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".config"));
+    std::fs::read_to_string(cfg.join("user-dirs.dirs")).unwrap_or_default()
+});
+
+/// La carpeta de usuario `name` (`DESKTOP`, `DOWNLOAD`, `PICTURES`…): `$XDG_<name>_DIR`, después
+/// `user-dirs.dirs` y por último el nombre de la especificación (`~/Downloads`). `None` si el
+/// nombre no es uno de esos o no hay `$HOME`.
+pub fn xdg_user_dir(name: &str) -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
+    let env = std::env::var(format!("XDG_{name}_DIR")).ok();
+    resolve_xdg_user_dir(&home, name, env.as_deref(), &USER_DIRS)
+}
+
+/// La parte pura de [`xdg_user_dir`].
+pub fn resolve_xdg_user_dir(home: &std::path::Path, name: &str, env: Option<&str>, user_dirs: &str) -> Option<PathBuf> {
+    let def = XDG_DIRS.iter().find(|(n, _)| *n == name)?.1;
+    let expand = |v: &str| -> Option<PathBuf> {
+        let v = v.trim().trim_matches('"');
+        let p = match v.strip_prefix("$HOME") {
+            Some(rest) => PathBuf::from(format!("{}{rest}", home.display())),
+            None => PathBuf::from(v),
+        };
+        (p.is_absolute() && !v.is_empty()).then_some(p)
+    };
+    let key = format!("XDG_{name}_DIR=");
+    let from_file = || user_dirs.lines().find_map(|l| l.trim().strip_prefix(key.as_str()).and_then(expand));
+    Some(env.and_then(expand).or_else(from_file).unwrap_or_else(|| home.join(def)))
 }
 
 // ---------------------------------------------------------------- config.toml
@@ -681,5 +735,21 @@ mod tests {
             let e = toml::from_str::<Menus>(t).expect_err("debe fallar").to_string();
             assert!(e.contains("unknown field"), "{t}: {e}");
         }
+    }
+
+    #[test]
+    fn carpetas_xdg_en_el_idioma_del_sistema() {
+        let h = std::path::Path::new("/home/u");
+        let es = "# comentario\nXDG_DOWNLOAD_DIR=\"$HOME/Descargas\"\nXDG_DESKTOP_DIR=\"$HOME/Escritorio\"\n";
+        assert_eq!(resolve_xdg_user_dir(h, "DOWNLOAD", None, es), Some("/home/u/Descargas".into()));
+        let en = "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\n";
+        assert_eq!(resolve_xdg_user_dir(h, "DOWNLOAD", None, en), Some("/home/u/Downloads".into()));
+        // Sin archivo: el nombre de la especificación. La variable de entorno gana.
+        assert_eq!(resolve_xdg_user_dir(h, "PICTURES", None, ""), Some("/home/u/Pictures".into()));
+        assert_eq!(resolve_xdg_user_dir(h, "MUSIC", Some("/m"), es), Some("/m".into()));
+        assert_eq!(resolve_xdg_user_dir(h, "NOEXISTE", None, es), None);
+        // Los lugares de fábrica usan xdg: (nada de rutas en un idioma fijo).
+        let c: Config = parse_toml(DEFAULT_CONFIG).expect("defaults");
+        assert!(c.places.iter().all(|p| p.path == "~" || p.path == "trash:" || p.path.starts_with("xdg:")));
     }
 }
