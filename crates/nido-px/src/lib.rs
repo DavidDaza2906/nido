@@ -647,6 +647,31 @@ impl Canvas {
         self.push(Op::Image(tex, r, filter, opacity), IRect::cover(r.x0, r.y0, r.x1, r.y1));
     }
 
+    /// Dibuja la imagen como una foto: ajustada (sin deformar) dentro de `fit` lógicos, centrada
+    /// en `center`, girada `degrees` grados, con un marco blanco de `frame` lógicos y una sombra
+    /// suave. Las carpetas con imágenes la usan para apilar sus fotos.
+    pub fn photo(&mut self, h: &ImageHandle, center: Point, fit: Size, degrees: f32, frame: f32, opacity: f32) {
+        if fit.w <= 0.0 || fit.h <= 0.0 || opacity <= 0.0 {
+            return;
+        }
+        let frame_no = self.frame;
+        let Some(u) = self.images.get_mut(&h.0) else { return };
+        u.last = frame_no;
+        let tex = u.tex.clone();
+        if tex.w == 0 || tex.h == 0 {
+            return;
+        }
+        let s = self.scale as f64;
+        let k = (fit.w as f64 * s / tex.w as f64).min(fit.h as f64 * s / tex.h as f64);
+        let (w, h) = (tex.w as f64 * k, tex.h as f64 * k);
+        let c = kurbo::Point::new(center.x as f64 * s, center.y as f64 * s);
+        let f = (frame as f64 * s).max(0.0);
+        // Caja de influencia: la diagonal de la tarjeta girada en cualquier ángulo, y la sombra.
+        let r = ((w / 2.0 + f).hypot(h / 2.0 + f) + 3.0 * f.max(1.0)).ceil();
+        let bounds = IRect::cover(c.x - r, c.y - r, c.x + r, c.y + r);
+        self.push(Op::Photo(tex, c, w, h, (degrees as f64).to_radians(), f, opacity), bounds);
+    }
+
     /// Recorta lo que se dibuje hasta el `clip_pop` correspondiente. Se pueden anidar.
     pub fn clip_push(&mut self, r: Rect, radius: f32) {
         let k = self.snap(r);

@@ -12,7 +12,7 @@
 //! | `List`, `Watch`, `Unwatch` de `Location::Trash`; `Job` con `spec.is_trash_job()` | `nido-trash` (va antes que `nido-fs` en el `Router`) |
 //! | `Job` del resto | `nido-ops` |
 //! | `JobAnswer`, `CancelJob`, `Undo` | el servicio que recibió ese `Job` (lo recuerda el [`Router`](crate::Router)) |
-//! | `Thumb`, `ThumbsVisible` | `nido-thumbs` |
+//! | `Thumb`, `ThumbsVisible`, `FolderImages` | `nido-thumbs` |
 //! | `Open`, `QueryApps`, `SetDefaultApp`, `ResolveMime`, `OpenTerminal`, `Spawn` | `nido-open` |
 //! | `RefreshDevices`, `Mount`, `Unlock`, `Unmount`, `Eject`, `Connect` | `nido-devices` |
 //! | `Preview`, `Plugin` | **el binario**, antes del `Router`: integrados primero, después `nido-lua` |
@@ -97,6 +97,11 @@ pub enum Command {
     /// están en la lista.
     ThumbsVisible {
         paths: Vec<PathBuf>,
+    },
+    /// Las imágenes más recientes de una carpeta, para apilarlas en su icono. →
+    /// `Event::FolderImages`.
+    FolderImages {
+        dir: PathBuf,
     },
 
     // ---- nido-open ----

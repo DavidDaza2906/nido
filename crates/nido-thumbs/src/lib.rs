@@ -12,6 +12,8 @@
 //! - Pool de 2 hilos; `ThumbsVisible` reordena la cola y descarta lo que salió de la vista.
 //!   Lo que ya estaba en proceso y salió de la vista no se emite (y un video se mata).
 //! - Fallos en `<raíz>/fail/nido/` para no reintentar.
+//! - `FolderImages`: las imágenes más recientes de una carpeta, en el mismo pool (un trabajo
+//!   de tamaño [`CARPETA`] con la ruta de la carpeta, así lo visible la prioriza igual).
 //! - Los hilos duermen en una `Condvar`: cero CPU en reposo.
 //!
 //! - En la UI, las ya decodificadas viven en [`Memoria`]: LRU por bytes que no desaloja lo
@@ -21,12 +23,14 @@
 //! tocan la real).
 
 mod cache;
+mod carpeta;
 mod cola;
 mod generar;
 mod memoria;
 mod png;
 
 pub use cache::{Tier, raiz_por_defecto};
+pub use carpeta::FOTOS;
 pub use memoria::{DURO, Memoria, PERDIDO, TOPE_BYTES};
 
 use cache::Origen;
@@ -41,6 +45,9 @@ use std::time::UNIX_EPOCH;
 
 /// Hilos del pool (PLAN §1).
 const HILOS: usize = 2;
+
+/// El tamaño de los trabajos que buscan las imágenes de una carpeta.
+pub const CARPETA: u32 = 0;
 
 /// Tamaño máximo de una imagen a decodificar, por defecto (el de `Thumbnails::max_file_mb`).
 const MAX_MB_IMAGEN: u32 = 40;
@@ -148,7 +155,7 @@ impl Service for ThumbsService {
     }
 
     fn handles(&self, cmd: &Command) -> bool {
-        matches!(cmd, Command::Thumb { .. } | Command::ThumbsVisible { .. })
+        matches!(cmd, Command::Thumb { .. } | Command::ThumbsVisible { .. } | Command::FolderImages { .. })
     }
 
     fn handle(&mut self, cmd: Command, out: &EventSink) {
@@ -161,6 +168,12 @@ impl Service for ThumbsService {
             }
             Command::ThumbsVisible { paths } => {
                 self.compartido.cola().fijar_visibles(paths);
+            }
+            Command::FolderImages { dir } => {
+                self.arrancar(self.hilos, out);
+                if self.compartido.cola().encolar(Trabajo { ruta: dir, size: CARPETA, mtime: None }) {
+                    self.compartido.despertar.notify_one();
+                }
             }
             _ => {}
         }
@@ -182,6 +195,12 @@ fn bucle(c: &Compartido, cfg: &Config, out: &EventSink) {
                 cola = c.despertar.wait(cola).unwrap_or_else(|e| e.into_inner());
             }
         };
+        if t.size == CARPETA {
+            let images = carpeta::imagenes_recientes(&t.ruta, carpeta::FOTOS);
+            c.cola().terminado(&t);
+            out.send(Event::FolderImages { dir: t.ruta, images });
+            continue;
+        }
         let resultado = procesar(&t, c, cfg);
         let sigue_visible = {
             let mut cola = c.cola();

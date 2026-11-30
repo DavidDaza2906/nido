@@ -246,6 +246,41 @@ fn any_thumb(cx: &Cx, path: &std::path::Path, size: u32) -> Option<SharedImage> 
         .or_else(|| [256, 512, 128].into_iter().filter(|s| *s != size).find_map(|s| cx.thumbs.get(path, s)))
 }
 
+/// Si se apilan las imágenes de las carpetas en su icono.
+fn folders_on(state: &State) -> bool {
+    let t = &state.config.thumbnails;
+    t.enabled && t.folders
+}
+
+/// Desde este tamaño de icono se apilan fotos en las carpetas (más chico no se distinguen).
+const STACK_MIN_ICON: f32 = 40.0;
+
+/// Lado de cada foto apilada, respecto del icono.
+const STACK_FIT: f32 = 0.5;
+
+/// Las fotos apiladas sobre el icono de una carpeta, de la más vieja (atrás) a la más
+/// reciente (adelante), un poco giradas como un montón de fotos sueltas.
+fn paint_stack(canvas: &mut Canvas, ibox: Rect, photos: &[SharedImage], opacity: f32) {
+    // Por cantidad de fotos: (dx, dy, grados) de cada una, de atrás hacia adelante.
+    const POSES: [&[(f32, f32, f32)]; 3] = [
+        &[(0.0, 0.0, -4.0)],
+        &[(-0.08, -0.02, -9.0), (0.07, 0.02, 5.0)],
+        &[(-0.11, -0.03, -12.0), (0.11, -0.03, 9.0), (0.0, 0.03, -2.0)],
+    ];
+    let n = photos.len().min(POSES.len());
+    if n == 0 {
+        return;
+    }
+    let s = ibox.w;
+    let fit = Size::new(s * STACK_FIT, s * STACK_FIT * 0.82);
+    let frame = (s * 0.025).max(1.5);
+    let (cx, cy) = (ibox.x + s / 2.0, ibox.y + s * 0.47);
+    for (im, &(dx, dy, deg)) in photos[..n].iter().rev().zip(POSES[n - 1]) {
+        let h = canvas.upload(im);
+        canvas.photo(&h, Point::new(cx + dx * s, cy + dy * s), fit, deg, frame, opacity);
+    }
+}
+
 pub fn thumb_px(icon: f32, scale: f32) -> u32 {
     let px = (icon * scale).ceil().max(1.0) as u32;
     match px {
@@ -389,6 +424,8 @@ pub struct GridView {
     /// La imagen (miniatura o icono) con que se pintó cada celda visible en el último cuadro:
     /// la usa el icono del arrastre.
     drawn: Vec<(EntryId, SharedImage)>,
+    /// Las imágenes de las carpetas cercanas (fotos apiladas): también cuentan como visibles.
+    folder_imgs: Vec<std::path::PathBuf>,
 }
 
 impl GridView {
@@ -420,6 +457,7 @@ impl GridView {
             requested: HashSet::new(),
             wants_sent: 0,
             drawn: Vec::new(),
+            folder_imgs: Vec::new(),
         }
     }
 
@@ -516,8 +554,9 @@ impl GridView {
         let rows = g.rows_in(s, bounds.h, PREFETCH_ROWS);
         g.indices_of_rows(rows)
             .filter_map(|i| self.entry(p, i))
-            .filter(|e| thumbable(e))
+            .filter(|e| thumbable(e) || (folders_on(state) && e.is_dir_like()))
             .map(|e| e.path.clone())
+            .chain(self.folder_imgs.iter().cloned())
             .collect()
     }
 
@@ -781,6 +820,8 @@ impl Widget for GridView {
         // por cada tamaño intermedio).
         let thumb = thumb_px(self.anim.map_or(g.icon, |(from, _, _)| from), scale);
         let icon_px = icon_bucket(g.icon * scale);
+        let stack = folders_on(state) && g.icon >= STACK_MIN_ICON;
+        let stack_px = thumb_px(self.anim.map_or(g.icon, |(from, _, _)| from) * STACK_FIT, scale);
 
         // Lo que se ve, y el margen para las miniaturas.
         let vis_rows = g.rows_in(scroll, bounds.h, 0);
@@ -830,6 +871,13 @@ impl Widget for GridView {
                     canvas.fill_rounded(b, radius, base.with_alpha((255.0 * opacity * 0.5) as u8));
                 }
             }
+            if stack
+                && e.is_dir_like()
+                && let Some(imgs) = cx.thumbs.folder(&e.path, e.mtime)
+            {
+                let photos: Vec<SharedImage> = imgs.iter().filter_map(|p| any_thumb(cx, p, stack_px)).collect();
+                paint_stack(canvas, ibox, &photos, opacity);
+            }
 
             // Nombre.
             let t = self.text_for(e, &style, text_w, scale, cx);
@@ -841,6 +889,9 @@ impl Widget for GridView {
 
         // Miniaturas del margen (arriba y abajo de lo visible) y de lo visible que falta.
         let mut keep: HashSet<(EntryId, u32)> = HashSet::new();
+        if self.anim.is_none() {
+            self.folder_imgs.clear();
+        }
         for i in pre {
             if self.anim.is_some() {
                 // Se piden al terminar, ya con el tamaño final.
@@ -848,6 +899,17 @@ impl Widget for GridView {
                 break;
             }
             let Some(e) = self.entry(pane, i) else { continue };
+            if stack && e.is_dir_like() {
+                if let Some(imgs) = cx.thumbs.folder(&e.path, e.mtime) {
+                    for p in imgs.iter() {
+                        if any_thumb(cx, p, stack_px).is_none() {
+                            cx.thumbs.want(p, stack_px);
+                        }
+                        self.folder_imgs.push(p.clone());
+                    }
+                }
+                continue;
+            }
             if !thumbable(e) {
                 continue;
             }

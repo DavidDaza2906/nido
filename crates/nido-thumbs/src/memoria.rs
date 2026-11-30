@@ -35,6 +35,14 @@ pub const TOPE_CLAVES: usize = 4096;
 
 type Clave = (PathBuf, u32);
 
+/// Las imágenes de una carpeta: pedidas en el cuadro `cuadro` (y sin respuesta, `imgs ==
+/// None`) o ya sabidas. `mtime` es el de la carpeta al pedirlas: si cambia, se piden de nuevo.
+struct Carpeta {
+    mtime: Option<std::time::SystemTime>,
+    imgs: Option<std::sync::Arc<[PathBuf]>>,
+    cuadro: u64,
+}
+
 struct Lista {
     img: SharedImage,
     /// Momento (de `Memoria::reloj`) en que se dibujó o llegó por última vez: el orden LRU.
@@ -57,6 +65,7 @@ pub struct Memoria {
     /// se vuelve a dibujar, se pide otra vez). Un solo mapa para las dos cosas.
     otras: RefCell<HashMap<Clave, u64>>,
     fallidas: HashSet<PathBuf>,
+    carpetas: RefCell<HashMap<PathBuf, Carpeta>>,
     cmd: Option<CommandSink>,
     /// Apagado: no pide nada (lo que ya está se sigue sirviendo).
     pub enabled: bool,
@@ -73,6 +82,7 @@ impl Memoria {
             reloj: Cell::new(0),
             otras: RefCell::default(),
             fallidas: HashSet::new(),
+            carpetas: RefCell::default(),
             cmd,
             enabled: true,
         }
@@ -208,6 +218,45 @@ impl Memoria {
             !sale
         });
         self.bytes -= fuera;
+    }
+
+    /// Las imágenes más recientes de la carpeta `dir` (la más nueva primero), si ya se saben
+    /// para este `mtime` de la carpeta. Si no, las pide una vez (`Command::FolderImages`).
+    pub fn carpeta(&self, dir: &Path, mtime: Option<std::time::SystemTime>) -> Option<std::sync::Arc<[PathBuf]>> {
+        let mut c = self.carpetas.borrow_mut();
+        if let Some(x) = c.get(dir)
+            && x.mtime == mtime
+        {
+            if x.imgs.is_some() {
+                return x.imgs.clone();
+            }
+            if self.cuadro.saturating_sub(x.cuadro) <= PERDIDO {
+                return None;
+            }
+        }
+        let cmd = self.cmd.as_ref()?;
+        if !self.enabled {
+            return None;
+        }
+        if c.len() >= TOPE_CLAVES {
+            c.clear();
+        }
+        cmd.send(Command::FolderImages { dir: dir.to_path_buf() });
+        // Mientras llega la respuesta se siguen mostrando las de antes (si las había).
+        let viejas = c.get(dir).and_then(|x| x.imgs.clone());
+        c.insert(dir.to_path_buf(), Carpeta { mtime, imgs: None, cuadro: self.cuadro });
+        drop(c);
+        viejas
+    }
+
+    /// Llegó `Event::FolderImages`.
+    pub fn store_carpeta(&mut self, dir: PathBuf, imgs: Vec<PathBuf>) {
+        let c = self.carpetas.get_mut();
+        let mtime = c.get(&dir).and_then(|x| x.mtime);
+        if c.len() >= TOPE_CLAVES {
+            c.clear();
+        }
+        c.insert(dir, Carpeta { mtime, imgs: Some(imgs.into()), cuadro: self.cuadro });
     }
 
     /// Cuántas hay en memoria y cuántos bytes ocupan.
@@ -357,5 +406,26 @@ mod tests {
         }
         let (a, b, c) = m.claves();
         assert!(a <= TOPE_CLAVES && b <= TOPE_CLAVES && c <= TOPE_CLAVES, "{a} {b} {c}");
+    }
+
+    #[test]
+    fn imagenes_de_carpeta_una_vez_y_de_nuevo_si_cambia() {
+        use std::time::{Duration, SystemTime};
+        let (cmd, got) = CommandSink::collecting();
+        let mut m = Memoria::new(Some(cmd));
+        let d = Path::new("/fotos");
+        let t1 = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(10));
+        assert!(m.carpeta(d, t1).is_none());
+        assert!(m.carpeta(d, t1).is_none());
+        assert_eq!(got.lock().unwrap().len(), 1, "un solo pedido");
+        m.store_carpeta(d.to_path_buf(), vec![PathBuf::from("/fotos/a.png")]);
+        assert_eq!(m.carpeta(d, t1).unwrap().len(), 1);
+        assert_eq!(got.lock().unwrap().len(), 1);
+        // Llegó una captura nueva: cambia el mtime, se pide otra vez y mientras tanto se
+        // siguen viendo las de antes.
+        let t2 = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(20));
+        assert_eq!(m.carpeta(d, t2).unwrap().len(), 1);
+        assert_eq!(got.lock().unwrap().len(), 2);
+        assert!(matches!(&got.lock().unwrap()[1], Command::FolderImages { dir } if dir == d));
     }
 }

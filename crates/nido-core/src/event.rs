@@ -76,6 +76,11 @@ pub enum Event {
     ThumbFailed {
         path: PathBuf,
     },
+    /// Las imágenes más recientes de `dir` (la más nueva primero; vacío si no tiene).
+    FolderImages {
+        dir: PathBuf,
+        images: Vec<PathBuf>,
+    },
 
     // ---- nido-open ----
     Apps {

@@ -76,6 +76,7 @@ individual): si pones `[general.sort]`, escribe `key`, `desc` y `folders_first`.
 | `max_file_mb` | entero | `40` | no hacer miniaturas de imágenes más grandes que esto (MB) |
 | `video` | booleano | `true` | miniaturas de video |
 | `local_only` | booleano | `true` | solo en discos locales (no en red ni MTP) |
+| `folders` | booleano | `true` | apilar en el icono de cada carpeta sus tres imágenes más recientes (en la cuadrícula) |
 
 ### `[plugins]`
 

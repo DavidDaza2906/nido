@@ -1220,6 +1220,7 @@ impl State {
             Event::DirSize { .. }
             | Event::ThumbReady { .. }
             | Event::ThumbFailed { .. }
+            | Event::FolderImages { .. }
             | Event::Apps { .. }
             | Event::SpawnDone { .. }
             | Event::Preview { .. }

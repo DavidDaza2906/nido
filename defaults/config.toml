@@ -27,6 +27,7 @@ enabled = true
 max_file_mb = 40
 video = true
 local_only = true
+folders = true              # fotos apiladas en las carpetas con imágenes
 
 [plugins]
 disabled = []

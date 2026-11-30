@@ -760,6 +760,11 @@ impl App {
                 self.res.thumbs.failed(path.clone());
                 return;
             }
+            Event::FolderImages { dir, images } => {
+                self.res.thumbs.store_carpeta(dir.clone(), images.clone());
+                self.damage_all_panes();
+                return;
+            }
             Event::Preview { .. } => {
                 if self.res.previews.on_event(&ev) {
                     self.dirty = true;

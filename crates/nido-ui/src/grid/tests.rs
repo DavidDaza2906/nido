@@ -33,6 +33,8 @@ impl ActionQuery for NoActions {
 struct FakeThumbs {
     have: HashMap<PathBuf, SharedImage>,
     wants: RefCell<Vec<PathBuf>>,
+    folders: HashMap<PathBuf, Arc<[PathBuf]>>,
+    folder_asks: RefCell<Vec<PathBuf>>,
 }
 impl ThumbSource for FakeThumbs {
     fn get(&self, path: &Path, _: u32) -> Option<SharedImage> {
@@ -40,6 +42,10 @@ impl ThumbSource for FakeThumbs {
     }
     fn want(&self, path: &Path, _: u32) {
         self.wants.borrow_mut().push(path.to_path_buf());
+    }
+    fn folder(&self, dir: &Path, _: Option<SystemTime>) -> Option<Arc<[PathBuf]>> {
+        self.folder_asks.borrow_mut().push(dir.to_path_buf());
+        self.folders.get(dir).cloned()
     }
 }
 
@@ -706,4 +712,54 @@ fn la_rueda_puede_alejar_el_cursor_de_la_vista() {
     assert!(g.follow_action(&s).is_none(), "no debe devolver el scroll al cursor");
     frame(&mut g, &mut env, &s, &mut cv, BOUNDS);
     assert_eq!(g.last_scroll, dy, "se dibuja con el scroll del estado");
+}
+
+#[test]
+fn carpetas_con_fotos_apiladas() {
+    let (mut s, pid) = state_with(12, 3);
+    let p = s.pane_mut(pid).unwrap();
+    p.listing.entries[0].name = "Wallpapers".into();
+    p.listing.entries[0].path = PathBuf::from("/prueba/Wallpapers");
+    p.listing.reindex();
+    p.sort.folders_first = true;
+    let fotos: Vec<PathBuf> = (0..3).map(|i| PathBuf::from(format!("/prueba/Wallpapers/{i}.png"))).collect();
+    let mut env = Env::new();
+    env.thumbs.folders.insert(PathBuf::from("/prueba/Wallpapers"), fotos.clone().into());
+    let b = Rect::new(0.0, 0.0, 720.0, 300.0);
+    let mut g = ready(&mut env, &s, pid, b);
+    let mut cv = Canvas::new(Backend::Vello, 720, 300, 1.0);
+    frame(&mut g, &mut env, &s, &mut cv, b);
+    // Pregunta por las carpetas (la de las fotos y la vacía) y pide las miniaturas de las fotos.
+    let asks = env.thumbs.folder_asks.borrow().clone();
+    assert!(asks.contains(&PathBuf::from("/prueba/Wallpapers")), "{asks:?}");
+    assert!(asks.contains(&PathBuf::from("/prueba/zona-000010")), "{asks:?}");
+    for f in &fotos {
+        assert!(env.thumbs.wants.borrow().contains(f), "pide {f:?}");
+    }
+    // Las fotos cuentan como visibles (el servicio no las descarta) y la carpeta también.
+    let vis = g.visible_paths(&s, b);
+    assert!(fotos.iter().all(|f| vis.contains(f)), "{vis:?}");
+    assert!(vis.contains(&PathBuf::from("/prueba/Wallpapers")));
+
+    // Llegan: se apilan sobre el icono (hay marco blanco donde antes no había nada).
+    let celda = g.geometry().unwrap().cell(0);
+    let antes = cv.pixels().to_vec();
+    for (i, f) in fotos.iter().enumerate() {
+        env.thumbs.have.insert(f.clone(), miniatura(160, 100 + 20 * i as u32, 60 * i as u8));
+    }
+    frame(&mut g, &mut env, &s, &mut cv, b);
+    let w = 720usize;
+    let distinto = (celda.y as usize..(celda.y + celda.h) as usize)
+        .flat_map(|y| (celda.x as usize..(celda.x + celda.w) as usize).map(move |x| (y * w + x) * 4))
+        .filter(|&i| antes[i..i + 4] != cv.pixels()[i..i + 4])
+        .count();
+    assert!(distinto > 500, "solo cambiaron {distinto} píxeles");
+    let f = shots_dir().join("W2-3-grid-carpeta-con-fotos.png");
+    cv.save_png(&f).expect("guardar png");
+
+    // Apagado en la configuración: ni se pregunta.
+    s.config.thumbnails.folders = false;
+    env.thumbs.folder_asks.borrow_mut().clear();
+    frame(&mut g, &mut env, &s, &mut cv, b);
+    assert!(env.thumbs.folder_asks.borrow().is_empty());
 }

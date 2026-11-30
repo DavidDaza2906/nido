@@ -46,6 +46,10 @@ impl ThumbSource for Thumbs {
     fn want(&self, path: &Path, size_px: u32) {
         self.0.want(path, size_px);
     }
+
+    fn folder(&self, dir: &Path, mtime: Option<std::time::SystemTime>) -> Option<std::sync::Arc<[std::path::PathBuf]>> {
+        self.0.carpeta(dir, mtime)
+    }
 }
 
 /// Lo que los plugins aportan a la UI, sobre `nido_lua::Host` (si hay plugins cargados).

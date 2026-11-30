@@ -87,6 +87,15 @@ pub trait ThumbSource {
     fn get(&self, path: &std::path::Path, size_px: u32) -> Option<nido_core::image::SharedImage>;
     /// Pedirla si no está (manda `Command::Thumb`). Idempotente.
     fn want(&self, path: &std::path::Path, size_px: u32);
+    /// Las imágenes más recientes de una carpeta (la más nueva primero), si ya se saben para
+    /// ese `mtime`; si no, las pide. Para las fotos apiladas en su icono.
+    fn folder(
+        &self,
+        _dir: &std::path::Path,
+        _mtime: Option<std::time::SystemTime>,
+    ) -> Option<std::sync::Arc<[std::path::PathBuf]>> {
+        None
+    }
 }
 
 /// De dónde saca la UI los previews. La implementa el binario (integrados + `nido-lua`).

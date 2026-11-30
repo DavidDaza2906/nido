@@ -93,6 +93,9 @@ pub(crate) enum Op {
     Text(Arc<LayoutData>, kurbo::Point, f64, Color),
     /// Textura, destino ya ajustado a la proporción, filtro y opacidad.
     Image(Arc<Texture>, kurbo::Rect, Filter, f32),
+    /// Una foto: la imagen de `w × h` centrada en `center`, girada `angle` radianes, con un
+    /// marco blanco de `frame` px y una sombra suave (todo en físicos). Opacidad.
+    Photo(Arc<Texture>, kurbo::Point, f64, f64, f64, f64, f32),
     ClipPush(Shape),
     ClipPop,
 }
@@ -362,6 +365,32 @@ impl Vello {
                     ctx.fill_rect(dst);
                     ctx.reset_paint_transform();
                 }
+                Op::Photo(tex, center, w, h, angle, frame, opacity) => {
+                    let Some(pm) = tex.vello.clone() else { continue };
+                    let (hw, hh, f) = (w / 2.0, h / 2.0, *frame);
+                    let a = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
+                    ctx.set_transform(base * Affine::translate((center.x, center.y)) * Affine::rotate(*angle));
+                    // Sombra corrida hacia abajo, y el marco.
+                    let card = kurbo::Rect::new(-hw - f, -hh - f, hw + f, hh + f);
+                    ctx.set_paint(vcolor(Color::rgba(0, 0, 0, a / 3)));
+                    ctx.fill_blurred_rounded_rect(
+                        &(card + kurbo::Vec2::new(0.0, f.max(1.0))),
+                        f as f32,
+                        f.max(1.0) as f32 * 1.5,
+                    );
+                    ctx.set_paint(vcolor(Color::rgba(250, 250, 250, a)));
+                    ctx.fill_rect(&card);
+                    let sampler = vello_cpu::peniko::ImageSampler {
+                        quality: vello_cpu::peniko::ImageQuality::Medium,
+                        alpha: opacity.clamp(0.0, 1.0),
+                        ..Default::default()
+                    };
+                    ctx.set_paint(vello_cpu::Image { image: vello_cpu::ImageSource::Pixmap(pm), sampler });
+                    let (sx, sy) = (w / tex.w.max(1) as f64, h / tex.h.max(1) as f64);
+                    ctx.set_paint_transform(Affine::translate((-hw, -hh)) * Affine::scale_non_uniform(sx, sy));
+                    ctx.fill_rect(&kurbo::Rect::new(-hw, -hh, hw, hh));
+                    ctx.reset_paint_transform();
+                }
                 Op::ClipPush(s) => {
                     match s {
                         Shape::Rect(r) => ctx.push_clip_rect(r),
@@ -507,6 +536,33 @@ impl Skia {
                         tiny_skia::Rect::from_ltrb(dst.x0 as f32, dst.y0 as f32, dst.x1 as f32, dst.y1 as f32)
                     {
                         pm.fill_rect(rect, &paint, tr, mask);
+                    }
+                }
+                Op::Photo(tex, center, w, h, angle, frame, opacity) => {
+                    let Some(src) = tex.skia.as_ref() else { continue };
+                    let (hw, hh, f) = ((w / 2.0) as f32, (h / 2.0) as f32, *frame as f32);
+                    let a = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
+                    let rot = tr
+                        .pre_translate(center.x as f32, center.y as f32)
+                        .pre_concat(tiny_skia::Transform::from_rotate(angle.to_degrees() as f32));
+                    let solid = |c: Color| tiny_skia::Paint { anti_alias: true, ..spaint(c) };
+                    if let Some(r) = tiny_skia::Rect::from_ltrb(-hw - f, -hh, hw + f, hh + 2.0 * f + 1.0) {
+                        pm.fill_rect(r, &solid(Color::rgba(0, 0, 0, a / 4)), rot, mask);
+                    }
+                    if let Some(r) = tiny_skia::Rect::from_ltrb(-hw - f, -hh - f, hw + f, hh + f) {
+                        pm.fill_rect(r, &solid(Color::rgba(250, 250, 250, a)), rot, mask);
+                    }
+                    let (sx, sy) = ((*w / tex.w.max(1) as f64) as f32, (*h / tex.h.max(1) as f64) as f32);
+                    let pat = tiny_skia::Pattern::new(
+                        src.as_ref(),
+                        tiny_skia::SpreadMode::Pad,
+                        tiny_skia::FilterQuality::Bilinear,
+                        opacity.clamp(0.0, 1.0),
+                        tiny_skia::Transform::from_row(sx, 0.0, 0.0, sy, -hw, -hh),
+                    );
+                    let paint = tiny_skia::Paint { shader: pat, anti_alias: true, ..Default::default() };
+                    if let Some(r) = tiny_skia::Rect::from_ltrb(-hw, -hh, hw, hh) {
+                        pm.fill_rect(r, &paint, rot, mask);
                     }
                 }
                 Op::ClipPush(s) => {

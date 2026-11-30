@@ -194,6 +194,8 @@ pub struct Thumbnails {
     pub video: bool,
     /// Solo en discos locales (no en red ni MTP).
     pub local_only: bool,
+    /// Apilar en el icono de cada carpeta sus imágenes más recientes.
+    pub folders: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -253,7 +255,7 @@ impl Default for Plugins {
 
 impl Default for Thumbnails {
     fn default() -> Self {
-        Thumbnails { enabled: true, max_file_mb: 40, video: true, local_only: true }
+        Thumbnails { enabled: true, max_file_mb: 40, video: true, local_only: true, folders: true }
     }
 }
 
