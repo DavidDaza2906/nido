@@ -30,7 +30,7 @@ use std::time::SystemTime;
 /// Bytes de un archivo de texto que se leen para el preview integrado.
 pub const TEXT_PREVIEW_BYTES: u64 = 64 * 1024;
 /// Espera desde que el cursor se detiene hasta que se pide el preview.
-pub const DEBOUNCE_MS: u32 = 120;
+pub const DEBOUNCE_MS: u32 = 40;
 /// Previews recordados (los más viejos salen primero).
 const MAX_PREVIEWS: usize = 48;
 /// Memoria aproximada que pueden ocupar los previews recordados.

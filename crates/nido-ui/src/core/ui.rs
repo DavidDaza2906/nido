@@ -88,6 +88,8 @@ fn fingerprint(w: Watch, state: &State, win: &Window) -> u64 {
             p.selection.anchor.hash(h);
             p.cursor.hash(h);
             p.scroll.to_bits().hash(h);
+            // Lo cortado se ve atenuado: un cambio del portapapeles redibuja el panel.
+            state.clipboard.serial.hash(h);
             format!("{:?}{:?}{:?}", p.view, p.sort, p.filter).hash(h);
             (win.pane().id == p.id).hash(h);
         }),

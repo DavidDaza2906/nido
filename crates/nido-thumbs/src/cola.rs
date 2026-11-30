@@ -103,6 +103,11 @@ impl Cola {
         Some(t)
     }
 
+    /// Como [`Cola::siguiente`], pero solo si la más urgente es de la vista previa.
+    pub fn siguiente_urgente(&mut self) -> Option<Trabajo> {
+        if self.trabajos.iter().any(|t| t.urgente) { self.siguiente() } else { None }
+    }
+
     pub fn terminado(&mut self, t: &Trabajo) {
         self.en_curso.remove(&(t.ruta.clone(), t.size));
     }

@@ -122,11 +122,16 @@ impl ThumbsService {
             return;
         }
         self.arrancado = true;
-        for i in 0..n {
+        // Uno más, solo para lo urgente (la vista previa): no espera detrás de un video o un
+        // PDF lento que tengan ocupados a los demás.
+        for i in 0..=n {
             let c = self.compartido.clone();
             let cfg = self.config.clone();
             let out2 = out.clone();
-            let r = std::thread::Builder::new().name(format!("nido-thumbs-{i}")).spawn(move || bucle(&c, &cfg, &out2));
+            let solo_urgente = i == n;
+            let r = std::thread::Builder::new()
+                .name(if solo_urgente { "nido-thumbs-ya".into() } else { format!("nido-thumbs-{i}") })
+                .spawn(move || bucle(&c, &cfg, &out2, solo_urgente));
             if let Err(e) = r {
                 out.send(Event::Notice {
                     level: NoticeLevel::Error,
@@ -163,7 +168,9 @@ impl Service for ThumbsService {
             Command::Thumb { path, size, mtime, urgent } => {
                 self.arrancar(self.hilos, out);
                 if self.compartido.cola().encolar(Trabajo { ruta: path, size, mtime, urgente: urgent }) {
-                    self.compartido.despertar.notify_one();
+                    // A todos: si solo despertara el hilo de lo urgente, lo normal se quedaría
+                    // esperando (son tres hilos: es barato).
+                    self.compartido.despertar.notify_all();
                 }
             }
             Command::ThumbsVisible { paths } => {
@@ -172,7 +179,7 @@ impl Service for ThumbsService {
             Command::FolderImages { dir } => {
                 self.arrancar(self.hilos, out);
                 if self.compartido.cola().encolar(Trabajo { ruta: dir, size: CARPETA, mtime: None, urgente: false }) {
-                    self.compartido.despertar.notify_one();
+                    self.compartido.despertar.notify_all();
                 }
             }
             _ => {}
@@ -181,7 +188,7 @@ impl Service for ThumbsService {
 }
 
 /// El bucle de un hilo: espera trabajo en la `Condvar`, lo hace, repite.
-fn bucle(c: &Compartido, cfg: &Config, out: &EventSink) {
+fn bucle(c: &Compartido, cfg: &Config, out: &EventSink, solo_urgente: bool) {
     loop {
         let t = {
             let mut cola = c.cola();
@@ -189,7 +196,8 @@ fn bucle(c: &Compartido, cfg: &Config, out: &EventSink) {
                 if cola.cerrada {
                     return;
                 }
-                if let Some(t) = cola.siguiente() {
+                let t = if solo_urgente { cola.siguiente_urgente() } else { cola.siguiente() };
+                if let Some(t) = t {
                     break t;
                 }
                 cola = c.despertar.wait(cola).unwrap_or_else(|e| e.into_inner());
@@ -209,7 +217,7 @@ fn bucle(c: &Compartido, cfg: &Config, out: &EventSink) {
             // Se canceló pero volvió a la vista mientras moría el proceso: un nuevo `Thumb` de
             // la UI se habría descartado por estar en curso, así que se vuelve a encolar.
             if matches!(resultado, Err(Fallo::Cancelado)) && q && !cola.cerrada && cola.encolar(t.clone()) {
-                c.despertar.notify_one();
+                c.despertar.notify_all();
             }
             q
         };

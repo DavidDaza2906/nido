@@ -53,6 +53,11 @@ pub fn current_entry(state: &State, window: WindowId) -> Option<&Entry> {
     pane.listing.by_id(pane.cursor?)
 }
 
+/// Una miniatura ya en memoria, de cualquier tamaño (la más grande primero).
+fn memory_thumb(cx: &Cx, p: &std::path::Path) -> Option<nido_core::image::SharedImage> {
+    [512, 256, 128].into_iter().find_map(|s| cx.thumbs.get(p, s))
+}
+
 /// Alto mínimo del panel para mostrar los detalles debajo de la vista previa.
 const DETAILS_MIN_PANEL_H: f32 = 320.0;
 
@@ -554,8 +559,13 @@ impl Widget for PreviewPane {
         let k = &theme.colors;
         let mut total = 0.0;
         match cx.previews.get(&e.path) {
-            // Todavía no se pidió (el retardo del cursor): el cuerpo queda en blanco.
-            None => {}
+            // Todavía no se pidió (el retardo del cursor): si ya hay una miniatura en memoria (la
+            // de la cuadrícula), se muestra al instante.
+            None => {
+                if let Some(img) = memory_thumb(cx, &e.path) {
+                    self.paint_image(canvas, body, cx, &img);
+                }
+            }
             Some(PreviewContent::Empty) => self.note(canvas, body, cx, "Sin vista previa", k.fg_dim),
             Some(PreviewContent::Pending) => self.note(canvas, body, cx, "Cargando…", k.fg_dim),
             Some(PreviewContent::Error(msg)) => self.note(canvas, body, cx, &msg, k.danger),
@@ -566,7 +576,8 @@ impl Widget for PreviewPane {
             Some(PreviewContent::ImagePath(p)) => {
                 let px = if body.w * canvas.scale() > 256.0 { 512 } else { 256 };
                 cx.thumbs.want_now(&p, px);
-                match cx.thumbs.get(&p, px).or_else(|| cx.thumbs.get(&p, if px == 512 { 256 } else { 512 })) {
+                // La nítida, o mientras llega, la que ya esté en memoria de otro tamaño.
+                match cx.thumbs.get(&p, px).or_else(|| memory_thumb(cx, &p)) {
                     Some(img) => self.paint_image(canvas, body, cx, &img),
                     None => self.note(canvas, body, cx, "Cargando…", k.fg_dim),
                 }
