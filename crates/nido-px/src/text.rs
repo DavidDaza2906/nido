@@ -122,6 +122,21 @@ impl LayoutData {
     }
 }
 
+/// Arma el contexto de fuentes y da forma a un texto corto con la familia del tema, para que
+/// la búsqueda de la familia y el archivo de la fuente queden ya cargados. Corre en otro hilo.
+fn warm_fonts(family: &str) -> FontContext {
+    let mut fcx = FontContext::new();
+    let mut lcx: LayoutContext<()> = LayoutContext::new();
+    let stack = if family.trim().is_empty() { "sans-serif".to_string() } else { format!("{family}, sans-serif") };
+    let text = "Aa 0…";
+    let mut b = lcx.ranged_builder(&mut fcx, text, 1.0, true);
+    b.push_default(StyleProperty::FontFamily(FontFamily::Source(Cow::Owned(stack))));
+    let mut l: Layout<()> = Layout::default();
+    b.build_into(&mut l, text);
+    l.break_all_lines(None);
+    fcx
+}
+
 /// Clave de la caché. Se compara campo por campo, sin reservar memoria en un acierto.
 struct Entry {
     text: Box<str>,
@@ -222,6 +237,9 @@ impl LayoutCache {
 /// El motor: contextos de parley + caché.
 pub(crate) struct Engine {
     fcx: Option<FontContext>,
+    /// fontique leyendo la caché de fontconfig en otro hilo (unos 20 ms con mil fuentes):
+    /// empieza en [`Engine::new`] y se recoge en el primer uso.
+    pending: Option<std::thread::JoinHandle<FontContext>>,
     lcx: LayoutContext<()>,
     scratch: Layout<()>,
     family: Arc<str>,
@@ -232,8 +250,15 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub fn new(family: &str) -> Self {
+        let fam = family.to_string();
+        let pending = std::thread::Builder::new()
+            .name("nido-fuentes".into())
+            .spawn(move || warm_fonts(&fam))
+            .map_err(|e| log::debug!("nido-px: sin hilo para las fuentes: {e}"))
+            .ok();
         Engine {
             fcx: None,
+            pending,
             lcx: LayoutContext::new(),
             scratch: Layout::default(),
             family: family.into(),
@@ -242,9 +267,11 @@ impl Engine {
         }
     }
 
-    /// fontique se inicia en el primer uso: así `TextEngine::new` no cuesta nada.
+    /// El contexto de fuentes: el que preparó el hilo de [`Engine::new`] (si todavía no
+    /// terminó, se espera lo que le falte) o uno nuevo si el hilo no estaba o falló.
     fn fcx(&mut self) -> &mut FontContext {
-        self.fcx.get_or_insert_with(FontContext::new)
+        let pending = &mut self.pending;
+        self.fcx.get_or_insert_with(|| pending.take().and_then(|h| h.join().ok()).unwrap_or_default())
     }
 
     /// Da forma a `text` en una sola línea (o partido en `wrap` físicos) dentro de `scratch`.

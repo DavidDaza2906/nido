@@ -73,6 +73,56 @@ struct Root {
     path: PathBuf,
     /// El `icon-theme.cache` de GTK, si existe y está al día.
     cache: Option<GtkCache>,
+    /// Sin caché de GTK (o viejo): qué hay en cada carpeta, leído una vez con `read_dir` (en
+    /// el hilo que arma la cadena). Sin esto, cada nombre que falta costaba un `stat` por
+    /// carpeta y extensión: con `~/.local/share/icons/hicolor` y su caché viejo, 1300 por
+    /// nombre.
+    index: Option<DirIndex>,
+}
+
+/// Nombre de icono → `(carpeta del tema, flags como los del caché de GTK)`.
+#[derive(Debug, Default)]
+struct DirIndex(HashMap<Box<str>, Vec<(u16, u16)>>);
+
+/// Un índice más grande que esto (un tema enorme sin caché) no se guarda: se busca a mano.
+const INDEX_MAX: usize = 100_000;
+
+impl DirIndex {
+    /// Lee las carpetas de `dirs` que existan bajo `root`. `None` si es demasiado grande.
+    fn build(root: &Path, dirs: &[SubDir]) -> Option<DirIndex> {
+        let mut map: HashMap<Box<str>, Vec<(u16, u16)>> = HashMap::new();
+        let mut n = 0usize;
+        for (i, d) in dirs.iter().enumerate().take(u16::MAX as usize) {
+            let Ok(rd) = std::fs::read_dir(root.join(&d.path)) else { continue };
+            for e in rd.flatten() {
+                let name = e.file_name();
+                let Some(name) = name.to_str() else { continue };
+                let Some((stem, ext)) = name.rsplit_once('.') else { continue };
+                let flag = match ext {
+                    "png" => GTK_PNG,
+                    "svg" => GTK_SVG,
+                    _ => continue,
+                };
+                let v = map.entry(stem.into()).or_default();
+                match v.iter_mut().find(|(dir, _)| *dir == i as u16) {
+                    Some(x) => x.1 |= flag,
+                    None => v.push((i as u16, flag)),
+                }
+                n += 1;
+                if n > INDEX_MAX {
+                    return None;
+                }
+            }
+        }
+        Some(DirIndex(map))
+    }
+
+    fn lookup<'a>(&self, name: &str, dirs: &'a [SubDir]) -> Vec<(&'a str, u16)> {
+        self.0
+            .get(name)
+            .map(|v| v.iter().filter_map(|&(i, f)| dirs.get(i as usize).map(|d| (d.path.as_str(), f))).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// Lector del `icon-theme.cache` de GTK (lo genera `gtk-update-icon-cache`; Papirus, breeze y
@@ -323,12 +373,61 @@ pub(crate) fn default_search_paths() -> Vec<PathBuf> {
     v
 }
 
+/// Lee un tema (`index.theme` y el caché de GTK de cada carpeta base). `None` si no existe.
+fn load_theme(name: &str, search: &[PathBuf]) -> Option<Arc<Theme>> {
+    let mut roots = Vec::new();
+    let mut parsed = None;
+    for base in search {
+        let root = base.join(name);
+        if !root.is_dir() {
+            continue;
+        }
+        if parsed.is_none()
+            && let Ok(text) = std::fs::read_to_string(root.join("index.theme"))
+        {
+            parsed = Some(parse_index(&text));
+        }
+        let cache = GtkCache::open(&root);
+        roots.push(Root { path: root, cache, index: None });
+    }
+    let (inherits, dirs) = parsed?;
+    for r in &mut roots {
+        if r.cache.is_none() {
+            r.index = DirIndex::build(&r.path, &dirs);
+        }
+    }
+    Some(Arc::new(Theme { roots, inherits, dirs }))
+}
+
+/// El tema pedido, sus padres (en anchura, sin repetir) y `hicolor` al final.
+fn build_chain(theme: &str, search: &[PathBuf]) -> Vec<Arc<Theme>> {
+    let mut out = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut queue = std::collections::VecDeque::from([theme.to_string()]);
+    while let Some(name) = queue.pop_front() {
+        if seen.contains(&name) || name == "hicolor" {
+            continue;
+        }
+        if let Some(t) = load_theme(&name, search) {
+            queue.extend(t.inherits.iter().cloned());
+            out.push(t);
+        }
+        seen.push(name);
+    }
+    if let Some(t) = load_theme("hicolor", search) {
+        out.push(t);
+    }
+    out
+}
+
 /// El estado detrás de [`crate::Icons`].
 pub(crate) struct IconsInner {
     theme: String,
     search: Vec<PathBuf>,
-    themes: HashMap<String, Option<Arc<Theme>>>,
-    chain: Option<Vec<Arc<Theme>>>,
+    chain: Option<Arc<[Arc<Theme>]>>,
+    /// La cadena de temas que se está leyendo en otro hilo desde [`IconsInner::new`] (unos ms
+    /// de `index.theme` y cachés de GTK que así no frenan el primer cuadro).
+    pending: Option<std::thread::JoinHandle<Vec<Arc<Theme>>>>,
     cache: HashMap<(Box<str>, u32), (Option<SharedImage>, u64)>,
     tick: u64,
     limit: usize,
@@ -337,71 +436,32 @@ pub(crate) struct IconsInner {
 const EXTS: &[&str] = if cfg!(feature = "svg") { &["png", "svg"] } else { &["png"] };
 
 impl IconsInner {
+    /// No bloquea: la cadena de temas se empieza a leer en un hilo aparte y se recoge en el
+    /// primer pedido (si el hilo no se pudo crear, se lee ahí mismo).
     pub fn new(theme: &str, search: Vec<PathBuf>) -> Self {
         let theme = if theme.trim().is_empty() { detect_theme() } else { theme.trim().to_string() };
-        IconsInner {
-            theme,
-            search,
-            themes: HashMap::new(),
-            chain: None,
-            cache: HashMap::new(),
-            tick: 0,
-            limit: DEFAULT_LIMIT,
-        }
+        let (t, s) = (theme.clone(), search.clone());
+        let pending = std::thread::Builder::new()
+            .name("nido-iconos".into())
+            .spawn(move || build_chain(&t, &s))
+            .map_err(|e| log::debug!("nido-px: sin hilo para el tema de iconos: {e}"))
+            .ok();
+        IconsInner { theme, search, chain: None, pending, cache: HashMap::new(), tick: 0, limit: DEFAULT_LIMIT }
     }
 
     pub fn theme_name(&self) -> &str {
         &self.theme
     }
 
-    fn load_theme(&mut self, name: &str) -> Option<Arc<Theme>> {
-        if let Some(t) = self.themes.get(name) {
-            return t.clone();
-        }
-        let mut roots = Vec::new();
-        let mut parsed = None;
-        for base in &self.search {
-            let root = base.join(name);
-            if !root.is_dir() {
-                continue;
-            }
-            if parsed.is_none()
-                && let Ok(text) = std::fs::read_to_string(root.join("index.theme"))
-            {
-                parsed = Some(parse_index(&text));
-            }
-            let cache = GtkCache::open(&root);
-            roots.push(Root { path: root, cache });
-        }
-        let t = parsed.map(|(inherits, dirs)| Arc::new(Theme { roots, inherits, dirs }));
-        self.themes.insert(name.to_string(), t.clone());
-        t
-    }
-
-    /// El tema pedido, sus padres (en anchura, sin repetir) y `hicolor` al final.
-    fn chain(&mut self) -> Vec<Arc<Theme>> {
+    /// La cadena de temas (la del hilo, o leída ahora si el hilo no está o falló).
+    fn chain(&mut self) -> Arc<[Arc<Theme>]> {
         if let Some(c) = &self.chain {
             return c.clone();
         }
-        let mut out = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        let mut queue = vec![self.theme.clone()];
-        while !queue.is_empty() {
-            let name = queue.remove(0);
-            if seen.contains(&name) || name == "hicolor" {
-                continue;
-            }
-            seen.push(name.clone());
-            if let Some(t) = self.load_theme(&name) {
-                queue.extend(t.inherits.iter().cloned());
-                out.push(t);
-            }
-        }
-        if let Some(t) = self.load_theme("hicolor") {
-            out.push(t);
-        }
-        self.chain = Some(out.clone());
-        out
+        let built = self.pending.take().and_then(|h| h.join().ok());
+        let c: Arc<[Arc<Theme>]> = built.unwrap_or_else(|| build_chain(&self.theme, &self.search)).into();
+        self.chain = Some(c.clone());
+        c
     }
 
     /// Busca `name` en un tema: primero coincidencia exacta de tamaño, si no la más cercana.
@@ -410,7 +470,11 @@ impl IconsInner {
         let mut best: Option<(u32, PathBuf)> = None;
         for root in &theme.roots {
             // Con caché de GTK: solo las carpetas donde el icono está, sin `stat` a ciegas.
-            let listed = root.cache.as_ref().and_then(|c| c.lookup(name));
+            let listed = match (&root.cache, &root.index) {
+                (Some(c), _) => c.lookup(name),
+                (None, Some(i)) => Some(i.lookup(name, &theme.dirs)),
+                (None, None) => None,
+            };
             if listed.as_ref().is_some_and(|l| l.is_empty()) {
                 continue;
             }
@@ -451,7 +515,7 @@ impl IconsInner {
     fn find(&mut self, names: &[String], px: u32) -> Option<PathBuf> {
         let chain = self.chain();
         for n in names {
-            for t in &chain {
+            for t in chain.iter() {
                 if let Some(p) = Self::lookup_in(t, n, px) {
                     return Some(p);
                 }
@@ -679,6 +743,43 @@ mod tests {
                 assert!(l.is_empty());
             }
         }
+    }
+
+    /// Un tema sin `icon-theme.cache`: se responde con el índice de carpetas (leído una vez),
+    /// con la misma preferencia de tamaño que con el caché.
+    #[test]
+    fn indice_sin_cache_de_gtk() {
+        let base = std::env::temp_dir().join(format!("nido-px-indice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("t");
+        for d in ["16x16/places", "48x48/places", "48x48/mimetypes"] {
+            std::fs::create_dir_all(root.join(d)).expect("carpeta temporal");
+        }
+        std::fs::write(
+            root.join("index.theme"),
+            "[Icon Theme]\nName=T\nDirectories=16x16/places,48x48/places,48x48/mimetypes,64x64/apps\n\
+             [16x16/places]\nSize=16\nType=Fixed\n[48x48/places]\nSize=48\nType=Fixed\n\
+             [48x48/mimetypes]\nSize=48\nType=Fixed\n[64x64/apps]\nSize=64\nType=Fixed\n",
+        )
+        .expect("index.theme");
+        for f in ["16x16/places/folder.png", "48x48/places/folder.png", "48x48/mimetypes/text-x-generic.png"] {
+            std::fs::write(root.join(f), b"").expect("icono");
+        }
+        std::fs::write(root.join("48x48/places/leeme.txt"), b"").expect("otro archivo");
+        let t = load_theme("t", std::slice::from_ref(&base)).expect("tema");
+        assert!(t.roots[0].cache.is_none());
+        let idx = t.roots[0].index.as_ref().expect("índice");
+        assert_eq!(idx.lookup("folder", &t.dirs).len(), 2);
+        assert!(idx.lookup("leeme", &t.dirs).is_empty());
+        assert_eq!(IconsInner::lookup_in(&t, "folder", 48), Some(root.join("48x48/places/folder.png")));
+        assert_eq!(IconsInner::lookup_in(&t, "folder", 16), Some(root.join("16x16/places/folder.png")));
+        assert_eq!(IconsInner::lookup_in(&t, "folder", 20), Some(root.join("16x16/places/folder.png")));
+        assert_eq!(
+            IconsInner::lookup_in(&t, "text-x-generic", 16),
+            Some(root.join("48x48/mimetypes/text-x-generic.png"))
+        );
+        assert_eq!(IconsInner::lookup_in(&t, "no-existe", 48), None);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
