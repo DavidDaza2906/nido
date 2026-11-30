@@ -112,8 +112,22 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             }
         }
         Some(_) => {
+            let round = tree.get(id).and_then(|n| n.props.round);
+            if let Some((r, top, bottom)) = round {
+                // Lo que asoma en las esquinas: arriba el color de la cabecera, abajo el del
+                // estado; lo de adentro se recorta redondeado.
+                let (half_t, half_b) =
+                    (Rect::new(bounds.x, bounds.y, bounds.w, r), Rect::new(bounds.x, bounds.bottom() - r, bounds.w, r));
+                canvas.fill_rect(half_t, fill_color(top, cx.theme));
+                canvas.fill_rect(half_b, fill_color(bottom, cx.theme));
+                canvas.clip_push(bounds, r);
+                canvas.fill_rect(bounds, cx.theme.colors.bg);
+            }
             for k in &kids {
                 painted += paint_node(tree, *k, canvas, cx, damage);
+            }
+            if round.is_some() {
+                canvas.clip_pop();
             }
         }
         None => {}

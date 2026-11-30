@@ -897,7 +897,9 @@ impl Widget for GridView {
             match img {
                 Some(im) => {
                     let h = canvas.upload(&im);
-                    canvas.image(&h, ibox, ImgFilter::Smooth, opacity);
+                    // Esquinas redondeadas, como las miniaturas de Finder.
+                    let rad = (ibox.w * 0.06).clamp(3.0, 8.0);
+                    canvas.image_rounded(&h, ibox, ImgFilter::Smooth, opacity, rad);
                     self.drawn.push((e.id, im));
                 }
                 None if page => {}

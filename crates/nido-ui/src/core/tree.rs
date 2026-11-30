@@ -108,6 +108,8 @@ pub struct Props {
     /// Texto de ayuda que aparece al dejar quieto el puntero encima.
     pub tooltip: Option<String>,
     pub watch: Watch,
+    /// Esquinas redondeadas para lo de adentro: radio y el color que asoma arriba y abajo.
+    pub round: Option<(f32, Fill, Fill)>,
     /// Oculto: no ocupa lugar, no se pinta ni recibe eventos.
     pub hidden: bool,
     /// Nombre para depurar y para los tests.
@@ -131,6 +133,7 @@ impl Default for Props {
             focusable: false,
             tooltip: None,
             watch: Watch::None,
+            round: None,
             hidden: false,
             name: "",
         }
@@ -179,6 +182,11 @@ impl Props {
 
     pub fn gap(mut self, g: f32) -> Self {
         self.gap = g;
+        self
+    }
+
+    pub fn round(mut self, radius: f32, top: Fill, bottom: Fill) -> Self {
+        self.round = Some((radius, top, bottom));
         self
     }
 

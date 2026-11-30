@@ -741,7 +741,7 @@ impl ListView {
                     let img = if drawn { None } else { thumb.or_else(|| self.icon(&icon_key, icon_px, cx)) };
                     if let Some(img) = img {
                         let h = canvas.upload(&img);
-                        canvas.image(&h, ir, ImgFilter::Smooth, if faded { 0.5 } else { 1.0 });
+                        canvas.image_rounded(&h, ir, ImgFilter::Smooth, if faded { 0.5 } else { 1.0 }, 3.0);
                         self.drawn.push((e.id, img));
                     }
                     tx += m.list_icon + m.gap;

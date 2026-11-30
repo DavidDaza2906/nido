@@ -648,6 +648,21 @@ impl Canvas {
     }
 
     /// Dibuja una imagen ajustada dentro de `dst` conservando la proporción.
+    /// Como [`Canvas::image`], con las esquinas de lo dibujado (ya encajado) redondeadas.
+    pub fn image_rounded(&mut self, h: &ImageHandle, dst: Rect, filter: Filter, opacity: f32, radius: f32) {
+        let Some(u) = self.images.get(&h.0) else { return };
+        let (tw, th) = (u.tex.w as f32, u.tex.h as f32);
+        if tw <= 0.0 || th <= 0.0 || dst.is_empty() {
+            return;
+        }
+        let k = (dst.w / tw).min(dst.h / th);
+        let (w, hh) = (tw * k, th * k);
+        let fit = Rect::new(dst.x + (dst.w - w) / 2.0, dst.y + (dst.h - hh) / 2.0, w, hh);
+        self.clip_push(fit, radius);
+        self.image(h, dst, filter, opacity);
+        self.clip_pop();
+    }
+
     pub fn image(&mut self, h: &ImageHandle, dst: Rect, filter: Filter, opacity: f32) {
         if dst.is_empty() || opacity <= 0.0 {
             return;
