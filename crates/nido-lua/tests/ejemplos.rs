@@ -1,4 +1,4 @@
-//! Los 3 plugins de `examples/plugins/`, cargados con `Host::load` contra un `Registry` real.
+//! Los plugins de `examples/plugins/`, cargados con `Host::load` contra un `Registry` real.
 
 mod common;
 
@@ -12,13 +12,13 @@ use nido_core::state::MenuContext;
 use std::time::{Duration, Instant, SystemTime};
 
 #[test]
-fn los_tres_cargan_sin_errores() {
+fn los_ejemplos_cargan_sin_errores() {
     let t0 = Instant::now();
     let h = load(&examples_dir(), 200);
-    eprintln!("Host::load de los 3 ejemplos: {:?}", t0.elapsed());
+    eprintln!("Host::load de los ejemplos: {:?}", t0.elapsed());
     let infos = h.host.plugins();
     let names: Vec<&str> = infos.iter().map(|p| p.id.0.as_str()).collect();
-    assert_eq!(names, ["fondo", "lineas", "preview-md"]);
+    assert_eq!(names, ["copiar-nombre", "fondo", "lineas", "preview-md"]);
     for p in &infos {
         assert!(p.enabled, "{} quedó desactivado: {:?}", p.id.0, p.error);
         assert_eq!(p.error, None);
