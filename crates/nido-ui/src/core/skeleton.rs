@@ -160,7 +160,8 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     } else {
         t.leaf(header, Box::new(Placeholder::new(PlaceholderKind::PathBar)), path_props.clone())
     };
-    let header_rule = t.leaf(root, Box::new(Rule), Props::named("raya-cabecera").height(1.0));
+    // Sin raya visible: del color de la cabecera (como la barra lateral, sin bordes).
+    let header_rule = t.leaf(root, Box::new(Seam), Props::named("raya-cabecera").height(1.0));
     let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0));
     let center = t.add(body, Kind::Column, Props::named("centro").grow(1.0));
     let tabs = t.leaf(
@@ -525,6 +526,23 @@ impl Widget for Spacer {
     }
 
     fn paint(&mut self, _canvas: &mut Canvas, _bounds: Rect, _cx: &mut Cx) {}
+
+    fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
+        Response::default()
+    }
+}
+
+/// Un hueco de 1 px del color de la cabecera: separa sin dibujar una raya.
+pub struct Seam;
+
+impl Widget for Seam {
+    fn layout(&mut self, c: Constraints, _cx: &mut Cx) -> Size {
+        c.clamp(Size::new(c.max.w.min(1e6), c.min.h.max(1.0)))
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, bounds: Rect, cx: &mut Cx) {
+        canvas.fill_rect(bounds, cx.theme.colors.surface);
+    }
 
     fn event(&mut self, _ev: &UiEvent, _bounds: Rect, _cx: &mut Cx) -> Response {
         Response::default()
