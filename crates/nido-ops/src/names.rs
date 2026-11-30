@@ -92,16 +92,29 @@ fn split_counter(stem: &[u8]) -> (&[u8], u64) {
     (stem, 1)
 }
 
+/// Largo máximo de un componente de ruta en Linux.
+const MAX_NAME: usize = 255;
+
 /// Un nombre libre junto a `dst`: `foto.jpg` → `foto (2).jpg`, `foto (2).jpg` → `foto (3).jpg`.
+#[inline(never)]
 pub(crate) fn free_name(dst: &Path, is_dir: bool) -> Result<PathBuf, FsError> {
     let parent = dst.parent().unwrap_or(Path::new("."));
     let name = dst.file_name().map(OsStr::as_bytes).unwrap_or(b"");
     let (stem, ext) = split_ext(name, is_dir);
     let (base, start) = split_counter(stem);
     for n in start + 1..start + 10_000 {
-        let mut v = Vec::with_capacity(name.len() + 8);
-        v.extend_from_slice(base);
-        v.extend_from_slice(format!(" ({n})").as_bytes());
+        let suffix = format!(" ({n})");
+        // Un componente mide como mucho 255 bytes: si no cabe, se recorta la raíz del nombre
+        // (sin partir un carácter UTF-8) y, en el caso absurdo de una extensión enorme, ésta.
+        let ext = &ext[..ext.len().min(MAX_NAME - suffix.len().min(MAX_NAME))];
+        let room = MAX_NAME.saturating_sub(suffix.len() + ext.len());
+        let mut cut = base.len().min(room);
+        while cut > 0 && cut < base.len() && (base[cut] & 0xC0) == 0x80 {
+            cut -= 1;
+        }
+        let mut v = Vec::with_capacity(MAX_NAME);
+        v.extend_from_slice(&base[..cut]);
+        v.extend_from_slice(suffix.as_bytes());
         v.extend_from_slice(ext);
         let cand = parent.join(OsString::from_vec(v));
         match std::fs::symlink_metadata(&cand) {
@@ -116,7 +129,7 @@ pub(crate) fn free_name(dst: &Path, is_dir: bool) -> Result<PathBuf, FsError> {
 /// Un nombre de archivo válido: sin `/`, sin NUL, no vacío, ni `.` ni `..`, ≤ 255 bytes.
 pub(crate) fn valid_name(name: &OsStr) -> Result<(), FsError> {
     let b = name.as_bytes();
-    if b.is_empty() || b == b"." || b == b".." || b.contains(&b'/') || b.contains(&0) || b.len() > 255 {
+    if b.is_empty() || b == b"." || b == b".." || b.contains(&b'/') || b.contains(&0) || b.len() > MAX_NAME {
         return Err(FsError::InvalidName(name.to_string_lossy().into_owned()));
     }
     Ok(())
@@ -203,6 +216,17 @@ mod tests {
         assert_eq!(free_in(d, ".bashrc", false), ".bashrc (2)");
         assert_eq!(free_in(d, "carpeta.d", true), "carpeta.d (2)");
         assert_eq!(free_in(d, "x (y)", false), "x (y) (2)");
+        // Nombres de 255 bytes: se recorta la raíz para que quepa el contador.
+        let largo = "n".repeat(255);
+        let l = free_in(d, &largo, false);
+        assert_eq!(l.len(), 255);
+        assert!(l.ends_with(" (2)"));
+        let con_ext = format!("{}.txt", "e".repeat(251));
+        let l = free_in(d, &con_ext, false);
+        assert_eq!((l.len(), l.ends_with(" (2).txt")), (255, true));
+        // Multibyte: no se parte un carácter.
+        let jp = "日".repeat(85);
+        assert!(free_in(d, &jp, false).len() <= 255);
     }
 
     #[test]

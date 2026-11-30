@@ -513,12 +513,16 @@ impl<'a> Run<'a> {
 
     /// Copia un archivo regular a un temporal junto al destino y lo renombra al final.
     pub(crate) fn copy_file(&mut self, src: &Path, sm: &Metadata, dst: &Path, place: Place, keep_times: bool) -> R {
-        let mut input = File::open(src).map_err(|e| io_fail(&e, src))?;
+        let mut input = open_regular(src).map_err(|e| io_fail(&e, src))?;
+        // Tope: lo que medía al abrir. Un archivo que sigue creciendo (un log) no se persigue
+        // hasta que el escritor pare; la copia es una foto consistente de lo que había. Con
+        // tamaño 0 (procfs, sysfs) no hay tope: se lee hasta el final.
+        let limit = input.metadata().ok().map(|m| m.len()).filter(|&n| n > 0);
         let tmp = self.temp(dst);
         let mut output =
             OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| io_fail(&e, dst))?;
         let mut guard = TmpFile(Some(tmp.clone()));
-        self.pump(&mut input, &mut output, src, dst)?;
+        self.pump(&mut input, &mut output, src, dst, limit)?;
         // Sin setuid/setgid: no se conserva el dueño, así que tampoco esos bits.
         output.set_permissions(Permissions::from_mode(sm.mode() & 0o1777)).map_err(|e| io_fail(&e, dst))?;
         if keep_times {
@@ -534,13 +538,19 @@ impl<'a> Run<'a> {
     }
 
     /// Pasa los bytes en bloques de `CHUNK`: `copy_file_range` si se puede, si no read/write.
-    fn pump(&mut self, input: &mut File, output: &mut File, src: &Path, dst: &Path) -> R {
+    fn pump(&mut self, input: &mut File, output: &mut File, src: &Path, dst: &Path, limit: Option<u64>) -> R {
         let mut cfr = true;
         let mut copied = 0u64;
         loop {
             self.check()?;
+            // Cuánto falta hasta el tope (si lo hay) y de a cuánto leer.
+            let want = match limit {
+                Some(l) if copied >= l => return Ok(()),
+                Some(l) => CHUNK.min((l - copied).min(CHUNK as u64) as usize),
+                None => CHUNK,
+            };
             let n = if cfr {
-                match copy_range(input, output, CHUNK) {
+                match copy_range(input, output, want) {
                     // Algunos FS (procfs, sysfs) dicen tamaño 0 pero sí tienen datos.
                     Ok(0) if copied == 0 => {
                         cfr = false;
@@ -563,7 +573,7 @@ impl<'a> Run<'a> {
                 if self.buf.is_empty() {
                     self.buf = vec![0; CHUNK];
                 }
-                let n = match input.read(&mut self.buf) {
+                let n = match input.read(&mut self.buf[..want]) {
                     Ok(n) => n,
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => return Err(io_fail(&e, src)),
@@ -1087,8 +1097,11 @@ impl<'a> Run<'a> {
                 if fs::symlink_metadata(path).is_ok() {
                     return Err(Fail::Err(path.into(), FsError::AlreadyExists(path.into())));
                 }
-                // Con el contenido y los permisos de la plantilla, pero con fecha de ahora.
-                self.copy_file(t, &tm, path, Place::New, false)?;
+                // Con el contenido y los permisos de la plantilla, pero con fecha de ahora. Las
+                // plantillas suelen ser enlaces (a /usr/share): se resuelven antes, porque
+                // `copy_file` abre con `O_NOFOLLOW`.
+                let real = fs::canonicalize(t).map_err(|e| io_fail(&e, t))?;
+                self.copy_file(&real, &tm, path, Place::New, false)?;
             }
         }
         self.created.push(path.into());
@@ -1199,6 +1212,20 @@ fn set_symlink_times(p: &Path, sm: &Metadata) -> io::Result<()> {
     // SAFETY: `c` es una cadena C válida y `ts` un arreglo de dos timespec, como pide utimensat.
     let r = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), ts.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
     if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Abre para leer un archivo regular sin riesgo de colgarse: `O_NONBLOCK` (abrir una FIFO sin
+/// escritor se quedaría esperando), `O_NOFOLLOW` (la ruta ya se miró con `lstat`: si entre
+/// medias la cambiaron por un enlace, no se sigue) y comprobación con `fstat` de que lo abierto
+/// es un archivo regular (si la cambiaron por una FIFO, un socket o un dispositivo, se rechaza).
+#[inline(never)]
+pub(crate) fn open_regular(p: &Path) -> io::Result<File> {
+    let f =
+        OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)?;
+    if !f.metadata()?.is_file() {
+        return Err(io::Error::other("no es un archivo regular (FIFO, socket o dispositivo)"));
+    }
+    Ok(f)
 }
 
 fn copy_range(input: &File, output: &File, len: usize) -> io::Result<usize> {

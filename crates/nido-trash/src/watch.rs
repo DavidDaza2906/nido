@@ -207,8 +207,13 @@ fn same(a: &Entry, b: &Entry) -> bool {
         && a.trash == b.trash
 }
 
+/// Orden por ruta (un solo comparador para `added` y `modified`, ver [`diff`]).
+fn por_ruta(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    a.path.cmp(&b.path)
+}
+
 /// Diferencias entre dos fotos. `None` si no cambió nada.
-pub fn diff(old: &HashMap<PathBuf, Entry>, new: &HashMap<PathBuf, Entry>) -> Option<Diff> {
+fn diff(old: &HashMap<PathBuf, Entry>, new: &HashMap<PathBuf, Entry>) -> Option<Diff> {
     let mut d = Diff::default();
     for (p, e) in new {
         match old.get(p) {
@@ -226,8 +231,10 @@ pub fn diff(old: &HashMap<PathBuf, Entry>, new: &HashMap<PathBuf, Entry>) -> Opt
         return Some(Diff { rescan: true, ..Diff::default() });
     }
     // Orden estable para quien lo consuma (y para los tests).
-    d.added.sort_by(|a, b| a.path.cmp(&b.path));
+    // Un solo comparador con nombre: así `added` y `modified` comparten una sola ordenación
+    // compilada (cada cierre generaba la suya, ~5 KB de binario).
+    d.added.sort_by(por_ruta);
     d.removed.sort();
-    d.modified.sort_by(|a, b| a.path.cmp(&b.path));
+    d.modified.sort_by(por_ruta);
     Some(d)
 }

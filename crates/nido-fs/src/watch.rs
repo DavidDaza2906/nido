@@ -12,7 +12,7 @@
 
 use crate::entry::{hidden_names, stat_entry, without_metadata};
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
-use nido_core::event::{Diff, Event};
+use nido_core::event::{Diff, Event, NoticeLevel};
 use nido_core::{EventSink, Location};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -257,7 +257,53 @@ impl Coalescer {
 struct Registry {
     by_path: HashMap<PathBuf, WatchDescriptor>,
     paths: HashMap<i32, Vec<PathBuf>>,
+    /// `inotify_add_watch` en curso (en un hilo aparte, ver [`Watcher::watch`]).
+    pending: Vec<(PathBuf, Arc<Pending>)>,
 }
+
+/// Una vigilancia que se está agregando. `Unwatch` mientras tanto la quita del registro y el
+/// hilo que la agrega la suelta al terminar.
+pub struct Pending {
+    gate: Gate,
+}
+
+/// Compuerta de un solo uso: se abre cuando termina el `inotify_add_watch`.
+#[derive(Default)]
+pub struct Gate {
+    open: AtomicBool,
+}
+
+impl Gate {
+    fn open(&self) {
+        self.open.store(true, Ordering::Release);
+    }
+
+    /// Espera hasta `max` a que se abra (sondeando cada 50 µs: en el hilo de la UI, un sueño de
+    /// 1 ms costaba ~1 ms por cada `Watch` en discos locales). Devuelve si está abierta.
+    #[inline(never)]
+    pub fn wait(&self, max: Duration) -> bool {
+        let fin = Instant::now() + max;
+        while !self.open.load(Ordering::Acquire) && Instant::now() < fin {
+            std::thread::sleep(Duration::from_micros(50));
+        }
+        self.open.load(Ordering::Acquire)
+    }
+}
+
+impl Pending {
+    pub fn gate(&self) -> &Gate {
+        &self.gate
+    }
+}
+
+/// Cuánto espera `handle(Watch)` a que el kernel conteste. En discos locales son microsegundos
+/// y la vigilancia queda activa al volver (el contrato de `List`); en un montaje de red colgado
+/// se suelta y el `List` espera en su propio hilo.
+pub const ADD_WAIT: Duration = Duration::from_millis(15);
+
+/// Solo para pruebas: retrasa el `inotify_add_watch` de las rutas que contengan este texto.
+#[cfg(test)]
+pub static TEST_SLOW_ADD: Mutex<Option<(String, Duration)>> = Mutex::new(None);
 
 fn lock(r: &Mutex<Registry>) -> MutexGuard<'_, Registry> {
     r.lock().unwrap_or_else(|e| e.into_inner())
@@ -265,6 +311,7 @@ fn lock(r: &Mutex<Registry>) -> MutexGuard<'_, Registry> {
 
 pub struct Watcher {
     watches: Watches,
+    out: EventSink,
     registry: Arc<Mutex<Registry>>,
     wake: Arc<OwnedFd>,
     stop: Arc<AtomicBool>,
@@ -284,31 +331,55 @@ impl Watcher {
         let wake = Arc::new(unsafe { OwnedFd::from_raw_fd(raw) });
         let watches = inotify.watches();
         let registry = Arc::new(Mutex::new(Registry::default()));
+        let out2 = out.clone();
         let (r, w, s) = (registry.clone(), wake.clone(), stop.clone());
         let thread =
             std::thread::Builder::new().name("nido-fs-watch".into()).spawn(move || run(inotify, r, w, s, out))?;
-        Ok(Watcher { watches, registry, wake, stop, thread: Some(thread) })
+        Ok(Watcher { watches, out: out2, registry, wake, stop, thread: Some(thread) })
     }
 
-    /// Empieza a vigilar `dir`. Si ya se vigila, no hace nada (sin conteo de referencias).
+    /// Empieza a vigilar `dir`. Si ya se vigila (o se está agregando), no hace nada.
     ///
-    /// `inotify_add_watch` se hace aquí, en el hilo que llama, para garantizar que la vigilancia
-    /// empieza antes del `List` que viene detrás (contrato de `Command::List`). Es una llamada
-    /// al sistema de microsegundos en discos locales.
-    pub fn watch(&mut self, dir: &Path) -> io::Result<()> {
-        let mut reg = lock(&self.registry);
-        if reg.by_path.contains_key(dir) {
-            return Ok(());
+    /// El `inotify_add_watch` corre en un hilo corto aparte: en un montaje de red colgado puede
+    /// quedarse esperando y el hilo de la UI no debe enterarse. Aquí se espera como mucho
+    /// [`ADD_WAIT`]; si el kernel contesta antes (lo normal) la vigilancia ya está activa al
+    /// volver, y si no, el `List` que viene detrás espera la compuerta en su hilo (contrato de
+    /// `Command::List`: vigilar antes de leer). Los errores salen como `Notice`.
+    pub fn watch(&mut self, dir: &Path) {
+        let pend = {
+            let mut reg = lock(&self.registry);
+            if reg.by_path.contains_key(dir) || reg.pending.iter().any(|(d, _)| d == dir) {
+                return;
+            }
+            let p = Arc::new(Pending { gate: Gate::default() });
+            reg.pending.push((dir.to_path_buf(), p.clone()));
+            p
+        };
+        let (watches, registry, out, path, p2) =
+            (self.watches.clone(), self.registry.clone(), self.out.clone(), dir.to_path_buf(), pend.clone());
+        let spawned = std::thread::Builder::new()
+            .name("nido-fs-addwatch".into())
+            .spawn(move || add_watch(watches, registry, out, path, p2));
+        if spawned.is_err() {
+            // Sin hilo no hay vigilancia: se suelta la compuerta para que nadie espere en balde.
+            lock(&self.registry).pending.retain(|(d, _)| d != dir);
+            pend.gate.open();
+            return;
         }
-        let wd = self.watches.add(dir, MASK)?;
-        reg.paths.entry(wd.get_watch_descriptor_id()).or_default().push(dir.to_path_buf());
-        reg.by_path.insert(dir.to_path_buf(), wd);
-        Ok(())
+        pend.gate.wait(ADD_WAIT);
+    }
+
+    /// La vigilancia en curso de `dir`, si la hay (para esperar su compuerta).
+    pub fn pending(&self, dir: &Path) -> Option<Arc<Pending>> {
+        lock(&self.registry).pending.iter().find(|(d, _)| d == dir).map(|(_, p)| p.clone())
     }
 
     /// Deja de vigilar `dir`. Si no se vigilaba, no hace nada.
     pub fn unwatch(&mut self, dir: &Path) {
         let mut reg = lock(&self.registry);
+        // Si todavía se está agregando, el hilo que la agrega ve que ya no es la vigente y la
+        // suelta al terminar.
+        reg.pending.retain(|(d, _)| d != dir);
         let Some(wd) = reg.by_path.remove(dir) else { return };
         let id = wd.get_watch_descriptor_id();
         let empty = match reg.paths.get_mut(&id) {
@@ -327,7 +398,8 @@ impl Watcher {
 
     /// Cuántas rutas se vigilan (para tests).
     pub fn watched_count(&self) -> usize {
-        lock(&self.registry).by_path.len()
+        let reg = lock(&self.registry);
+        reg.by_path.len() + reg.pending.len()
     }
 
     /// Detiene el hilo y espera a que termine.
@@ -344,6 +416,53 @@ impl Drop for Watcher {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Cuerpo del hilo que agrega una vigilancia (ver [`Watcher::watch`]).
+#[inline(never)]
+fn add_watch(mut watches: Watches, registry: Arc<Mutex<Registry>>, out: EventSink, dir: PathBuf, pend: Arc<Pending>) {
+    #[cfg(test)]
+    {
+        let slow = TEST_SLOW_ADD.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((marca, d)) = slow
+            && dir.to_string_lossy().contains(&marca)
+        {
+            std::thread::sleep(d);
+        }
+    }
+    let r = watches.add(&dir, MASK);
+    let mut reg = lock(&registry);
+    let ours = reg.pending.iter().any(|(d, p)| *d == dir && Arc::ptr_eq(p, &pend));
+    if ours {
+        reg.pending.retain(|(d, _)| *d != dir);
+    }
+    match r {
+        Ok(wd) if ours => {
+            reg.paths.entry(wd.get_watch_descriptor_id()).or_default().push(dir.clone());
+            reg.by_path.insert(dir, wd);
+        }
+        Ok(wd) => {
+            // Cancelada con `Unwatch` mientras se agregaba: se suelta, salvo que el mismo inodo
+            // lo vigile otra ruta o que un `Watch` nuevo de la misma ruta esté en curso (su
+            // `inotify_add_watch` devuelve este mismo descriptor: soltarlo lo dejaría muerto).
+            if !reg.paths.contains_key(&wd.get_watch_descriptor_id()) && !reg.pending.iter().any(|(d, _)| *d == dir) {
+                let _ = watches.remove(wd);
+            }
+        }
+        Err(e) if ours => no_vigila(&out, &dir, &e),
+        Err(_) => {}
+    }
+    drop(reg);
+    pend.gate.open();
+}
+
+/// Avisa de que no se pudo vigilar una carpeta. Lo normal: se acabó `max_user_watches` (se avisa)
+/// o la carpeta no existe (de eso ya avisa el listado).
+#[cold]
+#[inline(never)]
+fn no_vigila(out: &EventSink, dir: &Path, e: &io::Error) {
+    let level = if e.raw_os_error() == Some(libc::ENOSPC) { NoticeLevel::Warning } else { NoticeLevel::Info };
+    out.send(Event::Notice { level, text: format!("no se vigilan cambios en {}: {e}", dir.display()) });
 }
 
 fn wake_up(fd: RawFd) {

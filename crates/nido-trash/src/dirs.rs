@@ -291,14 +291,21 @@ fn unescape_mount(s: &[u8]) -> Vec<u8> {
 
 // ---- directorysizes ----
 
-/// Tamaño recursivo (suma de longitudes de archivos regulares; no se siguen enlaces).
+/// Tamaño recursivo (suma de longitudes de archivos regulares; no se siguen enlaces). Sin
+/// recursión: un árbol de ~2000 niveles (lo más que cabe en `PATH_MAX`) desbordaba la pila de
+/// 2 MiB del hilo de trabajo y abortaba el proceso.
 pub fn tree_size(p: &Path) -> u64 {
-    let Ok(m) = fs::symlink_metadata(p) else { return 0 };
-    if !m.is_dir() {
-        return m.len();
+    let mut total = 0;
+    let mut pending = vec![p.to_path_buf()];
+    while let Some(q) = pending.pop() {
+        let Ok(m) = fs::symlink_metadata(&q) else { continue };
+        if !m.is_dir() {
+            total += m.len();
+        } else if let Ok(rd) = fs::read_dir(&q) {
+            pending.extend(rd.flatten().map(|e| e.path()));
+        }
     }
-    let Ok(rd) = fs::read_dir(p) else { return 0 };
-    rd.flatten().map(|e| tree_size(&e.path())).sum()
+    total
 }
 
 /// Añade la línea `tamaño mtime nombre` del caché `directorysizes`.
