@@ -55,6 +55,15 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             canvas.clip_pop();
             painted += 1;
         }
+        // Quieto no se dibuja (el borde entre la barra lateral y los archivos lo da el cambio de
+        // color); con el puntero encima o arrastrando se ve la línea del acento. El de dos
+        // paneles sí lleva su raya: los dos lados son del mismo color.
+        Some(Kind::Splitter(sp))
+            if sp.drag.is_none() && !sp.hover && !matches!(sp.mode, super::tree::SplitMode::Ratio { .. }) =>
+        {
+            // Del color de la barra lateral: sin franja ni raya entre ella y lo demás.
+            canvas.fill_rect(bounds, cx.theme.colors.surface);
+        }
         Some(Kind::Splitter(sp)) => {
             let c = if sp.drag.is_some() || sp.hover { cx.theme.colors.accent } else { cx.theme.colors.border };
             let w = if sp.drag.is_some() || sp.hover { 2.0 } else { 1.0 };
