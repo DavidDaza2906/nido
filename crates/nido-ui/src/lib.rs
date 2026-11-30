@@ -87,6 +87,10 @@ pub trait ThumbSource {
     fn get(&self, path: &std::path::Path, size_px: u32) -> Option<nido_core::image::SharedImage>;
     /// Pedirla si no está (manda `Command::Thumb`). Idempotente.
     fn want(&self, path: &std::path::Path, size_px: u32);
+    /// Como `want`, pero es la que se está mirando (la vista previa): va antes que todo.
+    fn want_now(&self, path: &std::path::Path, size_px: u32) {
+        self.want(path, size_px);
+    }
     /// Las imágenes más recientes de una carpeta (la más nueva primero), si ya se saben para
     /// ese `mtime`; si no, las pide. Para las fotos apiladas en su icono.
     fn folder(

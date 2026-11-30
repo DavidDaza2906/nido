@@ -160,9 +160,9 @@ impl Service for ThumbsService {
 
     fn handle(&mut self, cmd: Command, out: &EventSink) {
         match cmd {
-            Command::Thumb { path, size, mtime } => {
+            Command::Thumb { path, size, mtime, urgent } => {
                 self.arrancar(self.hilos, out);
-                if self.compartido.cola().encolar(Trabajo { ruta: path, size, mtime }) {
+                if self.compartido.cola().encolar(Trabajo { ruta: path, size, mtime, urgente: urgent }) {
                     self.compartido.despertar.notify_one();
                 }
             }
@@ -171,7 +171,7 @@ impl Service for ThumbsService {
             }
             Command::FolderImages { dir } => {
                 self.arrancar(self.hilos, out);
-                if self.compartido.cola().encolar(Trabajo { ruta: dir, size: CARPETA, mtime: None }) {
+                if self.compartido.cola().encolar(Trabajo { ruta: dir, size: CARPETA, mtime: None, urgente: false }) {
                     self.compartido.despertar.notify_one();
                 }
             }
@@ -360,7 +360,7 @@ mod tests {
     }
 
     fn pedir(path: &Path, size: u32) -> Command {
-        Command::Thumb { path: path.to_path_buf(), size, mtime: None }
+        Command::Thumb { path: path.to_path_buf(), size, mtime: None, urgent: false }
     }
 
     fn mtime_secs(p: &Path) -> u64 {

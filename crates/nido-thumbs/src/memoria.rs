@@ -66,6 +66,8 @@ pub struct Memoria {
     otras: RefCell<HashMap<Clave, u64>>,
     fallidas: HashSet<PathBuf>,
     carpetas: RefCell<HashMap<PathBuf, Carpeta>>,
+    /// La última pedida con [`Memoria::want_now`].
+    urgente: RefCell<Option<Clave>>,
     cmd: Option<CommandSink>,
     /// Apagado: no pide nada (lo que ya está se sigue sirviendo).
     pub enabled: bool,
@@ -83,6 +85,7 @@ impl Memoria {
             otras: RefCell::default(),
             fallidas: HashSet::new(),
             carpetas: RefCell::default(),
+            urgente: RefCell::default(),
             cmd,
             enabled: true,
         }
@@ -142,7 +145,7 @@ impl Memoria {
         }
         // Desalojada (0) o pedido perdido: se pide otra vez.
         if self.otras.borrow().get(&k).is_some_and(|&c| c == DESALOJADA || self.cuadro.saturating_sub(c) > PERDIDO) {
-            self.pedir(k, true);
+            self.pedir(k, true, false);
         }
         None
     }
@@ -151,13 +154,27 @@ impl Memoria {
     pub fn want(&self, path: &Path, size: u32) {
         let k = (path.to_path_buf(), size);
         if !self.listas.contains_key(&k) {
-            self.pedir(k, false);
+            self.pedir(k, false, false);
         }
+    }
+
+    /// Como [`Memoria::want`], pero es la que se está mirando (la vista previa): el servicio la
+    /// hace antes que todo y no la descarta al cambiar lo visible.
+    pub fn want_now(&self, path: &Path, size: u32) {
+        let k = (path.to_path_buf(), size);
+        if self.listas.contains_key(&k) {
+            return;
+        }
+        let nueva = self.urgente.borrow().as_ref() != Some(&k);
+        if nueva {
+            *self.urgente.borrow_mut() = Some(k.clone());
+        }
+        self.pedir(k, nueva, true);
     }
 
     // Se llama desde varios lugares: una sola copia en el binario (PLAN §1, presupuesto).
     #[inline(never)]
-    fn pedir(&self, k: Clave, otra_vez: bool) {
+    fn pedir(&self, k: Clave, otra_vez: bool, urgent: bool) {
         let Some(cmd) = &self.cmd else { return };
         if !self.enabled || self.fallidas.contains(&k.0) {
             return;
@@ -171,7 +188,7 @@ impl Memoria {
             let ahora = self.cuadro;
             otras.retain(|_, c| *c != DESALOJADA && ahora.saturating_sub(*c) <= PERDIDO);
         }
-        cmd.send(Command::Thumb { path: k.0.clone(), size: k.1, mtime: None });
+        cmd.send(Command::Thumb { path: k.0.clone(), size: k.1, mtime: None, urgent });
         otras.insert(k, self.cuadro);
     }
 

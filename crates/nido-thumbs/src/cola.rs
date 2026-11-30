@@ -10,6 +10,8 @@ pub struct Trabajo {
     pub ruta: PathBuf,
     pub size: u32,
     pub mtime: Option<SystemTime>,
+    /// La de la vista previa: primero, y no se descarta por no estar en lo visible.
+    pub urgente: bool,
 }
 
 #[derive(Default)]
@@ -21,6 +23,8 @@ pub struct Cola {
     /// Índice de `trabajos` para que `encolar` (que corre en `handle`) sea O(1).
     en_cola: HashSet<(PathBuf, u32)>,
     en_curso: HashSet<(PathBuf, u32)>,
+    /// La ruta urgente vigente (la última pedida así).
+    urgente: Option<PathBuf>,
     pub cerrada: bool,
 }
 
@@ -30,7 +34,20 @@ impl Cola {
     /// Pedir una miniatura cuenta como "la quiero ahora": si la UI ya había informado de lo
     /// visible y esta ruta no estaba, se agrega al final de lo visible (hasta el próximo
     /// `ThumbsVisible`, que reemplaza todo).
-    pub fn encolar(&mut self, t: Trabajo) -> bool {
+    pub fn encolar(&mut self, mut t: Trabajo) -> bool {
+        if t.urgente {
+            // Solo una urgente a la vez: la anterior pasa a ser normal.
+            self.urgente = Some(t.ruta.clone());
+            let r = t.ruta.clone();
+            for x in &mut self.trabajos {
+                x.urgente = x.ruta == r;
+                if x.urgente && x.size == t.size {
+                    return false;
+                }
+            }
+        } else if self.urgente.as_ref() == Some(&t.ruta) {
+            t.urgente = true;
+        }
         let clave = (t.ruta.clone(), t.size);
         if self.en_curso.contains(&clave) || !self.en_cola.insert(clave) {
             return false;
@@ -52,7 +69,7 @@ impl Cola {
         let antes = self.trabajos.len();
         let en_cola = &mut self.en_cola;
         self.trabajos.retain(|t| {
-            let queda = mapa.contains_key(&t.ruta);
+            let queda = t.urgente || mapa.contains_key(&t.ruta);
             if !queda {
                 en_cola.remove(&(t.ruta.clone(), t.size));
             }
@@ -65,7 +82,12 @@ impl Cola {
     /// Saca el más urgente: el que ocupa un lugar más arriba en lo visible; a igual lugar, el
     /// más antiguo. Lo marca en curso.
     pub fn siguiente(&mut self) -> Option<Trabajo> {
-        let rank = |t: &Trabajo| self.visibles.as_ref().and_then(|v| v.get(&t.ruta).copied()).unwrap_or(usize::MAX);
+        let rank = |t: &Trabajo| {
+            if t.urgente {
+                return 0;
+            }
+            self.visibles.as_ref().and_then(|v| v.get(&t.ruta).copied()).map_or(usize::MAX, |i| i.saturating_add(1))
+        };
         let mut mejor: Option<(usize, usize)> = None;
         for (i, t) in self.trabajos.iter().enumerate() {
             let r = rank(t);
@@ -87,7 +109,7 @@ impl Cola {
 
     /// Si la UI todavía quiere esta ruta (o aún no ha dicho qué ve).
     pub fn quiere(&self, ruta: &std::path::Path) -> bool {
-        self.visibles.as_ref().is_none_or(|v| v.contains_key(ruta))
+        self.urgente.as_deref() == Some(ruta) || self.visibles.as_ref().is_none_or(|v| v.contains_key(ruta))
     }
 
     pub fn pendientes(&self) -> Vec<PathBuf> {
@@ -100,7 +122,24 @@ mod tests {
     use super::*;
 
     fn t(n: &str) -> Trabajo {
-        Trabajo { ruta: PathBuf::from(n), size: 128, mtime: None }
+        Trabajo { ruta: PathBuf::from(n), size: 128, mtime: None, urgente: false }
+    }
+
+    #[test]
+    fn la_urgente_va_primero_y_no_se_descarta() {
+        let mut c = Cola::default();
+        c.fijar_visibles(vec!["a".into(), "b".into()]);
+        assert!(c.encolar(t("a")));
+        assert!(c.encolar(t("b")));
+        assert!(c.encolar(Trabajo { urgente: true, size: 512, ..t("vista") }));
+        // Cambia lo visible (se movió la cuadrícula): la urgente sigue.
+        c.fijar_visibles(vec!["b".into()]);
+        assert!(c.quiere(std::path::Path::new("vista")));
+        assert_eq!(c.siguiente().unwrap().ruta, PathBuf::from("vista"));
+        assert_eq!(c.siguiente().unwrap().ruta, PathBuf::from("b"));
+        // Otra urgente reemplaza a la anterior, que ya no se protege.
+        assert!(c.encolar(Trabajo { urgente: true, size: 512, ..t("otra") }));
+        assert!(!c.quiere(std::path::Path::new("vista")));
     }
 
     #[test]

@@ -447,7 +447,7 @@ impl Widget for PreviewPane {
             Some(PreviewContent::Image(img)) => self.paint_image(canvas, body, cx, &img),
             Some(PreviewContent::ImagePath(p)) => {
                 let px = if body.w * canvas.scale() > 256.0 { 512 } else { 256 };
-                cx.thumbs.want(&p, px);
+                cx.thumbs.want_now(&p, px);
                 match cx.thumbs.get(&p, px).or_else(|| cx.thumbs.get(&p, if px == 512 { 256 } else { 512 })) {
                     Some(img) => self.paint_image(canvas, body, cx, &img),
                     None => self.note(canvas, body, cx, "Cargando…", k.fg_dim),

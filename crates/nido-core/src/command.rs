@@ -92,6 +92,9 @@ pub enum Command {
         path: PathBuf,
         size: u32,
         mtime: Option<SystemTime>,
+        /// La que se está mirando (la vista previa): pasa antes que todo y no se descarta
+        /// aunque no esté en lo visible. Solo vale la última urgente.
+        urgent: bool,
     },
     /// Lo que está visible ahora: se priorizan estas y se descartan las pendientes que ya no
     /// están en la lista.

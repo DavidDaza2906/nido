@@ -47,6 +47,10 @@ impl ThumbSource for Thumbs {
         self.0.want(path, size_px);
     }
 
+    fn want_now(&self, path: &Path, size_px: u32) {
+        self.0.want_now(path, size_px);
+    }
+
     fn folder(&self, dir: &Path, mtime: Option<std::time::SystemTime>) -> Option<std::sync::Arc<[std::path::PathBuf]>> {
         self.0.carpeta(dir, mtime)
     }
