@@ -76,6 +76,10 @@ pub enum Services {
     None,
 }
 
+/// Un `WakeIn` de esto o menos es un cuadro de animación (la UI pide 16 ms): se atiende con el
+/// `Frame` del compositor. Los más largos (tooltip, cursor) siguen con timer.
+const ANIM_FRAME_MS: u32 = 16;
+
 pub struct Options {
     /// Carpeta de configuración; `None` = solo los valores por defecto.
     pub config_dir: Option<PathBuf>,
@@ -156,6 +160,9 @@ struct Win {
     title: String,
     /// Sin compositor: cuándo vence el próximo `WakeIn`.
     wake_at: Option<u32>,
+    /// Una animación pidió el próximo cuadro: se despierta con el `Frame` del compositor (al
+    /// ritmo del monitor: 60, 144, 180 Hz…) en vez de con un timer.
+    wake_on_frame: bool,
     /// El compositor ya configuró la ventana (antes, `present` se ignora).
     ready: bool,
 }
@@ -476,6 +483,9 @@ impl App {
                 if let Some(i) = self.win_idx(s.window()) {
                     self.wins[i].ready = true;
                     self.wins[i].frames.remove(&s);
+                    if matches!(s, SurfaceId::Window(_)) && std::mem::take(&mut self.wins[i].wake_on_frame) {
+                        self.wake(s.window());
+                    }
                 }
             }
             WlEvent::CloseRequested(w) => self.dispatch(w, ActionId::new("win.close"), ActionArgs::new()),
@@ -694,7 +704,13 @@ impl App {
             }
             PlatformRequest::TextInput { active, cursor } => self.plat.text_input(surface, active, cursor),
             PlatformRequest::WakeIn { ms } => {
-                if self.plat.is_real() {
+                if self.plat.is_real() && ms <= ANIM_FRAME_MS {
+                    // Un cuadro de animación: al ritmo del compositor, no de un timer de 16 ms.
+                    if !win.wake_on_frame {
+                        win.wake_on_frame = true;
+                        self.plat.request_frame(SurfaceId::Window(window));
+                    }
+                } else if self.plat.is_real() {
                     self.plat.wake_in(window, ms);
                 } else {
                     let at = now.saturating_add(ms);
@@ -1053,6 +1069,7 @@ impl App {
                 mod_popups: HashMap::new(),
                 title,
                 wake_at: None,
+                wake_on_frame: false,
                 ready: !self.plat.is_real(),
             });
             self.had_windows = true;
@@ -1367,4 +1384,49 @@ fn title_of(w: &Window) -> String {
 /// `$HOME`, o `/` si no está.
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from("/"))
+}
+
+#[cfg(test)]
+mod frames {
+    use super::*;
+    use crate::plat::{Call, NullPlat};
+
+    /// Los cuadros de una animación van al ritmo del compositor (`Frame`), no de un timer de
+    /// 16 ms: en un monitor de 180 Hz son 180 por segundo, no 60.
+    #[test]
+    fn la_animacion_sigue_los_cuadros_del_compositor() {
+        let mut plat = NullPlat::new(1.0);
+        plat.real = true;
+        let opts = Options { services: Services::None, plugins: false, ..Options::default() };
+        let mb: Mailbox = Arc::new(|_| {});
+        let mut app = App::new(opts, Box::new(plat), mb);
+        let w = app.open(vec![Location::local("/")], None);
+        app.flush();
+        app.on_wl(WlEvent::Frame(SurfaceId::Window(w)));
+        app.flush();
+        let calls = |app: &App| app.plat.calls().to_vec();
+        let n0 = calls(&app).len();
+        app.dispatch(w, ActionId::new("view.set_icon_size"), ActionArgs::new().with("size", 200.0).with("zoom", 4));
+        app.flush();
+        let after: Vec<Call> = calls(&app)[n0..].to_vec();
+        assert!(after.contains(&Call::RequestFrame(SurfaceId::Window(w))), "{after:?}");
+        assert!(!after.iter().any(|c| matches!(c, Call::WakeIn(_, ms) if *ms <= ANIM_FRAME_MS)), "{after:?}");
+        // Cada `Frame` avanza la animación y pide el siguiente, hasta que termina.
+        let mut frames = 0;
+        let t0 = std::time::Instant::now();
+        loop {
+            let n = calls(&app).len();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.on_wl(WlEvent::Frame(SurfaceId::Window(w)));
+            app.flush();
+            frames += 1;
+            let asked = calls(&app)[n..].contains(&Call::RequestFrame(SurfaceId::Window(w)));
+            if !asked {
+                break;
+            }
+            assert!(t0.elapsed() < std::time::Duration::from_secs(5), "la animación no termina");
+        }
+        // 140 ms a ~5 ms por cuadro: muchos más que los 9 de 60 Hz.
+        assert!(frames > 15, "solo {frames} cuadros");
+    }
 }

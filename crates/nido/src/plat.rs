@@ -159,6 +159,7 @@ pub enum Call {
     RequestPaste(SurfaceId, bool),
     TextInput(bool),
     WakeIn(WindowId, u32),
+    RequestFrame(SurfaceId),
 }
 
 /// Plataforma sin compositor: las superficies tienen el tamaño que dice la app y cada llamada
@@ -170,17 +171,20 @@ pub struct NullPlat {
     pub sizes: HashMap<SurfaceId, (Size, f32)>,
     /// Escala para lo que se abra (por defecto 1).
     pub scale: f32,
+    /// Hacerse pasar por un compositor (`is_real`): los `WakeIn` y los cuadros pedidos quedan
+    /// anotados en vez de simularse con `App::fire_wakes`.
+    pub real: bool,
 }
 
 impl NullPlat {
     pub fn new(scale: f32) -> Self {
-        NullPlat { calls: vec![], sizes: HashMap::new(), scale: if scale > 0.0 { scale } else { 1.0 } }
+        NullPlat { calls: vec![], sizes: HashMap::new(), scale: if scale > 0.0 { scale } else { 1.0 }, real: false }
     }
 }
 
 impl Plat for NullPlat {
     fn is_real(&self) -> bool {
-        false
+        self.real
     }
     fn open_window(&mut self, id: WindowId, opts: WindowOptions) -> Result<(), String> {
         self.sizes.insert(SurfaceId::Window(id), (opts.size, self.scale));
@@ -200,7 +204,9 @@ impl Plat for NullPlat {
     fn present(&mut self, s: SurfaceId, _: &[u8], _: &[(i32, i32, i32, i32)], _: bool) {
         self.calls.push(Call::Present(s));
     }
-    fn request_frame(&mut self, _: SurfaceId) {}
+    fn request_frame(&mut self, s: SurfaceId) {
+        self.calls.push(Call::RequestFrame(s));
+    }
     fn open_popup(
         &mut self,
         window: WindowId,
