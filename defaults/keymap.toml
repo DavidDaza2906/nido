@@ -161,6 +161,10 @@ action = "win.context_menu"
 [[bind]]
 keys = "mouse:right@tab"
 action = "win.context_menu"
+[[bind]]
+keys = "mouse:right@header"
+action = "win.context_menu"
+args = { header = true }
 
 # ---- operaciones
 [[bind]]

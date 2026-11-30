@@ -27,6 +27,10 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act("view.filter", "Filtrar por nombre", "view-filter", filter).hidden_from_palette());
     r.replace(act("view.scroll", "Desplazar", "", scroll).hidden_from_palette());
     r.replace(act("view.column_width", "Ancho de columna", "", column_width).hidden_from_palette());
+    r.replace(
+        act_if("view.toggle_column", "Mostrar u ocultar la columna", "", toggle_column, toggle_column_ok)
+            .hidden_from_palette(),
+    );
 }
 
 fn grid_zoom(q: &Query) -> Option<u8> {
@@ -124,11 +128,16 @@ fn parse_key(s: &str) -> SortKey {
     }
 }
 
-/// Ordena por `key`. Si ya se ordenaba por esa clave invierte el sentido (clic en el
-/// encabezado de la columna); `desc` lo fija explícitamente.
+/// Ordena por `key` (o, sin ella, por la columna `column` que aporta el menú del encabezado).
+/// Si ya se ordenaba por esa clave invierte el sentido (clic en el encabezado de la columna);
+/// `desc` lo fija explícitamente.
 fn sort(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let key =
-        parse_key(args.str("key").filter(|k| !k.is_empty()).ok_or_else(|| bad("view.sort", "key", "falta la clave"))?);
+    let k = args.str("key").or_else(|| args.str("column")).filter(|k| !k.is_empty());
+    let k = k.ok_or_else(|| bad("view.sort", "key", "falta la clave"))?;
+    if k == "perms" {
+        return Err(bad("view.sort", "column", "no se ordena por permisos"));
+    }
+    let key = parse_key(k);
     let p = pane(ctx, args, "view.sort")?;
     p.sort.desc = match args.bool("desc") {
         Some(d) => d,
@@ -198,6 +207,67 @@ fn column_width(ctx: &mut Ctx, args: &ActionArgs) -> R {
         .ok_or_else(|| bad("view.column_width", "column", "esa columna no está en la vista"))?;
     c.width = width;
     Ok(())
+}
+
+/// Ancho con el que entra una columna que se vuelve a mostrar: el de `layout.list_columns` si
+/// está ahí, si no uno razonable.
+fn default_width(layout: &[nido_core::config::ColumnSpec], id: &str) -> f32 {
+    layout.iter().find(|c| c.id.0 == id).map(|c| c.width).unwrap_or(match id {
+        "size" | "perms" => 90.0,
+        "mtime" => 150.0,
+        "kind" => 140.0,
+        _ => 120.0,
+    })
+}
+
+/// ¿Es un id de columna que la lista sabe mostrar?
+fn known_column(id: &str) -> bool {
+    matches!(id, "name" | "size" | "mtime" | "kind" | "perms") || id.starts_with("plugin:")
+}
+
+fn toggle_column_ok(q: &Query) -> bool {
+    let Some(c) = q.args.str("column") else { return false };
+    c != "name" && known_column(c) && q.target_pane().is_some_and(|p| matches!(p.view, ViewMode::List { .. }))
+}
+
+/// Agrega o quita una columna de la vista de lista del panel (RFC 0010). «Nombre» no se quita.
+/// Al agregarla queda en el orden de `layout.list_columns` (las desconocidas, al final).
+fn toggle_column(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let col = args.str("column").ok_or_else(|| bad("view.toggle_column", "column", "falta column"))?.to_string();
+    if col == "name" {
+        return Err(bad("view.toggle_column", "column", "la columna de nombre no se quita"));
+    }
+    if !known_column(&col) {
+        return Err(bad("view.toggle_column", "column", "columna desconocida"));
+    }
+    let layout = ctx.state.layout.list_columns.clone();
+    let p = pane(ctx, args, "view.toggle_column")?;
+    let ViewMode::List { columns } = &mut p.view else {
+        return Err(bad("view.toggle_column", "pane", "el panel no está en modo lista"));
+    };
+    if let Some(i) = columns.iter().position(|c| c.id.0 == col) {
+        columns.remove(i);
+        // Ordenar por una columna que ya no se ve confunde: se vuelve al nombre.
+        if p.sort.key == SortKey::Column(ColumnId(col.clone())) || sort_key_name(&p.sort.key) == col {
+            p.sort.key = SortKey::Name;
+        }
+        return Ok(());
+    }
+    let rank = |id: &str| layout.iter().position(|c| c.id.0 == id).unwrap_or(usize::MAX);
+    let at = columns.iter().position(|c| rank(&c.id.0) > rank(&col)).unwrap_or(columns.len());
+    let width = default_width(&layout, &col);
+    columns.insert(at, nido_core::config::ColumnSpec { id: ColumnId(col), width });
+    Ok(())
+}
+
+/// El id de columna que corresponde a una clave de orden integrada.
+fn sort_key_name(k: &SortKey) -> &'static str {
+    match k {
+        SortKey::Size => "size",
+        SortKey::Mtime => "mtime",
+        SortKey::Kind => "kind",
+        _ => "",
+    }
 }
 
 #[cfg(test)]
@@ -343,5 +413,67 @@ mod tests {
         f.ok("view.scroll", ActionArgs::new().with("dy", -500));
         assert_eq!(f.pane().scroll, 0.0, "no baja de cero");
         assert!(matches!(f.run("view.scroll", none()), Err(ActionError::BadArgs { .. })));
+    }
+
+    fn columnas(f: &Fx) -> Vec<String> {
+        match &f.pane().view {
+            ViewMode::List { columns } => columns.iter().map(|c| c.id.0.clone()).collect(),
+            otro => panic!("no es lista: {otro:?}"),
+        }
+    }
+
+    fn col(c: &str) -> ActionArgs {
+        ActionArgs::new().with("column", c)
+    }
+
+    #[test]
+    fn toggle_column_quita_y_vuelve_a_poner_en_su_lugar() {
+        let mut f = fx();
+        assert!(!f.enabled("view.toggle_column", &col("size")), "solo en la vista de lista");
+        f.ok("view.list", none());
+        assert_eq!(columnas(&f), ["name", "size", "mtime", "kind"]);
+        f.ok("view.toggle_column", col("size"));
+        assert_eq!(columnas(&f), ["name", "mtime", "kind"]);
+        f.ok("view.toggle_column", col("perms"));
+        assert_eq!(columnas(&f), ["name", "mtime", "kind", "perms"], "las que no están en el layout, al final");
+        f.ok("view.toggle_column", col("size"));
+        assert_eq!(columnas(&f), ["name", "size", "mtime", "kind", "perms"], "vuelve a su lugar");
+        let ancho = match &f.pane().view {
+            ViewMode::List { columns } => columns[1].width,
+            _ => 0.0,
+        };
+        assert_eq!(ancho, 90.0);
+    }
+
+    #[test]
+    fn toggle_column_no_quita_el_nombre_ni_acepta_desconocidas() {
+        let mut f = fx();
+        f.ok("view.list", none());
+        assert!(!f.enabled("view.toggle_column", &col("name")));
+        assert!(!f.enabled("view.toggle_column", &col("inventada")));
+        assert!(!f.enabled("view.toggle_column", &none()));
+        assert!(matches!(f.run("view.toggle_column", col("name")), Err(ActionError::Disabled(_))));
+        f.ok("view.toggle_column", col("plugin:x.autor"));
+        assert_eq!(columnas(&f).last().unwrap(), "plugin:x.autor");
+    }
+
+    #[test]
+    fn quitar_la_columna_por_la_que_se_ordena_vuelve_al_nombre() {
+        let mut f = fx();
+        f.ok("view.list", none());
+        f.ok("view.sort", ActionArgs::new().with("key", "size"));
+        f.ok("view.toggle_column", col("size"));
+        assert_eq!(f.pane().sort.key, SortKey::Name);
+    }
+
+    #[test]
+    fn sort_acepta_column_del_menu_del_encabezado() {
+        let mut f = fx();
+        f.ok("view.sort", col("mtime"));
+        assert_eq!(f.pane().sort.key, SortKey::Mtime);
+        assert!(f.run("view.sort", col("perms")).is_err());
+        // `key` gana sobre `column`.
+        f.ok("view.sort", col("mtime").with("key", "size"));
+        assert_eq!(f.pane().sort.key, SortKey::Size);
     }
 }

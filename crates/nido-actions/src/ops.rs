@@ -73,7 +73,10 @@ fn paste_dest(p: &Pane, args: &ActionArgs) -> Option<PathBuf> {
 }
 
 fn paste_ok(q: &Query) -> bool {
-    !q.state.clipboard.paths.is_empty() && q.target_pane().is_some_and(|p| paste_dest(p, q.args).is_some())
+    // Mientras el `Move` de un corte sigue en marcha no se vuelve a pegar lo mismo.
+    !q.state.clipboard.paths.is_empty()
+        && q.state.clipboard.moving.is_none()
+        && q.target_pane().is_some_and(|p| paste_dest(p, q.args).is_some())
 }
 
 fn copy_path_ok(q: &Query) -> bool {
@@ -182,8 +185,10 @@ fn paste(ctx: &mut Ctx, args: &ActionArgs) -> R {
             send_job(ctx, JobSpec::Copy { sources, dest });
         }
         ClipMode::Cut => {
-            send_job(ctx, JobSpec::Move { sources, dest });
-            ctx.state.clipboard.set_files(vec![], ClipMode::Copy);
+            // Lo cortado se conserva hasta que el `Move` termine bien (`State::apply` lo vacía
+            // en `JobDone { Done }`): si falla, `ctrl+v` puede reintentar.
+            let job = send_job(ctx, JobSpec::Move { sources, dest });
+            ctx.state.clipboard.moving = Some(job);
         }
     }
     Ok(())
@@ -803,13 +808,81 @@ mod tests {
     }
 
     #[test]
-    fn paste_cut_mueve_y_vacia_el_portapapeles() {
+    fn paste_cut_mueve_y_conserva_lo_cortado_hasta_que_termina() {
         let mut f = fx();
         f.s.clipboard.set_files(vec!["/x/y".into()], ClipMode::Cut);
         f.ok("ops.paste", none());
-        assert_eq!(job_spec(&f.take()[0]), &JobSpec::Move { sources: vec!["/x/y".into()], dest: "/p".into() });
-        assert!(f.s.clipboard.paths.is_empty());
-        assert!(!f.enabled("ops.paste", &none()));
+        let cmds = f.take();
+        assert_eq!(job_spec(&cmds[0]), &JobSpec::Move { sources: vec!["/x/y".into()], dest: "/p".into() });
+        let Command::Job { id, .. } = &cmds[0] else { panic!("{:?}", cmds[0]) };
+        // Al lanzar el Move todavía no se vacía: si falla hay que poder reintentar.
+        assert_eq!(f.s.clipboard.paths.len(), 1);
+        assert_eq!(f.s.clipboard.moving, Some(*id));
+        assert!(!f.enabled("ops.paste", &none()), "no se pega dos veces mientras el Move sigue");
+    }
+
+    #[test]
+    fn un_move_que_falla_deja_lo_cortado_y_uno_que_termina_bien_lo_vacia() {
+        use nido_core::error::FsError;
+        use nido_core::event::{Event, JobResult};
+        use nido_core::state::JobKind;
+        let done = |job, result| Event::JobDone { job, kind: JobKind::Move, result };
+        let lanzar = |f: &mut Fx| {
+            f.s.clipboard.set_files(vec!["/x/y".into()], ClipMode::Cut);
+            f.ok("ops.paste", none());
+            match &f.take()[0] {
+                Command::Job { id, .. } => *id,
+                otro => panic!("{otro:?}"),
+            }
+        };
+        // Falla: sigue ahí y se puede volver a pegar.
+        let mut f = fx();
+        let job = lanzar(&mut f);
+        let serial = f.s.clipboard.serial;
+        f.s.apply(&done(job, JobResult::Failed(FsError::NoSpace)));
+        assert_eq!(f.s.clipboard.paths, vec![PathBuf::from("/x/y")]);
+        assert_eq!((f.s.clipboard.moving, f.s.clipboard.serial), (None, serial), "no se republica");
+        assert!(f.enabled("ops.paste", &none()));
+        f.ok("ops.paste", none());
+        assert!(matches!(&f.take()[..], [Command::Job { .. }]), "el reintento lanza otro Move");
+        // Cancelado y parcial tampoco lo vacían.
+        let mut g = fx();
+        let job = lanzar(&mut g);
+        g.s.apply(&done(job, JobResult::Cancelled));
+        assert_eq!(g.s.clipboard.paths.len(), 1);
+        let job = {
+            g.ok("ops.paste", none());
+            match &g.take()[0] {
+                Command::Job { id, .. } => *id,
+                otro => panic!("{otro:?}"),
+            }
+        };
+        g.s.apply(&done(job, JobResult::Partial { created: vec![], failed: vec![] }));
+        assert_eq!(g.s.clipboard.paths.len(), 1);
+        // Termina bien: se vacía (y el serial sube para que el binario publique el vaciado).
+        let mut h = fx();
+        let job = lanzar(&mut h);
+        let serial = h.s.clipboard.serial;
+        h.s.apply(&done(job, JobResult::Done { created: vec![] }));
+        assert!(h.s.clipboard.paths.is_empty());
+        assert!(h.s.clipboard.serial > serial);
+        assert!(!h.enabled("ops.paste", &none()));
+        // El fin de otro trabajo no toca lo cortado.
+        let mut i = fx();
+        lanzar(&mut i);
+        i.s.apply(&done(nido_core::ids::JobId::fresh(), JobResult::Done { created: vec![] }));
+        assert_eq!(i.s.clipboard.paths.len(), 1);
+    }
+
+    #[test]
+    fn copiar_otra_cosa_mientras_se_mueve_olvida_el_move() {
+        let mut f = fx();
+        f.s.clipboard.set_files(vec!["/x/y".into()], ClipMode::Cut);
+        f.ok("ops.paste", none());
+        f.take();
+        f.s.clipboard.set_files(vec!["/z".into()], ClipMode::Copy);
+        assert_eq!(f.s.clipboard.moving, None);
+        assert!(f.enabled("ops.paste", &none()));
     }
 
     #[test]

@@ -325,11 +325,26 @@ fn arrastrar_borde_redimensiona() {
 }
 
 #[test]
+fn hit_args_del_encabezado_trae_la_columna() {
+    let mut fx = Fx::new(many(3));
+    let b = Rect::new(100.0, 50.0, 800.0, 400.0);
+    let v = fx.view(b);
+    let placed = v.place(b.w);
+    // La primera columna es el nombre; la segunda, la que sigue en `layout.list_columns`.
+    let x0 = b.x + placed[0].x + placed[0].w / 2.0;
+    let x1 = b.x + placed[1].x + placed[1].w / 2.0;
+    assert_eq!(v.hit_args(Point::new(x0, 60.0), b).str("column"), Some("name"));
+    assert_eq!(v.hit_args(Point::new(x1, 60.0), b).str("column"), Some(v.specs[1].id.0.as_str()));
+    // Fuera del encabezado no hay `column`.
+    assert_eq!(v.hit_args(Point::new(x1, 50.0 + 28.0 + 5.0), b).str("column"), None);
+}
+
+#[test]
 fn hit_test() {
     let mut fx = Fx::new(many(3));
     let b = Rect::new(100.0, 50.0, 800.0, 400.0);
     let v = fx.view(b);
-    assert_eq!(v.hit(Point::new(150.0, 60.0), b), None, "el encabezado no es entrada ni vacío");
+    assert_eq!(v.hit(Point::new(150.0, 60.0), b), Some(HitTarget::Header), "el encabezado tiene su zona");
     assert_eq!(v.hit(Point::new(150.0, 50.0 + 28.0 + 5.0), b), Some(HitTarget::Entry));
     assert_eq!(v.hit(Point::new(150.0, 50.0 + 28.0 * 3.0 + 27.0), b), Some(HitTarget::Entry));
     assert_eq!(v.hit(Point::new(150.0, 50.0 + 28.0 * 4.0 + 1.0), b), Some(HitTarget::Empty));

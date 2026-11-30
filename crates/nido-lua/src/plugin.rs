@@ -291,6 +291,7 @@ fn menu_context(s: &str) -> mlua::Result<MenuContext> {
         "sidebar" => MenuContext::Sidebar,
         "tab" => MenuContext::Tab,
         "trash" => MenuContext::Trash,
+        "header" => MenuContext::Header,
         _ => return Err(mlua::Error::runtime(format!("contexto de menú desconocido: {s:?}"))),
     })
 }

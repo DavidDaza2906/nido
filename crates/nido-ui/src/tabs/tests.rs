@@ -143,40 +143,26 @@ fn el_titulo_es_el_nombre_de_la_carpeta() {
 // ---------------------------------------------------------------- soltar en un panel
 
 #[test]
-fn soltar_otra_pestana_en_un_panel_abre_su_carpeta_y_la_cierra() {
+fn soltar_otra_pestana_en_un_panel_manda_tab_to_pane() {
     let kit = kit_with_tabs(&["Documentos", "Descargas"]);
     let st = &kit.state;
     let w = kit.window();
-    // Un solo panel: izquierda = reemplazar lo que muestra.
+    // Una sola acción: el panel se mueve entero (RFC 0009), sin `nav.go` ni `tab.close`.
     let a = drop_actions(st, w, TabId(100), Side::Left);
-    assert_eq!(a.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), ["nav.go", "tab.close"]);
-    assert_eq!(a[0].1.path("path"), Some(PathBuf::from("/home/nido/Documentos")));
-    assert_eq!(a[0].1.pane(), Some(st.windows[0].pane().id));
-    assert_eq!(a[1].1.tab(), Some(TabId(100)));
-    // Derecha: divide, pasa al panel nuevo, navega, cierra.
+    assert_eq!(a.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), ["tab.to_pane"]);
+    assert_eq!((a[0].1.tab(), a[0].1.str("side")), (Some(TabId(100)), Some("left")));
     let a = drop_actions(st, w, TabId(101), Side::Right);
-    assert_eq!(
-        a.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(),
-        ["pane.toggle_split", "pane.focus_other", "nav.go", "tab.close"]
-    );
-    assert_eq!(a[2].1.path("path"), Some(PathBuf::from("/home/nido/Descargas")));
+    assert_eq!(a.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), ["tab.to_pane"]);
+    assert_eq!((a[0].1.tab(), a[0].1.str("side")), (Some(TabId(101)), Some("right")));
 }
 
 #[test]
-fn soltar_con_vista_dividida_va_al_panel_de_esa_mitad() {
+fn soltar_con_vista_dividida_tambien_es_to_pane_del_lado() {
     let mut kit = kit_with_tabs(&["Documentos"]);
     kit.split();
-    let (l, r) = match &kit.state.windows[0].tab().panes {
-        Panes::Split { left, right, .. } => (left.id, right.id),
-        _ => unreachable!(),
-    };
-    let st = &kit.state;
-    let a = drop_actions(st, kit.window(), TabId(100), Side::Right);
-    assert_eq!(a.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), ["nav.go", "pane.focus", "tab.close"]);
-    assert_eq!(a[0].1.pane(), Some(r));
-    assert_eq!(a[1].1.pane(), Some(r));
-    let a = drop_actions(st, kit.window(), TabId(100), Side::Left);
-    assert_eq!(a[0].1.pane(), Some(l));
+    let a = drop_actions(&kit.state, kit.window(), TabId(100), Side::Right);
+    assert_eq!(a.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), ["tab.to_pane"]);
+    assert_eq!(a[0].1.str("side"), Some("right"));
 }
 
 #[test]
@@ -187,15 +173,18 @@ fn soltar_la_pestana_activa_solo_divide() {
     let a = drop_actions(&kit.state, w, active, Side::Right);
     assert_eq!(a.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), ["pane.toggle_split"]);
     assert!(drop_actions(&kit.state, w, active, Side::Left).is_empty());
-    // Pestaña inexistente o ubicación a la que no se puede ir: nada.
+    // Pestaña inexistente: nada.
     assert!(drop_actions(&kit.state, w, TabId(9999), Side::Left).is_empty());
-    let mut kit = kit;
-    kit.state.windows[0].tabs[1].panes = Panes::Single(Pane::new(
-        Location::Search { root: "/home/nido".into(), query: "x".into() },
-        &kit.state.config,
-        &kit.state.layout,
-    ));
-    assert!(drop_actions(&kit.state, w, TabId(100), Side::Left).is_empty());
+}
+
+#[test]
+fn activar_y_reordenar_usan_las_acciones_por_id() {
+    let a = goto_action(TabId(42));
+    assert_eq!(a.len(), 1);
+    assert_eq!((a[0].0.as_str(), a[0].1.tab(), a[0].1.int("n")), ("tab.goto", Some(TabId(42)), None));
+    let a = move_to_action(TabId(7), 3);
+    assert_eq!(a.len(), 1);
+    assert_eq!((a[0].0.as_str(), a[0].1.tab(), a[0].1.int("to")), ("tab.move_to", Some(TabId(7)), Some(3)));
 }
 
 // ---------------------------------------------------------------- la barra con la Ui
@@ -208,7 +197,8 @@ fn clic_en_una_pestana_la_activa() {
     assert!(d.actions.is_empty(), "activa al soltar, para poder arrastrar una inactiva");
     let u = r.send(up(x, y, Button::Left, 120));
     assert_eq!(names(&u), ["tab.goto"]);
-    assert_eq!(u.actions[0].1.int("n"), Some(3));
+    assert_eq!(u.actions[0].1.tab(), Some(r.ids()[2]), "por id, no por número");
+    assert_eq!(u.actions[0].1.int("n"), None);
     // Sobre la activa no hace nada.
     let (x, y) = r.center_of(0);
     r.send(down(x, y, Button::Left, 300));
@@ -280,8 +270,8 @@ fn arrastrar_dentro_de_la_barra_reordena() {
     assert!(m.platform.contains(&PlatformRequest::Cursor("grabbing")), "{:?}", m.platform);
     r.send(ptr_at(PointerKind::Move, x2, y));
     let u = r.send(up(x2, y, Button::Left, 400));
-    assert_eq!(names(&u), ["tab.move_right", "tab.move_right"]);
-    assert!(u.actions.iter().all(|(_, a)| a.tab() == Some(ids[0])));
+    assert_eq!(names(&u), ["tab.move_to"]);
+    assert_eq!((u.actions[0].1.tab(), u.actions[0].1.int("to")), (Some(ids[0]), Some(2)));
     assert!(u.platform.contains(&PlatformRequest::Cursor("default")));
     assert!(r.shared.take_drop().is_none(), "dentro de la barra no hay soltar en panel");
     // Hacia la izquierda.
@@ -291,7 +281,8 @@ fn arrastrar_dentro_de_la_barra_reordena() {
     r.send(ptr_at(PointerKind::Move, x2 - 40.0, y));
     r.send(ptr_at(PointerKind::Move, x1, y));
     let u = r.send(up(x1, y, Button::Left, 700));
-    assert!(u.actions.iter().any(|(a, _)| a.as_str() == "tab.move_left"), "{:?}", names(&u));
+    assert_eq!(names(&u), ["tab.move_to"]);
+    assert_eq!(u.actions[0].1.int("to"), Some(1));
 }
 
 #[test]

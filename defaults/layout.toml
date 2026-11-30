@@ -24,10 +24,12 @@ list_columns = [
 ]
 
 # Barra de herramientas. Vacía = sin barra.
+# `icon` es un nombre del tema de iconos; si el tema no lo tiene, el botón muestra `label`
+# (un símbolo corto que cabe en el botón de 32 px). El tooltip es el título de la acción.
 toolbar = [
-  { action = "nav.back", icon = "go-previous" },
-  { action = "nav.forward", icon = "go-next" },
-  { action = "nav.up", icon = "go-up" },
-  { action = "view.toggle_mode", icon = "view-grid" },
-  { action = "pane.toggle_split", icon = "view-split-left-right" },
+  { action = "nav.back", icon = "go-previous", label = "←" },
+  { action = "nav.forward", icon = "go-next", label = "→" },
+  { action = "nav.up", icon = "go-up", label = "↑" },
+  { action = "view.toggle_mode", icon = "view-grid", label = "▦" },
+  { action = "pane.toggle_split", icon = "view-split-left-right", label = "◫" },
 ]

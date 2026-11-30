@@ -19,7 +19,8 @@
 //! | un dispositivo montado | `nav.open { device }` |
 //! | el botón de un dispositivo | `dev.eject { device }` si `can_eject`, si no `dev.unmount` |
 //! | "Conectar a un servidor…" | `dev.connect` |
-//! | el título de una sección | (se pliega o despliega, sin acción) |
+//! | el título de una sección | `sidebar.toggle_section { section }` |
+//! | soltar un lugar arrastrado | `sidebar.move_place { place, before }` |
 //!
 //! El clic medio y el derecho no pasan por aquí: los resuelve `keymap.toml`
 //! (`mouse:middle@sidebar` → `nav.open_new_tab`, `mouse:right@sidebar` → `win.context_menu`)
@@ -27,11 +28,14 @@
 //! (`places.rs`) le pasa a este widget los clics izquierdos *antes* que al keymap, porque
 //! `mouse:left@sidebar` está ligado a `nav.open` y se llevaría el clic (y el arrastre).
 //!
-//! ## Estado local
+//! ## Estado
 //!
-//! No hay acciones integradas para plegar secciones, ocultar lugares ni reordenarlos, así que
-//! eso vive solo en el widget y dura lo que la ventana (ver `rfcs/0008-W3-2-barra-lateral.md`).
-//! Los lugares con `hidden = true` en `config.toml` no se muestran nunca.
+//! El plegado y el orden de los lugares viven en el `State` (`Window::sidebar.collapsed` y
+//! `place_order`; RFC 0008): el widget los lee en cada `layout`/`sync` y nunca los cambia por su
+//! cuenta, solo devuelve las acciones. Ocultar un lugar es `sidebar.hide_place` (escribe
+//! `config.places[i].hidden`, que el widget respeta). `set_collapsed`, `move_place` y
+//! `set_place_hidden` quedan como API local (tests, uso sin estado): lo plegado y el orden se
+//! pisan con el del estado en el siguiente `layout`.
 //!
 //! El widget nunca toca el disco: la papelera llena/vacía se la avisa el módulo con un
 //! `AtomicBool`.
@@ -106,12 +110,11 @@ pub struct Sidebar {
     rows: Vec<Row>,
     /// Alto de fila de lugares (del tema; el hit-test no tiene `cx`).
     row_h: f32,
-    /// Secciones plegadas (empieza con las de `Window::sidebar.collapsed`).
+    /// Secciones plegadas (copia de `Window::sidebar.collapsed`).
     collapsed: Vec<SidebarSection>,
-    initialized: bool,
-    /// Orden de `config.places` (una permutación de `0..n`).
+    /// Orden de `config.places` (una permutación de `0..n`; copia de `sidebar.place_order`).
     order: Vec<usize>,
-    /// Lugares ocultos en esta sesión.
+    /// Lugares ocultos solo en este widget (además de los `hidden` de `config.places`).
     hidden: HashSet<usize>,
     hover: Option<Target>,
     press: Option<Press>,
@@ -204,7 +207,6 @@ impl Sidebar {
             rows: vec![],
             row_h: 30.0,
             collapsed: vec![],
-            initialized: false,
             order: vec![],
             hidden: HashSet::new(),
             hover: None,
@@ -224,7 +226,7 @@ impl Sidebar {
         self.trash_full = f;
     }
 
-    /// Pliega o despliega una sección.
+    /// Pliega o despliega una sección (solo en el widget; el estado manda en el siguiente layout).
     pub fn set_collapsed(&mut self, s: SidebarSection, collapsed: bool) {
         self.collapsed.retain(|x| *x != s);
         if collapsed {
@@ -236,7 +238,8 @@ impl Sidebar {
         self.collapsed.contains(&s)
     }
 
-    /// Oculta o muestra un lugar (índice de `config.places`) en esta sesión.
+    /// Oculta o muestra un lugar (índice de `config.places`) solo en el widget. Lo normal es
+    /// `sidebar.hide_place`, que lo guarda en `config.places`.
     pub fn set_place_hidden(&mut self, place: usize, hidden: bool) {
         if hidden {
             self.hidden.insert(place);
@@ -250,7 +253,8 @@ impl Sidebar {
         &self.order
     }
 
-    /// Mueve el lugar `place` para que quede antes de `before` (`None` = al final).
+    /// Mueve el lugar `place` para que quede antes de `before` (`None` = al final), solo en el
+    /// widget. Lo normal es `sidebar.move_place`, que lo guarda en el estado.
     pub fn move_place(&mut self, place: usize, before: Option<usize>) {
         let Some(from) = self.order.iter().position(|p| *p == place) else { return };
         if before == Some(place) {
@@ -283,16 +287,19 @@ impl Sidebar {
     /// Rehace la lista de filas a partir del estado. Devuelve si cambió algo que pida layout.
     fn rebuild(&mut self, state: &State, win: nido_core::ids::WindowId, row_h: f32) -> bool {
         self.row_h = row_h;
-        if !self.initialized {
-            self.initialized = true;
-            if let Some(w) = state.window(win) {
-                self.collapsed = w.sidebar.collapsed.clone();
-            }
-        }
-        // El orden local sigue a `config.places`: si cambió la cantidad, se rehace.
+        // Plegado y orden salen del estado (RFC 0008); un orden que ya no es una permutación de
+        // `config.places` (cambió la cantidad) se ignora.
         let n = state.config.places.len();
-        if self.order.len() != n {
-            self.order = (0..n).collect();
+        match state.window(win) {
+            Some(w) => {
+                self.collapsed.clone_from(&w.sidebar.collapsed);
+                self.order = w.sidebar.order(n);
+            }
+            None => {
+                if self.order.len() != n {
+                    self.order = (0..n).collect();
+                }
+            }
         }
         let sig = |rows: &[Row]| -> Vec<(Kind, i32, i32, bool)> {
             rows.iter().map(|r| (r.kind, r.y as i32, r.h as i32, r.button)).collect()
@@ -423,10 +430,16 @@ impl Sidebar {
                 }
             }
             (_, Kind::Header(s)) => {
-                let now = !self.is_collapsed(s);
-                self.set_collapsed(s, now);
+                let name = match s {
+                    SidebarSection::Places => "places",
+                    SidebarSection::Devices => "devices",
+                    SidebarSection::Network => "network",
+                };
                 self.hover = None;
-                Response { damage: Some(b), relayout: true, consumed: true, ..Default::default() }
+                let mut r = Self::act("sidebar.toggle_section", ActionArgs::new().with("section", name));
+                r.damage = Some(b);
+                r.consumed = true;
+                r
             }
             (_, Kind::Place(i)) => Self::act("nav.place", ActionArgs::new().with("place", i as i64)),
             (_, Kind::Device(id)) => {
@@ -448,30 +461,25 @@ impl Sidebar {
                 && slot != from
                 && slot != from + 1
             {
-                self.move_place(pi, visible.get(slot).copied());
+                let mut args = ActionArgs::new().with("place", pi as i64);
+                if let Some(before) = visible.get(slot) {
+                    args = args.with("before", *before as i64);
+                }
+                return Response {
+                    damage: Some(b),
+                    relayout: true,
+                    consumed: true,
+                    platform: vec![PlatformRequest::Cursor("default")],
+                    ..Self::act("sidebar.move_place", args)
+                };
             }
         }
-        self.rebuild_after_move(state);
         Response {
             damage: Some(b),
             relayout: true,
             consumed: true,
             platform: vec![PlatformRequest::Cursor("default")],
             ..Default::default()
-        }
-    }
-
-    fn rebuild_after_move(&mut self, state: &State) {
-        // Solo reordena las filas ya armadas: el `sync` que sigue al `relayout` las rehace con
-        // el estado completo, pero el hit-test de antes de eso ya debe ver el orden nuevo.
-        let places = self.visible_places(state);
-        let mut it = places.into_iter();
-        for r in self.rows.iter_mut() {
-            if matches!(r.kind, Kind::Place(_))
-                && let Some(i) = it.next()
-            {
-                r.kind = Kind::Place(i);
-            }
         }
     }
 

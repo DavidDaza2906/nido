@@ -178,6 +178,22 @@ pub struct SidebarState {
     pub visible: bool,
     pub width: f32,
     pub collapsed: Vec<SidebarSection>,
+    /// Orden de los lugares: una permutación de los índices de `config.places` (RFC 0008).
+    /// Vacía (o que no es una permutación válida, por ejemplo tras cambiar `config.places`)
+    /// significa el orden natural. Lo escribe `sidebar.move_place`; ver [`SidebarState::order`].
+    #[serde(default)]
+    pub place_order: Vec<usize>,
+}
+
+impl SidebarState {
+    /// El orden efectivo de `n` lugares: `place_order` si es una permutación de `0..n`, si no
+    /// el natural.
+    pub fn order(&self, n: usize) -> Vec<usize> {
+        let mut seen = vec![false; n];
+        let ok = self.place_order.len() == n
+            && self.place_order.iter().all(|&i| i < n && !std::mem::replace(&mut seen[i], true));
+        if ok { self.place_order.clone() } else { (0..n).collect() }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,17 +214,28 @@ pub struct Clip {
     pub external: bool,
     /// Sube con cada cambio. El binario publica en el sistema cuando cambia y `!external`.
     pub serial: u64,
+    /// El `Move` lanzado al pegar un corte, mientras no termine. Lo cortado se conserva hasta
+    /// que ese trabajo termina bien (`JobDone` con `Done`): si falla o se cancela sigue en el
+    /// portapapeles para reintentar. Mientras tanto no se puede pegar otra vez.
+    #[serde(default)]
+    pub moving: Option<JobId>,
 }
 
 impl Clip {
     /// Cambio hecho por nido (lo publica el binario).
     pub fn set_files(&mut self, paths: Vec<PathBuf>, mode: ClipMode) {
-        *self = Clip { paths, mode, text: None, external: false, serial: self.serial + 1 };
+        *self = Clip { paths, mode, text: None, external: false, serial: self.serial + 1, moving: None };
     }
 
     pub fn set_text(&mut self, text: String) {
-        *self =
-            Clip { paths: vec![], mode: ClipMode::Copy, text: Some(text), external: false, serial: self.serial + 1 };
+        *self = Clip {
+            paths: vec![],
+            mode: ClipMode::Copy,
+            text: Some(text),
+            external: false,
+            serial: self.serial + 1,
+            moving: None,
+        };
     }
 }
 
@@ -430,6 +457,8 @@ pub enum MenuContext {
     Sidebar,
     Tab,
     Trash,
+    /// El encabezado de columnas de la vista de lista (RFC 0010).
+    Header,
 }
 
 /// Sobre qué se abrió el menú, además del panel.
@@ -440,6 +469,8 @@ pub enum MenuTarget {
     Device(DeviceId),
     Tab(TabId),
     Path(PathBuf),
+    /// La columna del encabezado sobre la que se hizo clic (RFC 0010).
+    Column(ColumnId),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -812,7 +843,12 @@ impl Window {
             id: WindowId::fresh(),
             tabs: vec![Tab { id: TabId::fresh(), panes: Panes::Single(Pane::new(first, config, layout)) }],
             active_tab: 0,
-            sidebar: SidebarState { visible: layout.sidebar, width: layout.sidebar_width, collapsed: vec![] },
+            sidebar: SidebarState {
+                visible: layout.sidebar,
+                width: layout.sidebar_width,
+                collapsed: vec![],
+                place_order: vec![],
+            },
             modals: vec![],
             menu: None,
             palette: None,
@@ -1021,6 +1057,16 @@ impl State {
                 for w in &mut self.windows {
                     w.modals.retain(|m| !matches!(m, Modal::Conflict { job: j, .. } if j == job));
                 }
+                // El `Move` de un corte: solo si terminó bien se vacía el portapapeles (y se
+                // publica el vaciado); si no, lo cortado se conserva para reintentar.
+                if self.clipboard.moving == Some(*job) {
+                    if matches!(result, JobResult::Done { .. }) {
+                        self.clipboard.set_files(vec![], ClipMode::Copy);
+                    } else {
+                        self.clipboard.moving = None;
+                    }
+                    out.chrome = true;
+                }
                 let created = match result {
                     JobResult::Done { created } | JobResult::Partial { created, .. } => created.as_slice(),
                     _ => &[],
@@ -1106,6 +1152,7 @@ impl State {
                     text: None,
                     external: true,
                     serial: self.clipboard.serial + 1,
+                    moving: None,
                 };
                 out.chrome = true;
             }

@@ -5,7 +5,7 @@ use crate::{act, act_if};
 use nido_core::action::{ActionArgs, Ctx, Query, Registry};
 use nido_core::command::{Command, ConflictAnswer};
 use nido_core::geom::Point;
-use nido_core::ids::ReplyId;
+use nido_core::ids::{ColumnId, ReplyId};
 use nido_core::location::Location;
 use nido_core::state::{MenuContext, MenuTarget, Modal, OpenMenu, PickResult};
 
@@ -68,7 +68,8 @@ fn menu_ok(q: &Query) -> bool {
 
 /// Abre el menú contextual (`window.menu`). El contexto sale de dónde ocurrió:
 ///
-/// - `device` / `place` (barra lateral) → `Sidebar`; `tab` → `Tab`;
+/// - `device` / `place` (barra lateral) → `Sidebar`; `tab` → `Tab`; `header = true` (con
+///   `column`) → `Header`;
 /// - la papelera → `Trash`;
 /// - `entry` (clic sobre una entrada): se ajusta la selección para incluirla (si ya estaba
 ///   seleccionada se respeta toda la selección) y el contexto es `Dir` si todo lo que se
@@ -92,6 +93,11 @@ fn context_menu(ctx: &mut Ctx, args: &ActionArgs) -> R {
         (MenuContext::Sidebar, t, focused, None, None)
     } else if let Some(t) = args.tab() {
         (MenuContext::Tab, Some(MenuTarget::Tab(t)), focused, None, None)
+    } else if args.bool("header").unwrap_or(false) {
+        // El encabezado de columnas de la lista (RFC 0010): no toca la selección.
+        let p = ctx.target_pane(args).ok_or_else(|| no_pane("win.context_menu"))?;
+        let target = args.str("column").filter(|c| !c.is_empty()).map(|c| MenuTarget::Column(ColumnId(c.into())));
+        (MenuContext::Header, target, Some(p.id), None, None)
     } else {
         let p = ctx.target_pane_mut(args).ok_or_else(|| no_pane("win.context_menu"))?;
         let pane = Some(p.id);
@@ -301,6 +307,23 @@ mod tests {
         f.pane_mut().location = Location::Trash;
         f.ok("win.context_menu", none());
         assert_eq!(menu(&f).unwrap().context, MenuContext::Trash);
+    }
+
+    #[test]
+    fn menu_del_encabezado_lleva_la_columna_y_no_toca_la_seleccion() {
+        let mut f = fx();
+        f.select(&["a.txt"]);
+        let sel = f.pane().selection.clone();
+        f.ok("win.context_menu", ActionArgs::new().with("header", true).with("column", "size"));
+        let m = menu(&f).unwrap();
+        assert_eq!(m.context, MenuContext::Header);
+        assert_eq!(m.target, Some(MenuTarget::Column(ColumnId("size".into()))));
+        assert_eq!((m.pane, m.entry, m.reply), (Some(f.pane().id), None, None));
+        assert_eq!(f.pane().selection, sel);
+        assert!(f.take().is_empty());
+        // Sin `column` también abre (clic en el hueco a la derecha de la última columna).
+        f.ok("win.context_menu", ActionArgs::new().with("header", true));
+        assert_eq!(menu(&f).unwrap().target, None);
     }
 
     #[test]

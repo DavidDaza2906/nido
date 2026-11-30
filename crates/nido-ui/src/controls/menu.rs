@@ -183,6 +183,7 @@ impl<'a> MenuBuilder<'a> {
             Some(MenuTarget::Place(i)) => a = a.with_default("place", *i as i64),
             Some(MenuTarget::Device(d)) => a = a.with_default("device", ActionArgs::id_value(d.0)),
             Some(MenuTarget::Tab(t)) => a = a.with_default("tab", ActionArgs::id_value(t.0)),
+            Some(MenuTarget::Column(c)) => a = a.with_default("column", c.0.as_str()),
             Some(MenuTarget::Path(p)) if a.0.get("path").is_none() => a = a.set_path("path", p),
             _ => {}
         }
@@ -892,6 +893,63 @@ mod tests {
         let MenuRow::Submenu { rows: sub, .. } = find(&rows, "Abrir con").unwrap() else { panic!() };
         assert_eq!(sub[0].label(), "Visor");
         assert_eq!(sub.len(), 3);
+    }
+
+    #[test]
+    fn menu_del_encabezado_pasa_la_columna_y_ofrece_columnas() {
+        let mut kit = Kit::new();
+        let pane = kit.pane_id();
+        let om = OpenMenu {
+            context: MenuContext::Header,
+            pane: Some(pane),
+            entry: None,
+            target: Some(MenuTarget::Column(nido_core::ids::ColumnId("mtime".into()))),
+            pos: Point::new(0.0, 0.0),
+            reply: None,
+        };
+        let rows = MenuBuilder::new(&om).build(&mut kit.cx());
+        // "Ordenar por esta columna" lleva `column` del destino.
+        let MenuRow::Action { args, action, .. } = find(&rows, "Ordenar por esta columna").expect("ordenar") else {
+            panic!()
+        };
+        assert_eq!((action.as_str(), args.str("column"), args.pane()), ("view.sort", Some("mtime"), Some(pane)));
+        // El submenú "Columnas" alterna cada columna con su propio `column` (no se pisa).
+        let MenuRow::Submenu { rows: sub, .. } = find(&rows, "Columnas").expect("columnas") else { panic!() };
+        let cols: Vec<(&str, Option<&str>)> = sub
+            .iter()
+            .filter_map(|r| match r {
+                MenuRow::Action { action, args, .. } => Some((action.as_str(), args.str("column"))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cols,
+            [
+                ("view.toggle_column", Some("size")),
+                ("view.toggle_column", Some("mtime")),
+                ("view.toggle_column", Some("kind")),
+                ("view.toggle_column", Some("perms")),
+            ]
+        );
+        // Sin destino de columna (clic fuera de las columnas) el menú también se arma.
+        let om = OpenMenu { target: None, ..om };
+        assert!(find(&MenuBuilder::new(&om).build(&mut kit.cx()), "Columnas").is_some());
+    }
+
+    #[test]
+    fn menu_de_la_barra_lateral_ofrece_ocultar_el_lugar() {
+        let mut kit = Kit::new();
+        let om = OpenMenu {
+            context: MenuContext::Sidebar,
+            pane: Some(kit.pane_id()),
+            entry: None,
+            target: Some(MenuTarget::Place(3)),
+            pos: Point::new(0.0, 0.0),
+            reply: None,
+        };
+        let rows = MenuBuilder::new(&om).build(&mut kit.cx());
+        let MenuRow::Action { args, action, .. } = find(&rows, "Ocultar").expect("ocultar") else { panic!() };
+        assert_eq!((action.as_str(), args.int("place"), args.bool("on")), ("sidebar.hide_place", Some(3), Some(true)));
     }
 
     #[test]

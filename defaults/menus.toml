@@ -68,6 +68,8 @@ sidebar = [
   { action = "dev.unmount", label = "Desmontar" },
   { action = "dev.eject", label = "Expulsar" },
   { separator = true },
+  { action = "sidebar.hide_place", label = "Ocultar", args = { on = true } },
+  { separator = true },
   { action = "open.properties" },
 ]
 
@@ -85,4 +87,18 @@ trash = [
   { action = "ops.delete", label = "Borrar para siempre" },
   { separator = true },
   { action = "ops.empty_trash", label = "Vaciar papelera" },
+]
+
+# Clic derecho sobre el encabezado de columnas de la vista de lista (RFC 0010).
+# El menú agrega solo `column` (la columna bajo el puntero) y `pane`.
+header = [
+  { action = "view.sort", label = "Ordenar por esta columna" },
+  { action = "view.sort_desc", label = "Orden descendente" },
+  { separator = true },
+  { label = "Columnas", submenu = [
+    { action = "view.toggle_column", label = "Tamaño", args = { column = "size" } },
+    { action = "view.toggle_column", label = "Modificado", args = { column = "mtime" } },
+    { action = "view.toggle_column", label = "Tipo", args = { column = "kind" } },
+    { action = "view.toggle_column", label = "Permisos", args = { column = "perms" } },
+  ] },
 ]

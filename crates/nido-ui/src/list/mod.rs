@@ -909,12 +909,19 @@ impl Widget for ListView {
         if !bounds.contains(p) {
             return None;
         }
-        // El encabezado no es ni entrada ni espacio vacío; `HitTarget` no tiene una zona para
-        // él (RFC 0001-W2-2), así que no se informa nada.
+        // El encabezado tiene su propia zona (`mouse:right@header`, RFC 0010).
         if self.header(bounds).contains(p) {
-            return None;
+            return Some(HitTarget::Header);
         }
         Some(if self.row_at(p, bounds).is_some() { HitTarget::Entry } else { HitTarget::Empty })
+    }
+
+    /// Sobre el encabezado, la columna bajo el puntero (`column`) para el menú contextual.
+    fn hit_args(&self, p: Point, bounds: Rect) -> ActionArgs {
+        match self.column_at(p, bounds).and_then(|i| self.specs.get(i)) {
+            Some(c) => ActionArgs::new().with("column", c.id.0.as_str()),
+            None => ActionArgs::new(),
+        }
     }
 
     fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {

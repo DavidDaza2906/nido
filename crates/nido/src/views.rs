@@ -289,12 +289,16 @@ impl Widget for PaneView {
         }
     }
 
-    fn hit_args(&self, p: Point, _bounds: Rect) -> ActionArgs {
+    fn hit_args(&self, p: Point, bounds: Rect) -> ActionArgs {
         match self.under {
             Some((at, id)) if (at.x - p.x).abs() < 0.5 && (at.y - p.y).abs() < 0.5 => {
                 ActionArgs::new().with("entry", ActionArgs::id_value(id.0))
             }
-            _ => ActionArgs::new(),
+            // Sobre el encabezado de la lista: la columna (`column`, RFC 0010).
+            _ => match &self.kind {
+                Kind::List(l) => l.hit_args(p, bounds),
+                Kind::Grid(_) => ActionArgs::new(),
+            },
         }
     }
 

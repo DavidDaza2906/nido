@@ -14,15 +14,21 @@
 //! `nido_ui::tabs::drop_actions` (abrir su ubicación en ese panel y cerrar la pestaña), que se
 //! despachan por el `Registry`. El módulo nunca toca el estado.
 //!
+//! **La proporción de la vista dividida.** El esqueleto mueve el separador cambiando el `grow`
+//! de los dos paneles. Al soltar el botón izquierdo, si esa proporción difiere de
+//! `Panes::Split::ratio` se despacha `pane.set_ratio` (RFC 0009), así queda en el estado y
+//! sobrevive a recrear la `Ui` (recargar `layout.toml` o `theme.toml`).
+//!
 //! Antes de cada arrastre se le dice a la barra dónde están los paneles (`input`, solo en
 //! `Down` del botón izquierdo) y, cuando cambia la mitad que está bajo el puntero, se dañan las
 //! franjas para que muestren el destino.
 
 use crate::hooks::{Hx, Module};
+use nido_core::action::{ActionArgs, ActionId};
 use nido_core::geom::Rect;
 use nido_core::ids::{SurfaceId, WindowId};
 use nido_core::input::{Button, PointerKind, UiEvent};
-use nido_core::state::Side;
+use nido_core::state::{Panes, Side};
 use nido_ui::split::{DropState, install_strips, strip_rects};
 use nido_ui::tabs::{TabBar, drop_actions};
 use nido_ui::{Response, Slot, Ui};
@@ -90,18 +96,41 @@ impl Module for Tabs {
             }
         }
         // ¿Se soltó una pestaña sobre un panel?
-        match per.shared.take_drop() {
-            Some((tab, side)) => {
-                let actions = drop_actions(hx.state, w, tab, side);
-                Response { actions, consumed: true, damage: Some(whole(ui)), ..Default::default() }
-            }
-            None => Response::default(),
+        if let Some((tab, side)) = per.shared.take_drop() {
+            let actions = drop_actions(hx.state, w, tab, side);
+            return Response { actions, consumed: true, damage: Some(whole(ui)), ..Default::default() };
         }
+        // ¿Se soltó el separador de los paneles en otra proporción?
+        if matches!(ev, UiEvent::Pointer { kind: PointerKind::Up(Button::Left), .. })
+            && let Some(Panes::Split { ratio, .. }) = hx.state.window(w).map(|x| &x.tab().panes)
+            && let Some(now) = tree_ratio(ui)
+            && (now - ratio).abs() > RATIO_EPS
+        {
+            let args = ActionArgs::new().with("ratio", now as f64);
+            return Response { actions: vec![(ActionId::new("pane.set_ratio"), args)], ..Default::default() };
+        }
+        Response::default()
     }
 
     fn window_closed(&mut self, window: WindowId) {
         self.wins.remove(&window);
     }
+}
+
+/// Diferencia mínima entre la proporción del árbol y la del estado para avisar (evita ruido por
+/// el redondeo de píxeles).
+const RATIO_EPS: f32 = 0.004;
+
+/// La proporción que muestra el árbol (el `grow` del primer panel sobre la suma), si la vista
+/// está dividida.
+fn tree_ratio(ui: &mut Ui) -> Option<f32> {
+    let [a, b] = ui.slots().pane;
+    if ui.tree().is_hidden(b) {
+        return None;
+    }
+    let ga = ui.tree_mut().props_mut(a)?.grow;
+    let gb = ui.tree_mut().props_mut(b)?.grow;
+    (ga + gb > 0.0).then(|| ga / (ga + gb))
 }
 
 /// Todo el cuerpo de la ventana (para dañarlo tras un soltar que cambia los paneles).
@@ -306,6 +335,55 @@ mod tests {
         let Panes::Split { left, right, .. } = &win.tab().panes else { panic!("debía dividirse") };
         assert_eq!(left.location, Location::Local(d.0.clone()));
         assert_eq!(right.location, Location::Local(d.0.join("uno")));
+    }
+
+    fn ratio_del_estado(app: &App, w: WindowId) -> f32 {
+        match &app.state.window(w).expect("ventana").tab().panes {
+            Panes::Split { ratio, .. } => *ratio,
+            otro => panic!("no está dividida: {otro:?}"),
+        }
+    }
+
+    /// Soltar el separador manda `pane.set_ratio`: la proporción queda en el estado y sobrevive a
+    /// recrear la `Ui` (RFC 0009).
+    #[test]
+    fn arrastrar_el_separador_guarda_la_proporcion_en_el_estado() {
+        let d = Dir::new();
+        let (mut app, rx, w) = abrir(&d.0);
+        accion(&mut app, &rx, w, "pane.toggle_split", ActionArgs::new());
+        assert_eq!(ratio_del_estado(&app, w), 0.5);
+        let area = paneles(&app, w);
+        let primero = {
+            let ui = app.ui(w).expect("ui");
+            ui.tree().bounds(ui.slots().pane[0]).expect("panel izquierdo")
+        };
+        let sep = Point::new(primero.right() + 2.0, area.y + area.h / 2.0);
+        let destino = Point::new(area.x + area.w * 0.7, sep.y);
+        evento(&mut app, w, PointerKind::Move, sep, 10);
+        evento(&mut app, w, PointerKind::Down(Button::Left), sep, 20);
+        evento(&mut app, w, PointerKind::Move, Point::new(sep.x + 30.0, sep.y), 30);
+        evento(&mut app, w, PointerKind::Move, destino, 40);
+        // Mientras se arrastra el estado no cambia: solo al soltar.
+        assert_eq!(ratio_del_estado(&app, w), 0.5);
+        evento(&mut app, w, PointerKind::Up(Button::Left), destino, 50);
+        let r = ratio_del_estado(&app, w);
+        assert!((0.62..0.78).contains(&r), "la proporción siguió al separador: {r}");
+        // Un clic sin arrastrar en otro lado no la toca.
+        let c = Point::new(area.x + 40.0, area.y + 60.0);
+        evento(&mut app, w, PointerKind::Down(Button::Left), c, 60);
+        evento(&mut app, w, PointerKind::Up(Button::Left), c, 70);
+        assert_eq!(ratio_del_estado(&app, w), r);
+        // Al recrear la `Ui` (recargar el layout) el panel izquierdo conserva su ancho.
+        app.reload_all();
+        settle(&mut app, &rx, Duration::from_millis(60), Duration::from_secs(10));
+        assert_eq!(ratio_del_estado(&app, w), r);
+        let area = paneles(&app, w);
+        let primero = {
+            let ui = app.ui(w).expect("ui");
+            ui.tree().bounds(ui.slots().pane[0]).expect("panel izquierdo")
+        };
+        let visto = primero.w / (area.w - 5.0);
+        assert!((visto - r).abs() < 0.02, "la `Ui` nueva usa la proporción del estado: {visto} vs {r}");
     }
 
     #[test]
