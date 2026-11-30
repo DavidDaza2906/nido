@@ -100,9 +100,12 @@ poner_archivo() { # poner_archivo ORIGEN DESTINO MODO  (ORIGEN puede ser un arch
 }
 
 poner_ini() { # poner_ini ARCHIVO SECCION CLAVE VALOR
-  local f="$1" tmp
+  local f tmp
+  # si es un enlace (stow), se edita el archivo real al que apunta: así la copia de seguridad
+  # y la restauración trabajan sobre contenido y el enlace queda intacto
+  f="$(readlink -f -- "$1")"
   tmp="$(mktemp)"
-  ini_poner "$@" > "$tmp"
+  ini_poner "$f" "${@:2}" > "$tmp"
   if [[ "$modo" == simulacro ]]; then
     if [[ -f "$f" ]]; then
       decir "  editaría     $f ($3=$4):"
