@@ -26,7 +26,7 @@ use nido_theme::Theme;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-pub use watcher::{DEBOUNCE, Watcher};
+pub use watcher::{DEBOUNCE, Watcher, on_replaced};
 
 /// Un problema en un archivo de configuración.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]

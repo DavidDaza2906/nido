@@ -59,6 +59,9 @@ pub enum Msg {
     /// El portal cerró un pedido sin respuesta: cerrar su ventana.
     PortalClosed(WindowId),
     Quit,
+    /// Se instaló otro binario encima del que corre (`nido --portal`): terminar en cuanto no
+    /// haya ventanas, para que D-Bus abra el nuevo con el próximo pedido.
+    BinaryReplaced,
 }
 
 /// Cómo se le hace llegar un [`Msg`] al hilo de la UI (un canal de calloop en la app real,
@@ -220,6 +223,8 @@ pub struct App {
     pub first_listed: Option<Duration>,
     /// Algo pidió terminar (última ventana cerrada, `Msg::Quit`).
     pub exit: bool,
+    /// Llegó `Msg::BinaryReplaced`.
+    pub binary_replaced: bool,
     /// Copia de cada comando enrutado, si se pidió con [`App::record_routed`] (tests).
     pub routed: Vec<Command>,
     record: bool,
@@ -303,9 +308,8 @@ impl App {
 
         let mb = mailbox.clone();
         let waker: nido_ui::controls::pathbar::Waker = Arc::new(move || mb(Msg::Poll));
-        let real_cmd = (opts.services == Services::All).then(|| cmd.clone());
         let mods = Mods {
-            views: Views::new(real_cmd),
+            views: Views::default(),
             chrome: Chrome::new(Some(waker), opts.services == Services::All),
             places: Places::default(),
             tabs: Tabs::default(),
@@ -352,6 +356,7 @@ impl App {
             first_frame: None,
             first_listed: None,
             exit: false,
+            binary_replaced: false,
             trim_hint: false,
             routed: vec![],
             record: false,
@@ -499,6 +504,10 @@ impl App {
                 self.dirty = true;
             }
             Msg::Quit => self.exit = true,
+            Msg::BinaryReplaced => {
+                log::info!("se instaló otro binario de nido: este termina al quedar sin ventanas");
+                self.binary_replaced = true;
+            }
         }
     }
 
@@ -1398,6 +1407,9 @@ impl App {
             }
         }
         if painted {
+            // Lo visible de paneles cerrados ya no protege nada.
+            let vivos: std::collections::HashSet<u64> = self.state.panes().map(|p| p.id.0).collect();
+            self.res.thumbs.retener_vistas(|o| vivos.contains(&o));
             // Si las miniaturas pasan del tope, sale lo que no se dibujó en este cuadro.
             self.res.thumbs.fin_cuadro();
         }

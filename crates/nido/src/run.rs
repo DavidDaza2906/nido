@@ -90,6 +90,12 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
         None
     };
 
+    // El portal vive toda la sesión: si se instala otro binario, que el próximo pedido lo
+    // atienda el nuevo.
+    if o.portal {
+        watch_binary(mailbox.clone());
+    }
+
     if !o.portal || !o.locs.is_empty() {
         app.open(o.locs, o.pick);
     }
@@ -111,6 +117,9 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
         lp.dispatch(None, &mut app)?;
         log::trace!("despertar {} ms", app.now());
         app.flush();
+        if app.binary_replaced && app.state.windows.is_empty() {
+            break;
+        }
         // Un solo timer, de una vez, después de una ráfaga: no hay despertares periódicos.
         if app.trim_hint && !trim_armed {
             trim_armed = true;
@@ -138,6 +147,14 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
     }
     app.shutdown();
     Ok(app.pick_result.take())
+}
+
+/// Si se instala otro binario encima del que corre, avisa con `Msg::BinaryReplaced`.
+fn watch_binary(mailbox: Mailbox) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    if let Err(e) = nido_config::on_replaced(&exe, move || mailbox(Msg::BinaryReplaced)) {
+        log::warn!("no se pudo vigilar el binario: {e}");
+    }
 }
 
 /// Espera a que el hilo de nido-px termine de cargar las fuentes (fontique lee la configuración

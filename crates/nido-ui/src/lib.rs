@@ -100,6 +100,10 @@ pub trait ThumbSource {
     ) -> Option<std::sync::Arc<[std::path::PathBuf]>> {
         None
     }
+    /// Lo que el panel `owner` tiene a la vista (y un poco más): no se desaloja mientras siga
+    /// ahí, y el servicio hace primero lo visible de **todos** los paneles. Vacío: ya no
+    /// muestra nada.
+    fn visible(&self, _owner: u64, _paths: Vec<std::path::PathBuf>) {}
 }
 
 /// De dónde saca la UI los previews. La implementa el binario (integrados + `nido-lua`).

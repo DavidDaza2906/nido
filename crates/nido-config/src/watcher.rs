@@ -305,3 +305,25 @@ fn debounce_loop(shared: Arc<Shared>, out: EventSink, debounce: Duration) {
         }
     }
 }
+
+/// Llama a `f` (una vez, desde un hilo propio) cuando se termina de escribir o se mueve un
+/// archivo en el lugar de `path`, p. ej. al instalar otro binario encima del que corre. El
+/// hilo duerme en inotify: sin despertares si nada cambia en esa carpeta.
+pub fn on_replaced(path: &Path, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    let (Some(dir), Some(name)) = (path.parent().map(Path::to_path_buf), path.file_name().map(|n| n.to_owned())) else {
+        return Err(std::io::Error::other("ruta sin carpeta o sin nombre"));
+    };
+    let mut ino = Inotify::init()?;
+    ino.watches().add(&dir, WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO)?;
+    std::thread::Builder::new().name("nido-reemplazo".into()).spawn(move || {
+        let mut buf = [0u8; 4096];
+        loop {
+            let Ok(evs) = ino.read_events_blocking(&mut buf) else { return };
+            if evs.into_iter().any(|e| e.name == Some(name.as_os_str())) {
+                f();
+                return;
+            }
+        }
+    })?;
+    Ok(())
+}

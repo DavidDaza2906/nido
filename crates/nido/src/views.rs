@@ -11,7 +11,6 @@
 
 use crate::hooks::{Hx, Module};
 use nido_core::action::{ActionArgs, ActionId};
-use nido_core::command::{Command, CommandSink};
 use nido_core::config::InputContext;
 use nido_core::geom::{Point, Rect, Size};
 use nido_core::ids::{EntryId, PaneId};
@@ -53,7 +52,6 @@ pub struct PaneView {
     under: Option<(Point, EntryId)>,
     pointer: Option<Point>,
     info: Rc<RefCell<HashMap<PaneId, ViewInfo>>>,
-    cmd: Option<CommandSink>,
     visible_sent: Vec<PathBuf>,
 }
 
@@ -141,7 +139,7 @@ impl SelectView for Adapter<'_> {
 }
 
 impl PaneView {
-    pub fn new(pane: &Pane, info: Rc<RefCell<HashMap<PaneId, ViewInfo>>>, cmd: Option<CommandSink>) -> Self {
+    pub fn new(pane: &Pane, info: Rc<RefCell<HashMap<PaneId, ViewInfo>>>) -> Self {
         let kind = match pane.view {
             ViewMode::List { .. } => Kind::List(ListView::new(pane.id)),
             ViewMode::Grid { .. } => Kind::Grid(GridView::new(pane.id)),
@@ -154,7 +152,6 @@ impl PaneView {
             under: None,
             pointer: None,
             info,
-            cmd,
             visible_sent: vec![],
         }
     }
@@ -252,12 +249,14 @@ impl Widget for PaneView {
         self.select.paint(canvas, bounds, scroll, cx.theme);
         self.publish_info();
         self.update_under(cx.state);
-        if let (Kind::Grid(g), Some(cmd)) = (&self.kind, &self.cmd) {
-            let vis = g.visible_paths(cx.state, bounds);
-            if vis != self.visible_sent {
-                self.visible_sent = vis.clone();
-                cmd.send(Command::ThumbsVisible { paths: vis });
-            }
+        // En la lista no hay miniaturas: lo visible queda vacío.
+        let vis = match &self.kind {
+            Kind::Grid(g) => g.visible_paths(cx.state, bounds),
+            Kind::List(_) => vec![],
+        };
+        if vis != self.visible_sent {
+            self.visible_sent = vis.clone();
+            cx.thumbs.visible(self.pane.0, vis);
         }
     }
 
@@ -352,18 +351,13 @@ impl Widget for PaneView {
 
 /// El módulo de las vistas: el factory, los despertares del autoscroll, el seguimiento del
 /// cursor en la cuadrícula y la geometría para el teclado.
+#[derive(Default)]
 pub struct Views {
     live: Rc<RefCell<Vec<Weak<RefCell<PaneView>>>>>,
     info: Rc<RefCell<HashMap<PaneId, ViewInfo>>>,
-    cmd: Option<CommandSink>,
 }
 
 impl Views {
-    /// `cmd`: para `Command::ThumbsVisible` (`None` en `nido shot`).
-    pub fn new(cmd: Option<CommandSink>) -> Self {
-        Views { live: Rc::default(), info: Rc::default(), cmd }
-    }
-
     pub fn info(&self, pane: PaneId) -> Option<ViewInfo> {
         self.info.borrow().get(&pane).copied()
     }
@@ -404,9 +398,8 @@ impl Module for Views {
     fn setup(&mut self, ui: &mut Ui, _hx: &mut Hx) {
         let live = self.live.clone();
         let info = self.info.clone();
-        let cmd = self.cmd.clone();
         ui.set_pane_factory(Box::new(move |p: &Pane, _slot: PaneSlot, _cx: &mut Cx| {
-            let v = Rc::new(RefCell::new(PaneView::new(p, info.clone(), cmd.clone())));
+            let v = Rc::new(RefCell::new(PaneView::new(p, info.clone())));
             live.borrow_mut().push(Rc::downgrade(&v));
             Box::new(crate::widgets::Shared(v)) as Box<dyn Widget>
         }));

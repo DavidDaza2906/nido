@@ -54,6 +54,10 @@ impl ThumbSource for Thumbs {
     fn folder(&self, dir: &Path, mtime: Option<std::time::SystemTime>) -> Option<std::sync::Arc<[std::path::PathBuf]>> {
         self.0.carpeta(dir, mtime)
     }
+
+    fn visible(&self, owner: u64, paths: Vec<std::path::PathBuf>) {
+        self.0.visibles(owner, paths);
+    }
 }
 
 /// Lo que los plugins aportan a la UI, sobre `nido_lua::Host` (si hay plugins cargados).

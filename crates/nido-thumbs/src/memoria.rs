@@ -68,6 +68,9 @@ pub struct Memoria {
     carpetas: RefCell<HashMap<PathBuf, Carpeta>>,
     /// La última pedida con [`Memoria::want_now`].
     urgente: RefCell<Option<Clave>>,
+    /// Lo que cada panel tiene a la vista ([`Memoria::visibles`]): no se desaloja aunque ese
+    /// panel no se haya repintado en este cuadro (vista dividida con repintado parcial).
+    vistas: RefCell<HashMap<u64, Vec<PathBuf>>>,
     cmd: Option<CommandSink>,
     /// Apagado: no pide nada (lo que ya está se sigue sirviendo).
     pub enabled: bool,
@@ -86,6 +89,7 @@ impl Memoria {
             fallidas: HashSet::new(),
             carpetas: RefCell::default(),
             urgente: RefCell::default(),
+            vistas: RefCell::default(),
             cmd,
             enabled: true,
         }
@@ -99,6 +103,37 @@ impl Memoria {
     /// Empieza un cuadro: lo que se pida con `get` desde ahora cuenta como visible.
     pub fn nuevo_cuadro(&mut self) {
         self.cuadro += 1;
+    }
+
+    /// Lo que el panel `owner` tiene a la vista (`paths` vacío: nada). Manda al servicio la
+    /// unión de todos los paneles, así uno no le borra la cola al otro.
+    pub fn visibles(&self, owner: u64, paths: Vec<PathBuf>) {
+        let mut v = self.vistas.borrow_mut();
+        if paths.is_empty() {
+            if v.remove(&owner).is_none() {
+                return;
+            }
+        } else {
+            v.insert(owner, paths);
+        }
+        self.mandar_visibles(&v);
+    }
+
+    /// Olvida lo visible de los paneles que ya no existen.
+    pub fn retener_vistas(&self, vivo: impl Fn(u64) -> bool) {
+        let mut v = self.vistas.borrow_mut();
+        let antes = v.len();
+        v.retain(|o, _| vivo(*o));
+        if v.len() != antes {
+            self.mandar_visibles(&v);
+        }
+    }
+
+    fn mandar_visibles(&self, v: &HashMap<u64, Vec<PathBuf>>) {
+        let Some(cmd) = &self.cmd else { return };
+        let mut seen = HashSet::new();
+        let paths: Vec<PathBuf> = v.values().flatten().filter(|p| seen.insert(*p)).cloned().collect();
+        cmd.send(Command::ThumbsVisible { paths });
     }
 
     fn tic(&self) -> u64 {
@@ -201,13 +236,16 @@ impl Memoria {
             return;
         }
         let (ahora, duro) = (self.cuadro, self.bytes > self.tope.saturating_mul(DURO));
-        let libre = |l: &Lista| duro || l.hasta.get() < ahora;
+        let vistas = self.vistas.borrow();
+        let a_la_vista: HashSet<&Path> = vistas.values().flatten().map(PathBuf::as_path).collect();
+        let libre = |k: &Clave, l: &Lista| duro || (l.hasta.get() < ahora && !a_la_vista.contains(k.0.as_path()));
         // `uso` con los KiB (hacia abajo: nunca se suelta de menos) en los 24 bits de abajo:
         // ordenado, da el momento de corte que deja la memoria bajo el tope.
         let mut v: Vec<u64> = self
             .listas
-            .values()
-            .filter(|l| libre(l))
+            .iter()
+            .filter(|(k, l)| libre(k, l))
+            .map(|(_, l)| l)
             .map(|l| (l.uso.get() << 24) | (l.img.data.len() as u64 >> 10).clamp(1, 0xFF_FFFF))
             .collect();
         v.sort_unstable();
@@ -224,7 +262,7 @@ impl Memoria {
         let otras = self.otras.get_mut();
         let mut fuera = 0;
         self.listas.retain(|k, l| {
-            let sale = libre(l) && l.uso.get() <= corte;
+            let sale = libre(k, l) && l.uso.get() <= corte;
             if sale {
                 fuera += l.img.data.len();
                 if otras.len() >= TOPE_CLAVES {
@@ -334,6 +372,42 @@ mod tests {
         m.nuevo_cuadro();
         m.store(p(15), 64, img(64));
         assert!(m.listas.contains_key(&(p(7), 64)) && !m.listas.contains_key(&(p(8), 64)));
+    }
+
+    #[test]
+    fn lo_visible_del_otro_panel_no_sale_aunque_no_se_repinte() {
+        let (cmd, got) = CommandSink::collecting();
+        let mut m = Memoria::new(Some(cmd)).con_tope(4 * 16 * 1024);
+        // El panel 1 muestra 0 y 1; el 2 muestra 2 y 3. Cada uno avisa lo suyo.
+        m.visibles(1, vec![p(0), p(1)]);
+        m.visibles(2, vec![p(2), p(3)]);
+        let ultimo = |got: &std::sync::Arc<std::sync::Mutex<Vec<Command>>>| match got.lock().unwrap().last() {
+            Some(Command::ThumbsVisible { paths }) => paths.len(),
+            c => panic!("{c:?}"),
+        };
+        // Al servicio le llega la unión: uno no le borra la cola al otro.
+        assert_eq!(ultimo(&got), 4);
+        for i in 0..4 {
+            m.store(p(i), 64, img(64));
+        }
+        // Solo se repinta el panel 2 durante varios cuadros, y llegan miniaturas nuevas suyas.
+        for i in 4..8 {
+            m.nuevo_cuadro();
+            m.nuevo_cuadro();
+            m.get(&p(2), 64);
+            m.get(&p(3), 64);
+            m.store(p(i), 64, img(64));
+            m.fin_cuadro();
+        }
+        assert!(m.listas.contains_key(&(p(0), 64)) && m.listas.contains_key(&(p(1), 64)), "las del panel 1 siguen");
+        // Al cerrarse el panel 1, ya no protege nada.
+        m.retener_vistas(|o| o == 2);
+        assert_eq!(ultimo(&got), 2);
+        m.nuevo_cuadro();
+        m.nuevo_cuadro();
+        m.fin_cuadro();
+        m.store(p(9), 64, img(64));
+        assert!(!m.listas.contains_key(&(p(0), 64)), "sale al dejar de verse");
     }
 
     #[test]
