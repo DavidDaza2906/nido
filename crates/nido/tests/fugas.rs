@@ -263,12 +263,12 @@ fn una_hora_navegando_sin_fugas() {
     assert!(tope.texturas.1 <= 2 * nido_px::TEXTURE_BUDGET, "texturas: {tope:?}");
     assert!(tope.textos_raster <= 2 * 8 * 1048576, "textos rasterizados: {tope:?}");
     assert!(miniaturas > 100, "la prueba tiene que haber pedido miniaturas");
-    // El RSS se estabiliza: lo máximo de la segunda mitad no pasa lo máximo de la primera
-    // (después de calentar) en más de un 10 % o 4 MB.
-    let calentar = (minutos / 10).max(1);
-    let mitad = minutos / 2;
-    let primera = curva[calentar..mitad].iter().map(|m| m.rss_kb).max().unwrap_or(0);
-    let segunda = curva[mitad..].iter().map(|m| m.rss_kb).max().unwrap_or(0);
+    // El RSS se estabiliza: se calienta el primer tercio (las cachés de layouts y de claves
+    // tardan en llegar a su tope); lo máximo del último tercio no pasa lo máximo del tercio
+    // del medio en más de un 10 % o 4 MB.
+    let t = (minutos / 3).max(1);
+    let primera = curva[t..2 * t].iter().map(|m| m.rss_kb).max().unwrap_or(0);
+    let segunda = curva[2 * t..].iter().map(|m| m.rss_kb).max().unwrap_or(0);
     let margen = (primera / 10).max(4 * 1024);
     assert!(segunda <= primera + margen, "el RSS sigue creciendo: {primera} kB → {segunda} kB");
 }

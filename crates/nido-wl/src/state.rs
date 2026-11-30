@@ -766,6 +766,9 @@ impl WlState {
             log::debug!("buffer nuevo sin cuadro anterior y daño parcial: se pide repintar todo");
         }
         if damage.is_empty() {
+            if !complete {
+                s.bufs[b].stale = Stale::full();
+            }
             return Presented::Done;
         }
         for (j, other) in s.bufs.iter_mut().enumerate() {
