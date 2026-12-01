@@ -62,7 +62,7 @@ ini_poner() {
       if (dentro) vista = 1
       print; next
     }
-    dentro && index($0, clave "=") == 1 { if (!puesto) { print clave "=" valor; puesto = 1 } ; next }
+    dentro && $0 ~ ("^[ \t]*" clave "[ \t]*=") { if (!puesto) { print clave "=" valor; puesto = 1 } ; next }
     { print }
     END {
       cierra()
@@ -122,8 +122,10 @@ poner_ini() { # poner_ini ARCHIVO SECCION CLAVE VALOR
   decir "  listo        $f ($3=$4)"
 }
 
-plantilla() { # plantilla ARCHIVO.in -> stdout con @BIN@ resuelto
-  sed "s|@BIN@|$bin_destino|g" "$1"
+plantilla() { # plantilla ARCHIVO.in -> stdout con @BIN@ resuelto (entre comillas para Exec=)
+  local bin_esc
+  bin_esc="$(printf '%s' "$bin_destino" | sed 's/[\\&|]/\\&/g')"
+  sed "s|@BIN@|\"$bin_esc\"|g" "$1"
 }
 
 # ---- deshacer -------------------------------------------------------------------------
@@ -191,19 +193,30 @@ tmp_svc="$(mktemp)"
 trap 'rm -f "$tmp_svc"' EXIT
 
 poner_archivo "$origen_bin" "$bin_destino" 755
-poner_archivo "$aqui/nido.desktop" "$desktop_destino" 644
+tmp_desk="$(mktemp)"
+sed "s|^Exec=nido |Exec=@BIN@ |" "$aqui/nido.desktop" > "$tmp_desk"
+plantilla "$tmp_desk" > "$tmp_desk.2" && mv "$tmp_desk.2" "$tmp_desk"
+poner_archivo "$tmp_desk" "$desktop_destino" 644
+rm -f "$tmp_desk"
 plantilla "$aqui/org.freedesktop.FileManager1.service.in" > "$tmp_svc"
 poner_archivo "$tmp_svc" "$fm1_destino" 644
 plantilla "$aqui/org.freedesktop.impl.portal.desktop.nido.service.in" > "$tmp_svc"
 poner_archivo "$tmp_svc" "$portal_svc_destino" 644
 poner_archivo "$aqui/nido.portal" "$portal_destino" 644
 
-# portals.conf: si no existía se replica el orden de preferencia de fábrica de Hyprland
-# (hyprland;gtk) para que los demás portales sigan igual; solo FileChooser pasa a nido.
+# portals.conf: si no existía se parte del de fábrica del escritorio actual
+# ($XDG_CURRENT_DESKTOP), para que los demás portales sigan igual; solo FileChooser pasa a
+# nido. Sin uno de fábrica, «gtk» por defecto.
 clave_fc=org.freedesktop.impl.portal.FileChooser
 if [[ ! -f "$portals_conf" ]]; then
   tmp_pc="$(mktemp)"
-  ini_poner /dev/null preferred default "hyprland;gtk" > "$tmp_pc"
+  escritorio="$(printf '%s' "${XDG_CURRENT_DESKTOP:-}" | cut -d: -f1 | tr '[:upper:]' '[:lower:]')"
+  fabrica="/usr/share/xdg-desktop-portal/${escritorio}-portals.conf"
+  if [[ -n "$escritorio" && -f "$fabrica" ]]; then
+    cat "$fabrica" > "$tmp_pc"
+  else
+    ini_poner /dev/null preferred default "gtk" > "$tmp_pc"
+  fi
   ini_poner "$tmp_pc" preferred "$clave_fc" nido > "$tmp_svc"
   rm -f "$tmp_pc"
   poner_archivo "$tmp_svc" "$portals_conf" 644

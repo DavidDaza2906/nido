@@ -75,35 +75,52 @@ matching names.
 | Shortcut | Action | What it does |
 |---|---|---|
 | `alt+up` | `nav.up` | parent folder (also `backspace`) |
-| `alt+left` / `alt+right` | `nav.back` / `nav.forward` | back / forward (also the mouse side buttons) |
+| `alt+left` | `nav.back` | back (also the mouse side buttons) |
+| `alt+right` | `nav.forward` | forward |
 | `alt+home` | `nav.home` | home folder |
 | `return` | `nav.open` | open (also double click) |
 | `ctrl+return` | `nav.open_new_tab` | open in a new tab (also middle click) |
 | `ctrl+l` | `nav.edit_path` | type a path |
 | `ctrl+f` | `nav.search` | search in the folder |
+| `alt+1` | `nav.place` | go to the first sidebar place (`alt+2` … `alt+9` the next ones) |
 | `f5` | `nav.refresh` | refresh (also `ctrl+r`) |
-| `ctrl+a` / `ctrl+i` | `sel.all` / `sel.invert` | select all / invert selection |
-| `ctrl+c` / `ctrl+x` / `ctrl+v` | `ops.copy` / `ops.cut` / `ops.paste` | copy / cut / paste |
+| `ctrl+a` | `sel.all` | select all |
+| `ctrl+i` | `sel.invert` | invert selection |
+| `ctrl+c` | `ops.copy` | copy |
+| `ctrl+x` | `ops.cut` | cut |
+| `ctrl+v` | `ops.paste` | paste |
 | `ctrl+shift+c` | `ops.copy_path` | copy the path as text |
 | `delete` | `ops.trash` | move to trash |
 | `shift+delete` | `ops.delete` | delete permanently |
 | `f2` | `ops.rename` | rename |
 | `ctrl+shift+n` | `ops.mkdir` | new folder |
+| `ctrl+alt+n` | `ops.touch` | new file |
+| `ctrl+d` | `ops.duplicate` | duplicate |
 | `ctrl+z` | `ops.undo` | undo |
 | `f4` | `open.terminal` | open a terminal here |
+| `ctrl+shift+o` | `open.with_dialog` | open with another application |
 | `alt+return` | `open.properties` | properties |
 | `ctrl+h` | `view.toggle_hidden` | show or hide hidden files |
-| `ctrl+1` / `ctrl+2` | `view.grid` / `view.list` | icon view / list view |
-| `ctrl+equal` / `ctrl+minus` | `view.zoom_in` / `view.zoom_out` | zoom (also `ctrl` + wheel) |
+| `ctrl+1` | `view.grid` | icon view |
+| `ctrl+2` | `view.list` | list view |
+| `ctrl+equal` | `view.zoom_in` | zoom in (also `ctrl` + wheel) |
+| `ctrl+minus` | `view.zoom_out` | zoom out (`ctrl+0` resets) |
 | `f9` | `view.toggle_sidebar` | sidebar |
 | `f11` | `view.toggle_preview` | preview panel |
-| `ctrl+t` / `ctrl+w` | `tab.new` / `tab.close` | new tab / close tab |
+| `ctrl+t` | `tab.new` | new tab |
+| `ctrl+w` | `tab.close` | close tab |
+| `ctrl+tab` | `tab.next` | next tab (`ctrl+shift+tab` the previous one) |
 | `ctrl+shift+t` | `tab.reopen` | reopen the last closed tab |
 | `f3` | `pane.toggle_split` | split view |
 | `tab` | `pane.focus_other` | focus the other pane |
-| `f7` / `f8` | `pane.copy_to_other` / `pane.move_to_other` | copy / move to the other pane |
+| `f7` | `pane.copy_to_other` | copy to the other pane |
+| `f8` | `pane.move_to_other` | move to the other pane |
 | `ctrl+p` | `win.palette` | command palette |
 | `f1` | `win.help` | help and shortcuts |
+| `ctrl+n` | `win.new` | new window |
+| `ctrl+q` | `win.close` | close the window |
+| `ctrl+shift+r` | `win.reload_config` | reload the configuration |
+| `escape` | `win.escape` | close a menu, dialog or filter |
 
 With the mouse: right click opens the context menu (on a file, a folder, empty space, the
 sidebar or a tab), dragging on empty space draws a selection rectangle, and dragging files copies
