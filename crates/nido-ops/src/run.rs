@@ -712,13 +712,22 @@ impl<'a> Run<'a> {
                 if place == Place::Replace && fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir() != sm.is_dir()) {
                     let aside = self.temp(dst);
                     rename_noreplace(dst, &aside).map_err(|e| io_fail(&e, dst))?;
-                    let fails = self.failed.len();
+                    let (fails, mark) = (self.failed.len(), self.journal.len());
                     let r = self.move_into(src, sm, dst, place);
                     if r.is_ok() && self.failed.len() == fails {
                         return self.clear_dst(&aside);
                     }
-                    if fs::symlink_metadata(dst).is_err() {
-                        let _ = rename_noreplace(&aside, dst);
+                    // Falló o quedó a medias (el origen sigue entero en los dos casos): se quita
+                    // la copia incompleta y lo apartado vuelve a su nombre. Si no se puede, se
+                    // avisa dónde quedó en vez de dejarlo escondido.
+                    if fs::symlink_metadata(dst).is_ok() {
+                        self.journal.truncate(mark);
+                        self.shield += 1;
+                        let _ = self.remove_tree(dst, false);
+                        self.shield -= 1;
+                    }
+                    if let Err(e) = rename_noreplace(&aside, dst) {
+                        self.failed.push((aside.clone(), FsError::from_io(&e, &aside)));
                     }
                     return r;
                 }

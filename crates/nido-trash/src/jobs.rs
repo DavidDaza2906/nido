@@ -391,7 +391,9 @@ impl Worker {
                 Ok(()) => break,
                 Err(e) if is_exists(&e) => match self.ask(item, &dest, &td, &name)? {
                     Resolution::Skip => return Ok(None),
-                    Resolution::Replace => remove_tree(&dest).map_err(|e| FsError::from_io(&e, &dest))?,
+                    // Solo llega aquí con un destino que no es carpeta (ver `ask`): se borra ese
+                    // archivo o enlace, nunca un árbol.
+                    Resolution::Replace => fs::remove_file(&dest).map_err(|e| FsError::from_io(&e, &dest))?,
                     Resolution::NewDest(d) => dest = d,
                     Resolution::Merge => {
                         let mut left = Vec::new();
@@ -445,6 +447,13 @@ impl Worker {
             }
         };
         Ok(match answer {
+            // Reemplazar nunca borra una carpeta: el `.trashinfo` puede venir de otro programa o
+            // de un disco ajeno y apuntar a cualquier lado (hasta `/` o la carpeta personal).
+            // Carpeta sobre carpeta se fusiona; otra cosa sobre una carpeta, al lado.
+            ConflictAnswer::Replace if both_dirs => Resolution::Merge,
+            ConflictAnswer::Replace if fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) => {
+                Resolution::NewDest(unique_sibling(dst))
+            }
             ConflictAnswer::Replace => Resolution::Replace,
             ConflictAnswer::Skip => Resolution::Skip,
             ConflictAnswer::Cancel => return Err(FsError::Cancelled),

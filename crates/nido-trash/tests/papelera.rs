@@ -659,3 +659,20 @@ fn trash_uid_como_enlace_no_se_usa() {
     assert_eq!(fs::read_dir(ajena.join("files")).unwrap().count(), 0);
     assert_eq!(fs::read_dir(ajena.join("info")).unwrap().count(), 0);
 }
+
+/// «Reemplazar» al restaurar nunca borra una carpeta: si en el lugar original ahora hay una
+/// carpeta (con cosas ajenas a la entrada), lo restaurado va al lado y la carpeta queda entera.
+#[test]
+fn reemplazar_no_borra_una_carpeta() {
+    let mut f = Fixture::new();
+    let p = f.work.join("h");
+    fs::write(&p, "viejo").unwrap();
+    f.run(JobSpec::Trash { paths: vec![p.clone()] });
+    fs::create_dir(&p).unwrap();
+    fs::write(p.join("ajeno.txt"), "no tocar").unwrap();
+    let item = f.list().remove(0).path;
+    let r = restore_with(&mut f, &item, ConflictAnswer::Replace, false);
+    assert!(matches!(r, JobResult::Done { .. }), "{r:?}");
+    assert_eq!(fs::read_to_string(p.join("ajeno.txt")).unwrap(), "no tocar");
+    assert_eq!(fs::read_to_string(f.work.join("h (2)")).unwrap(), "viejo");
+}

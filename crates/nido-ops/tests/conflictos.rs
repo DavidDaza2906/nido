@@ -207,3 +207,19 @@ fn reemplazar_un_archivo_por_una_carpeta() {
     assert!(matches!(r, JobResult::Done { .. }));
     assert_eq!(tree(&d.join("dest")), ["cosa", "cosa/dentro.txt"]);
 }
+
+/// Mover un archivo sobre una carpeta del mismo nombre con «Reemplazar»: la carpeta se aparta y
+/// recién se borra cuando el archivo ya está en su lugar; no queda ningún temporal escondido.
+#[test]
+fn reemplazar_carpeta_por_archivo_al_mover() {
+    let d = Tmp::disk("conflictos-otro-tipo");
+    write(&d.join("src/x"), b"archivo");
+    write(&d.join("dest/x/dentro.txt"), b"viejo");
+    let mut h = H::new();
+    let job = h.send(JobSpec::Move { sources: vec![d.join("src/x")], dest: d.join("dest") });
+    let r = h.wait_with(job, &mut |_| (ConflictAnswer::Replace, false));
+    assert!(matches!(r, JobResult::Done { .. }), "{r:?}");
+    assert_eq!(read(&d, "dest/x"), "archivo");
+    assert!(leftovers(&d.join("dest")).is_empty(), "{:?}", leftovers(&d.join("dest")));
+    assert!(tree(&d.join("src")).is_empty());
+}

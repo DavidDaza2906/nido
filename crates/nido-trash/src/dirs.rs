@@ -153,11 +153,18 @@ impl TrashDir {
         if stored.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
             return None;
         }
-        match &self.topdir {
-            Some(top) if stored.is_absolute() => stored.starts_with(top).then(|| stored.to_path_buf()),
-            Some(top) => Some(top.join(stored)),
-            None => stored.is_absolute().then(|| stored.to_path_buf()),
-        }
+        let p = match &self.topdir {
+            Some(top) if stored.is_absolute() => stored.starts_with(top).then(|| stored.to_path_buf())?,
+            Some(top) => top.join(stored),
+            None => stored.is_absolute().then(|| stored.to_path_buf())?,
+        };
+        // Nunca la raíz, el disco entero ni la carpeta personal: nada de eso fue a la papelera.
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let forbidden = p.file_name().is_none()
+            || self.topdir.as_deref() == Some(p.as_path())
+            || home.as_deref() == Some(p.as_path())
+            || self.root.starts_with(&p);
+        (!forbidden).then_some(p)
     }
 
     /// Valor para el campo `Path` del `.trashinfo` de un original absoluto (canónico).
@@ -377,6 +384,11 @@ mod tests {
         let casa = TrashDir { root: "/home/u/.local/share/Trash".into(), topdir: None };
         assert_eq!(casa.resolve_original(Path::new("/home/u/doc.txt")), Some("/home/u/doc.txt".into()));
         assert_eq!(casa.resolve_original(Path::new("relativo.txt")), None);
+        // Ni la raíz, ni el disco entero, ni la carpeta que contiene la papelera.
+        assert_eq!(casa.resolve_original(Path::new("/")), None);
+        assert_eq!(casa.resolve_original(Path::new("/home/u/.local")), None);
+        assert_eq!(disco.resolve_original(Path::new("/media/usb")), None);
+        assert_eq!(disco.resolve_original(Path::new("")), None);
     }
 
     use super::*;

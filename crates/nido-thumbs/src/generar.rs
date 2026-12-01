@@ -69,6 +69,15 @@ pub fn imagen(ruta: &Path, max: u32) -> Result<Generada, Fallo> {
         Some(r) => r,
         None => {
             let mut dec = lector.into_decoder().map_err(|e| Fallo::Permanente(e.to_string()))?;
+            // Mismo tope que el camino rápido, para todos los formatos y antes de reservar: un
+            // archivo de pocos KB puede declarar 65535×65535 (gigas de memoria).
+            let (w, h) = dec.dimensions();
+            if u64::from(w) * u64::from(h) > MAX_PIXELES_JPEG || dec.total_bytes() > MAX_BUFFER_JPEG as u64 {
+                return Err(Fallo::Permanente(fill(
+                    tr("image too large for a thumbnail ({w}×{h})"),
+                    &[("w", &w.to_string()), ("h", &h.to_string())],
+                )));
+            }
             let orientacion = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
             let img = DynamicImage::from_decoder(dec).map_err(|e| Fallo::Permanente(e.to_string()))?;
             let o = (img.width(), img.height());
@@ -95,9 +104,9 @@ pub fn imagen(ruta: &Path, max: u32) -> Result<Generada, Fallo> {
     Ok(Generada { img, mime: formato.map(|f| f.to_mime_type().to_string()), original })
 }
 
-/// 100 megapíxeles: más que cualquier cámara de bolsillo; lo demás va por el camino general.
+/// 100 megapíxeles: más que cualquier cámara de bolsillo; más grande no se hace miniatura.
 const MAX_PIXELES_JPEG: u64 = 100_000_000;
-/// Lo más que puede reservar el decodificador rápido (coeficientes de un progresivo incluidos).
+/// Lo más que puede reservar un decodificador (coeficientes de un JPEG progresivo incluidos).
 const MAX_BUFFER_JPEG: usize = 256 << 20;
 
 /// Lee un JPEG a la escala más chica cuyo lado mayor no baje de `max`. Devuelve la imagen, el
@@ -106,7 +115,7 @@ pub fn jpeg_reducido(ruta: &Path, max: u32) -> Option<(DynamicImage, (u32, u32),
     let f = std::io::BufReader::new(std::fs::File::open(ruta).ok()?);
     let mut d = jpeg_decoder::Decoder::new(f);
     // Un JPEG chico puede declarar 65535×65535: el progresivo guarda los coeficientes enteros
-    // (~25 GB). Con un tope, uno así falla acá y el camino general (con sus límites) decide.
+    // (~25 GB). Con un tope, uno así falla acá; el camino general aplica los mismos topes.
     d.set_max_decoding_buffer_size(MAX_BUFFER_JPEG);
     d.read_info().ok()?;
     let info = d.info()?;
@@ -204,4 +213,44 @@ pub fn video(
     let img = resultado?.to_rgba8();
     let original = (0, 0);
     Ok(Generada { img: ajustar(img, max), mime: Some(mime.to_string()), original })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un PNG de pocos bytes que dice medir 60000×60000: se rechaza sin reservar la imagen.
+    #[test]
+    fn imagen_bomba_se_rechaza_sin_decodificar() {
+        fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let mut c = kind.to_vec();
+            c.extend_from_slice(data);
+            out.extend_from_slice(&c);
+            out.extend_from_slice(&crc32(&c).to_be_bytes());
+        }
+        fn crc32(b: &[u8]) -> u32 {
+            let mut c = !0u32;
+            for &x in b {
+                c ^= u32::from(x);
+                for _ in 0..8 {
+                    c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                }
+            }
+            !c
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&60_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&60_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut png, b"IHDR", &ihdr);
+        chunk(&mut png, b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        chunk(&mut png, b"IEND", &[]);
+        let p = std::env::temp_dir().join(format!("nido-bomba-{}.png", std::process::id()));
+        std::fs::write(&p, &png).unwrap();
+        let r = imagen(&p, 256);
+        let _ = std::fs::remove_file(&p);
+        assert!(matches!(r, Err(Fallo::Permanente(_))), "{:?}", r.map(|g| g.original));
+    }
 }
