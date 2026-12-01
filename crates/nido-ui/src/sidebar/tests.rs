@@ -6,7 +6,7 @@ use crate::controls::testkit::{Kit, canvas, down, moved, ptr, up};
 use nido_core::geom::Rect;
 use nido_core::ids::DeviceId;
 use nido_px::Icons;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const W: f32 = 220.0;
 
@@ -409,7 +409,7 @@ fn snapshot_oscuro() {
         sb.paint(&mut c, b, &mut cx);
     }
     c.finish();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-3");
+    let dir = nido_core::test_shots_dir("ola-3");
     std::fs::create_dir_all(&dir).expect("crear docs/shots/ola-3");
     c.save_png(&dir.join("W3-2-barra-lateral-oscuro.png")).expect("guardar el PNG");
     // Algo se pintó: no todo es del color del fondo.
@@ -438,7 +438,7 @@ fn snapshot_arrastrando() {
         sb.paint(&mut c, b, &mut cx);
     }
     c.finish();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-3");
+    let dir = nido_core::test_shots_dir("ola-3");
     std::fs::create_dir_all(&dir).expect("crear docs/shots/ola-3");
     c.save_png(&dir.join("W3-2-barra-lateral-arrastre.png")).expect("guardar el PNG");
 }

@@ -126,11 +126,20 @@ pub struct SelectConfig {
     pub max_speed: f32,
     /// Cada cuántos ms se despierta mientras se desplaza (≈ 60 Hz).
     pub tick_ms: u32,
+    /// `single_click`: un clic sin modificadores ni arrastre abre (al soltar).
+    pub single_click: bool,
 }
 
 impl Default for SelectConfig {
     fn default() -> Self {
-        SelectConfig { drag_threshold: 4.0, double_click_ms: 400, edge: 28.0, max_speed: 900.0, tick_ms: 16 }
+        SelectConfig {
+            drag_threshold: 4.0,
+            double_click_ms: 400,
+            edge: 28.0,
+            max_speed: 900.0,
+            tick_ms: 16,
+            single_click: false,
+        }
     }
 }
 
@@ -394,6 +403,12 @@ impl MouseSelect {
             Drag::Entry { entry, collapse_on_up, .. } => {
                 if collapse_on_up {
                     out.response.actions.push((id("sel.set"), entry_args(pane, entry)));
+                }
+                // Con un clic: abre al soltar, si fue un clic sin modificadores (el único que
+                // deja `last_click`) y no se arrastró (eso ya habría cambiado `drag`).
+                if self.config.single_click && self.last_click.is_some_and(|c| c.entry == entry) {
+                    self.last_click = None;
+                    out.response.actions.push((id("nav.open"), entry_args(pane, entry)));
                 }
             }
             Drag::Band { active, add, .. } => {
@@ -770,6 +785,19 @@ mod tests {
         let mut ms = MouseSelect::new();
         down(&mut ms, &g, gap(), Mods::CTRL, 0);
         assert!(up(&mut ms, &g, gap(), 5).response.actions.is_empty());
+    }
+
+    #[test]
+    fn con_single_click_un_clic_abre_al_soltar() {
+        let g = Grid::new(12);
+        let mut ms = MouseSelect::with_config(SelectConfig { single_click: true, ..SelectConfig::default() });
+        let p = center(&g, 1);
+        down(&mut ms, &g, p, Mods::NONE, 1000);
+        let o = up(&mut ms, &g, p, 1050);
+        assert!(names(&o).contains(&"nav.open"), "{:?}", names(&o));
+        // Con ctrl no abre: es para seleccionar.
+        down(&mut ms, &g, p, Mods::CTRL, 3000);
+        assert!(!names(&up(&mut ms, &g, p, 3050)).contains(&"nav.open"));
     }
 
     #[test]
@@ -1169,7 +1197,7 @@ mod tests {
         canvas.clip_pop();
         ms.paint(&mut canvas, VIEWPORT, g.scroll(), &theme);
         canvas.finish();
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-2");
+        let dir = nido_core::test_shots_dir("ola-2");
         std::fs::create_dir_all(&dir).unwrap();
         canvas.save_png(&dir.join("W2-4-rectangulo-elastico.png")).unwrap();
         // Algo se pintó encima de la grilla: el pixel dentro del rectángulo difiere del fondo.

@@ -43,3 +43,18 @@ pub use ids::*;
 pub use location::Location;
 pub use service::{Router, Service};
 pub use state::State;
+
+/// Dónde guardan sus capturas los tests de dibujo: en `docs/shots/<grupo>` del repo solo con
+/// `NIDO_SHOTS=1` (para actualizar las del README y la documentación); si no, en una carpeta
+/// temporal, para que correr los tests no cambie archivos del repo.
+#[doc(hidden)]
+pub fn test_shots_dir(grupo: &str) -> std::path::PathBuf {
+    let base = if std::env::var_os("NIDO_SHOTS").is_some_and(|v| v == "1") {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots")
+    } else {
+        std::env::temp_dir().join("nido-shots")
+    };
+    let d = base.join(grupo);
+    let _ = std::fs::create_dir_all(&d);
+    d
+}

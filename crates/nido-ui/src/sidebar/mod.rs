@@ -148,22 +148,9 @@ fn button_action(d: &Device) -> Option<&'static str> {
     }
 }
 
-/// `12,3 GB`, `850 kB`, `120 B` (unidades de 1000, como los discos).
+/// El mismo tamaño legible que la lista (un solo redondeo en toda la interfaz).
 pub fn human_size(bytes: u64) -> String {
-    let units = ["B", "kB", "MB", "GB", "TB"];
-    let mut v = bytes as f64;
-    let mut i = 0;
-    while v >= 1000.0 && i < units.len() - 1 {
-        v /= 1000.0;
-        i += 1;
-    }
-    if i == 0 {
-        format!("{bytes} B")
-    } else if v < 10.0 {
-        crate::list::format::local_decimal(format!("{v:.1} {}", units[i]))
-    } else {
-        format!("{v:.0} {}", units[i])
-    }
+    crate::list::format::size(bytes)
 }
 
 fn device_icons(d: &Device) -> Vec<&str> {

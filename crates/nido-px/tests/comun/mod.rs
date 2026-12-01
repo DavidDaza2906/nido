@@ -81,5 +81,5 @@ pub fn px(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
 
 /// Carpeta de las capturas de la ola 1.
 pub fn shots_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-1")
+    nido_core::test_shots_dir("ola-1")
 }

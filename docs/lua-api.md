@@ -11,8 +11,9 @@ nido los pinta con su tema.
 La API es un contrato con los usuarios: cambiarla requiere un RFC (`rfcs/`). `nido.api_version`
 vale `1`.
 
-Hay cuatro plugins de ejemplo, comentados, en [`examples/plugins/`](../examples/plugins/):
-`fondo` (menú y comando externo), `preview-md` (vista previa), `lineas` (columna) y
+Hay cinco plugins de ejemplo, comentados, en [`examples/plugins/`](../examples/plugins/):
+`fondo` (menú y comando externo), `preview-md` (vista previa), `lineas` (columna),
+`carpetas-color` (color de carpetas) y
 `copiar-nombre` (acción, atajo, menú y portapapeles). Copiar una carpeta entera a
 `~/.config/nido/plugins/` basta para usarla.
 

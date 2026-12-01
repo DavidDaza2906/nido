@@ -96,7 +96,7 @@ pub fn details(state: &State, window: WindowId, image: Option<(u32, u32)>) -> Ve
         && let Some(sz) = e.size
     {
         let exact = if sz >= 1024 { format!(" ({} bytes)", grouped(sz)) } else { String::new() };
-        rows.push((tr("Size").into(), format!("{}{exact}", crate::sidebar::human_size(sz))));
+        rows.push((tr("Size").into(), format!("{}{exact}", crate::list::human_size(sz))));
     }
     if let Some((w, h)) = image {
         rows.push((tr("Resolution").into(), format!("{w} × {h} px")));
@@ -126,7 +126,7 @@ pub fn details(state: &State, window: WindowId, image: Option<(u32, u32)>) -> Ve
         }
         rows.push((
             tr("Selection").into(),
-            fill(tr("{n} items · {size}"), &[("n", &n.to_string()), ("size", &crate::sidebar::human_size(bytes))]),
+            fill(tr("{n} items · {size}"), &[("n", &n.to_string()), ("size", &crate::list::human_size(bytes))]),
         ));
     }
     rows

@@ -224,7 +224,12 @@ fn location(a: &str) -> Location {
     if a == "trash:" || a == "trash:///" {
         return Location::Trash;
     }
-    let p = PathBuf::from(a.strip_prefix("file://").unwrap_or(a));
+    // `file:///tmp/a%20b` (lo que pasa un `.desktop` con `%U`) → `/tmp/a b`.
+    let p = if a.starts_with("file://") {
+        nido_portal::uri::uri_to_path(a).unwrap_or_else(|| PathBuf::from(a))
+    } else {
+        PathBuf::from(a)
+    };
     let p = if p.is_absolute() { p } else { std::env::current_dir().map(|d| d.join(&p)).unwrap_or(p) };
     let p = std::fs::canonicalize(&p).unwrap_or(p);
     if p.is_file() { Location::Local(p.parent().map(PathBuf::from).unwrap_or(p)) } else { Location::Local(p) }

@@ -23,7 +23,8 @@
 //!   ventana y cada vez que se abre un menú de `Empty` con más de unos segundos de lo último
 //!   leído); el menú usa lo último que se leyó, nunca espera al disco.
 //!
-//! Menú de encabezado de columnas: omitido (`MenuContext` no tiene `Header`), ver el RFC 0010.
+//! Menú de encabezado de columnas: `MenuContext::Header` (ordenar por la columna y elegir
+//! columnas), ver el RFC 0010.
 
 use crate::hooks::{Hx, Module};
 use crate::widgets::Shared;
@@ -512,7 +513,7 @@ mod tests {
             }
             canvas.finish();
         }
-        let out = root().join(format!("docs/shots/ola-3/W3-7-{name}.png"));
+        let out = nido_core::test_shots_dir("ola-3").join(format!("W3-7-{name}.png"));
         std::fs::create_dir_all(out.parent().expect("carpeta")).expect("crear docs/shots/ola-3");
         canvas.save_png(&out).expect("guardar PNG");
     }

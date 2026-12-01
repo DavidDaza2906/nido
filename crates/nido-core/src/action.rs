@@ -55,14 +55,6 @@ impl ActionId {
     pub fn is_plugin(&self) -> bool {
         self.0.starts_with("plugin:")
     }
-
-    /// `nav.up` → `nav`; `plugin:x.y` → `plugin`.
-    pub fn category(&self) -> &str {
-        if self.is_plugin() {
-            return "plugin";
-        }
-        self.0.split('.').next().unwrap_or("")
-    }
 }
 
 impl std::fmt::Display for ActionId {

@@ -884,7 +884,7 @@ mod tests {
     fn guardar(app: &mut App, w: WindowId, nombre: &str) {
         app.flush();
         app.render();
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-3");
+        let dir = nido_core::test_shots_dir("ola-3");
         let _ = std::fs::create_dir_all(&dir);
         let c = app.canvas(sup(w)).expect("hay lienzo");
         c.save_png(&dir.join(nombre)).expect("guardar la captura");

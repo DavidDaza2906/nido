@@ -179,7 +179,7 @@ mod tests {
     }
 
     fn shots() -> PathBuf {
-        let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-3");
+        let d = nido_core::test_shots_dir("ola-3");
         let _ = std::fs::create_dir_all(&d);
         d
     }

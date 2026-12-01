@@ -287,7 +287,8 @@ impl App {
                     .add(nido_ops::OpsService::new())
                     .add(
                         nido_thumbs::ThumbsService::new()
-                            .con_modo(loaded.config.thumbnails.mode, loaded.config.thumbnails.max_file_mb),
+                            .con_modo(loaded.config.thumbnails.mode, loaded.config.thumbnails.max_file_mb)
+                            .con_solo_local(loaded.config.thumbnails.local_only),
                     )
                     .add(nido_open::OpenService::new().with_terminal(loaded.config.general.terminal.clone()))
                     .add(devices);
@@ -392,22 +393,12 @@ impl App {
         self.t0.elapsed().as_millis().min(u32::MAX as u128) as u32
     }
 
-    /// El sumidero de comandos (para quien necesite mandar algo desde afuera).
-    pub fn commands(&self) -> CommandSink {
-        self.cmd.clone()
-    }
-
     pub fn events(&self) -> EventSink {
         self.out.clone()
     }
 
     pub fn mailbox(&self) -> Mailbox {
         self.mailbox.clone()
-    }
-
-    /// Los comandos pendientes de enrutar (tests).
-    pub fn pending_commands(&self) -> Vec<Command> {
-        self.cmds.lock().map(|q| q.iter().cloned().collect()).unwrap_or_default()
     }
 
     /// Una ventana nueva con una pestaña por ubicación. Devuelve su id.
@@ -418,6 +409,18 @@ impl App {
         let mut w = Window::new(first, cfg, lay);
         for l in locs {
             w.tabs.push(Tab { id: nido_core::ids::TabId::fresh(), panes: Panes::Single(Pane::new(l, cfg, lay)) });
+        }
+        // `start_split`: la primera pestaña, dividida en dos paneles en la misma carpeta (no en
+        // un diálogo de archivos).
+        if cfg.general.start_split && pick.is_none() {
+            let t = &mut w.tabs[0];
+            if let Panes::Single(p) = &t.panes {
+                let right = Pane::new(p.location.clone(), cfg, lay);
+                let old = std::mem::replace(&mut t.panes, Panes::Single(Pane::new(Location::Trash, cfg, lay)));
+                if let Panes::Single(left) = old {
+                    t.panes = Panes::Split { left, right, focus: nido_core::state::Side::Left, ratio: 0.5 };
+                }
+            }
         }
         w.pick = pick;
         let id = w.id;

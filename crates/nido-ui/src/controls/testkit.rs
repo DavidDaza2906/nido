@@ -180,7 +180,7 @@ pub fn canvas(kit: &Kit, w: f32, h: f32, scale: f32) -> Canvas {
 
 /// Carpeta de los PNG de esta ola.
 pub fn shots_dir() -> PathBuf {
-    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-2");
+    let d = nido_core::test_shots_dir("ola-2");
     let _ = std::fs::create_dir_all(&d);
     d
 }

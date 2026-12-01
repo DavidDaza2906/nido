@@ -112,7 +112,7 @@ fn routed(app: &mut App) -> Vec<Command> {
 }
 
 fn shots() -> PathBuf {
-    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-3");
+    let d = nido_core::test_shots_dir("ola-3");
     let _ = std::fs::create_dir_all(&d);
     d
 }

@@ -282,6 +282,7 @@ impl Widget for PaneView {
             let row_h = cx.theme.metrics.row_height.max(1.0);
             let out = {
                 let mut sel = std::mem::take(&mut self.select);
+                sel.config.single_click = cx.state.config.general.single_click;
                 let a = self.adapter(cx.state, row_h);
                 let o = sel.event(ev, self.pane, bounds, &a);
                 self.select = sel;

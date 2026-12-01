@@ -327,7 +327,7 @@ mouse.
 | `statusbar` | booleano | `true` | barra de estado (con la ruta abajo, sin ella queda la fila solo con la ruta) |
 | `tabs` | `"auto"` \| `"always"` \| `"never"` | `"auto"` | mostrar las pestañas solo si hay más de una, siempre o nunca |
 | `list_columns` | lista de `{ id, width }` | nombre, tamaño, fecha, tipo | columnas de la vista de lista, en orden. Necesita al menos una |
-| `toolbar` | lista de `{ action, args?, icon?, label? }` | atrás, adelante, título, selector de vista, dividir, campo de búsqueda | botones de la barra de herramientas. `[]` = sin barra |
+| `toolbar` | lista de `{ action, args?, icon?, label? }` | atrás, adelante, título, selector de vista, dividir, paleta de comandos, campo de búsqueda | botones de la barra de herramientas. `[]` = sin barra |
 
 **Columnas.** `id` es una de las integradas, `name`, `size`, `mtime`, `kind` y `perms`, o una de
 un plugin, `"plugin:<plugin>.<columna>"`. `width` es el ancho en píxeles lógicos; `0` ocupa lo

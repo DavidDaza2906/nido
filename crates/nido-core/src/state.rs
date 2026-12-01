@@ -19,7 +19,7 @@ use crate::event::{Conflict, Event, JobResult, NoticeLevel};
 use crate::geom::{Point, Size};
 use crate::ids::*;
 use crate::location::Location;
-use crate::sort::{self, Sort, SortKey};
+use crate::sort::{self, Sort};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -939,11 +939,6 @@ impl Window {
         self.tab_mut().panes.focused_mut()
     }
 
-    /// Un panel de cualquier pestaña de esta ventana.
-    pub fn pane_by_id_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
-        self.tabs.iter_mut().flat_map(|t| t.panes.iter_mut()).find(|p| p.id == id)
-    }
-
     /// El diálogo visible.
     pub fn modal(&self) -> Option<&Modal> {
         self.modals.last()
@@ -998,11 +993,6 @@ impl State {
 
     pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
         self.panes_mut().find(|p| p.id == id)
-    }
-
-    /// La ventana que contiene un panel.
-    pub fn window_of_pane(&self, id: PaneId) -> Option<WindowId> {
-        self.windows.iter().find(|w| w.tabs.iter().any(|t| t.panes.iter().any(|p| p.id == id))).map(|w| w.id)
     }
 
     /// `origin` si existe, si no la ventana con el foco, si no la primera.
@@ -1382,21 +1372,6 @@ impl WatchKey {
             WatchKey::Trash => Location::Trash,
         }
     }
-}
-
-/// Columnas por defecto de la vista de lista.
-pub fn default_columns() -> Vec<ColumnSpec> {
-    vec![
-        ColumnSpec { id: ColumnId("name".into()), width: 0.0 },
-        ColumnSpec { id: ColumnId("size".into()), width: 90.0 },
-        ColumnSpec { id: ColumnId("mtime".into()), width: 150.0 },
-        ColumnSpec { id: ColumnId("kind".into()), width: 140.0 },
-    ]
-}
-
-/// `SortKey` por defecto.
-pub fn default_sort() -> Sort {
-    Sort { key: SortKey::Name, desc: false, folders_first: true }
 }
 
 #[cfg(test)]

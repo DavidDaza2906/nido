@@ -225,7 +225,7 @@ fn action_names(r: &Response) -> Vec<&str> {
 }
 
 fn shots() -> PathBuf {
-    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/ola-2");
+    let d = nido_core::test_shots_dir("ola-2");
     std::fs::create_dir_all(&d).expect("crear docs/shots/ola-2");
     d
 }

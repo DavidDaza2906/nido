@@ -28,6 +28,7 @@ mod cola;
 mod generar;
 mod memoria;
 mod png;
+mod remoto;
 
 pub use cache::{Tier, raiz_por_defecto};
 pub use carpeta::FOTOS;
@@ -72,6 +73,8 @@ struct Config {
     max_bytes: u64,
     /// Devolver la memoria al sistema tras cada trabajo (`ThumbMode::trim`).
     trim: bool,
+    /// `[thumbnails] local_only`: nada de miniaturas en discos de red (NFS, SMB, sshfs, gvfs).
+    solo_local: bool,
 }
 
 pub struct ThumbsService {
@@ -103,7 +106,13 @@ impl ThumbsService {
     pub fn con_config(raiz: Option<PathBuf>, ffmpeg: Option<PathBuf>, hilos: usize) -> Self {
         ThumbsService {
             compartido: Arc::new(Compartido { cola: Mutex::new(Cola::default()), despertar: Condvar::new() }),
-            config: Arc::new(Config { raiz, ffmpeg, max_bytes: u64::from(MAX_MB_IMAGEN) << 20, trim: true }),
+            config: Arc::new(Config {
+                raiz,
+                ffmpeg,
+                max_bytes: u64::from(MAX_MB_IMAGEN) << 20,
+                trim: true,
+                solo_local: false,
+            }),
             hilos,
             arrancado: false,
         }
@@ -115,6 +124,14 @@ impl ThumbsService {
         if let Some(cfg) = Arc::get_mut(&mut self.config) {
             cfg.trim = modo.trim();
             cfg.max_bytes = u64::from(max_mb) << 20;
+        }
+        self
+    }
+
+    /// `[thumbnails] local_only`. Solo antes de que arranque.
+    pub fn con_solo_local(mut self, si: bool) -> Self {
+        if let Some(cfg) = Arc::get_mut(&mut self.config) {
+            cfg.solo_local = si;
         }
         self
     }
@@ -280,6 +297,9 @@ fn procesar(t: &Trabajo, c: &Compartido, cfg: &Config) -> Result<Rgba, Fallo> {
     let meta = std::fs::metadata(ruta).map_err(|e| Fallo::Temporal(e.to_string()))?;
     if !meta.is_file() {
         return Err(Fallo::Permanente(tr("not a file").into()));
+    }
+    if cfg.solo_local && remoto::es_remoto(std::os::unix::fs::MetadataExt::dev(&meta)) {
+        return Err(Fallo::Permanente(tr("network drive (thumbnails.local_only)").into()));
     }
     let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let origen = Origen { mtime, tamano: meta.len() };

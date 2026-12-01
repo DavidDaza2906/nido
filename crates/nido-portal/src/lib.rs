@@ -37,7 +37,7 @@
 //! ruta completa por archivo, en el mismo orden.
 
 mod portal;
-mod uri;
+pub mod uri;
 
 use nido_core::i18n::{fill, tr};
 use nido_core::state::{Pick, PickResult};

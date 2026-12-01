@@ -64,7 +64,8 @@ nido --version
 ```
 
 For development, `./check.sh` runs rustfmt, clippy, the tests and the binary-size budget.
-`RUST_LOG=nido=debug nido` shows the log.
+`RUST_LOG=nido=debug nido` shows the log. Rendering tests write their screenshots to a temporary
+folder; `NIDO_SHOTS=1 cargo test` writes them to `docs/shots/` instead.
 
 ## Main shortcuts
 
@@ -222,3 +223,4 @@ nido.keymap.bind("ctrl+alt+c", "plugin:copy-name.copy")
 ## License
 
 MIT. Icons from [Lucide](https://lucide.dev) (ISC); see [`NOTICE.md`](NOTICE.md).
+To report a security problem, see [`SECURITY.md`](SECURITY.md).
