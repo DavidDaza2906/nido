@@ -945,7 +945,13 @@ impl Widget for PathBar {
         }
         self.place(bounds.w, bounds.h, cx);
         let t = cx.theme;
-        canvas.fill_rounded(bounds, t.metrics.radius_small, t.colors.surface);
+        // Abajo, del tono de la fila (el de la barra lateral); arriba, una pastilla.
+        let bg = if cx.state.layout.pathbar_position == PathbarPosition::Bottom {
+            crate::core::paint::header_color(t)
+        } else {
+            t.colors.surface
+        };
+        canvas.fill_rounded(bounds, t.metrics.radius_small, bg);
         let sep_style = self.crumb_style(cx, false);
         let sep = cx.text.layout("›", &sep_style, None, canvas.scale());
         let pad = t.metrics.padding;

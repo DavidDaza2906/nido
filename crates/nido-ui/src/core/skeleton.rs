@@ -214,13 +214,13 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         )),
         Props::named("separador-previa"),
     );
-    let status_rule = t.leaf(root, Box::new(Seam(Fill::Surface)), Props::named("raya-estado").height(1.0));
+    let status_rule = t.leaf(root, Box::new(Seam(Fill::Header)), Props::named("raya-estado").height(1.0));
     let status_row = t.add(
         root,
         Kind::Row,
         Props::named("estado-fila")
             .height(if bottom { STATUS_H_PATH } else { STATUS_H })
-            .fill(Fill::Surface)
+            .fill(Fill::Header)
             .padding(if bottom { 3.0 } else { 0.0 })
             .gap(6.0),
     );

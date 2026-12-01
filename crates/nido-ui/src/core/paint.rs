@@ -40,8 +40,10 @@ fn lift(t: &Theme, k: f32) -> nido_px::Color {
     s.mix(t.colors.fg, k).with_alpha(s.a)
 }
 
+/// La cabecera y la fila de abajo llevan el mismo tono que la barra lateral (también
+/// translúcidas si ella lo es), para que el marco alrededor de los archivos sea uno solo.
 pub(crate) fn header_color(t: &Theme) -> nido_px::Color {
-    lift(t, 0.02)
+    sidebar_color(t)
 }
 
 pub(crate) fn sidebar_color(t: &Theme) -> nido_px::Color {
