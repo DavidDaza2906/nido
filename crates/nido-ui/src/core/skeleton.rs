@@ -144,7 +144,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         )),
         Props::named("separador-lateral"),
     );
-    let root = t.add(win_root, Kind::Column, Props::named("principal").grow(1.0).fill(Fill::Bg));
+    let root = t.add(win_root, Kind::Column, Props::named("principal").grow(1.0));
     let header =
         t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(8.0).gap(6.0).fill(Fill::Header));
     // Con la ruta abajo (como Finder), los botones y el título ocupan toda la cabecera.
@@ -163,7 +163,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     };
     // Sin raya visible: del color de la cabecera (como la barra lateral, sin bordes).
     let header_rule = t.leaf(root, Box::new(Seam(Fill::Header)), Props::named("raya-cabecera").height(1.0));
-    let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0).round(Fill::Header, Fill::Surface));
+    let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0).round(Fill::Header, Fill::Header));
     let center = t.add(body, Kind::Column, Props::named("centro").grow(1.0));
     let tabs = t.leaf(
         center,
