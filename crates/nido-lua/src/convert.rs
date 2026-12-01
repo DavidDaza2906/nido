@@ -137,6 +137,7 @@ pub fn job_kind_name(k: JobKind) -> &'static str {
         JobKind::Extract => "extract",
         JobKind::Compress => "compress",
         JobKind::Chmod => "chmod",
+        JobKind::Hide => "hide",
         JobKind::Download => "download",
         JobKind::WriteData => "write_data",
         JobKind::Undo => "undo",

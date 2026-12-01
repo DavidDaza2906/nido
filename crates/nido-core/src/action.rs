@@ -479,6 +479,8 @@ pub const BUILTIN: &[&str] = &[
     "ops.mkdir",
     "ops.touch", // args: template (opcional)
     "ops.duplicate",
+    "ops.hide",
+    "ops.unhide",
     "ops.undo", // args: job (opcional; sin él, el último de State::undo)
     "ops.extract",
     "ops.compress",

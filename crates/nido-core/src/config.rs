@@ -621,6 +621,8 @@ pub struct MenuWhen {
     pub clipboard: Option<bool>,
     /// Solo en ubicaciones donde se puede escribir.
     pub writable: Option<bool>,
+    /// `true`: la entrada solo aparece si su acción se puede usar ahora (en vez de atenuada).
+    pub enabled: Option<bool>,
 }
 
 /// Cada lista que el usuario define reemplaza entera a la de defaults.

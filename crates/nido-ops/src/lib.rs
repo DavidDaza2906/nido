@@ -442,7 +442,9 @@ fn device_of(work: &Work) -> u64 {
             JobSpec::Rename { to, .. } => to.parent(),
             JobSpec::RenameMany { pairs } => pairs.first().and_then(|(_, t)| t.parent()),
             JobSpec::Mkdir { path } | JobSpec::Touch { path, .. } => path.parent(),
-            JobSpec::Delete { paths } | JobSpec::Chmod { paths, .. } => paths.first().map(PathBuf::as_path),
+            JobSpec::Delete { paths } | JobSpec::Chmod { paths, .. } | JobSpec::SetHidden { paths, .. } => {
+                paths.first().map(PathBuf::as_path)
+            }
             _ => None,
         },
         Work::Undo(ops) => ops.last().map(UndoOp::path),
@@ -499,6 +501,7 @@ fn undo_label(kind: JobKind, ops: &[UndoOp]) -> String {
         JobKind::Extract => "extraer",
         JobKind::Compress => "comprimir",
         JobKind::Chmod => "cambiar permisos",
+        JobKind::Hide => "ocultar",
         JobKind::Download => "descargar",
         JobKind::WriteData => "guardar",
         _ => "operación",

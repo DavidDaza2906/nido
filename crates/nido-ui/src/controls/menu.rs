@@ -158,6 +158,9 @@ impl<'a> MenuBuilder<'a> {
                 let args = self.target_args(it.args.clone());
                 let q = Query { state: cx.state, window: cx.window, args: &args };
                 let enabled = cx.actions.is_enabled(action, &q);
+                if !enabled && it.when.as_ref().and_then(|w| w.enabled) == Some(true) {
+                    continue;
+                }
                 let info = cx.actions.info(action);
                 let label = it
                     .label

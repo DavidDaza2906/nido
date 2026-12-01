@@ -280,6 +280,12 @@ pub enum JobSpec {
         url: String,
         dest: PathBuf,
     },
+    /// Ocultar (`hide`) o volver a mostrar `paths` anotándolos en el `.hidden` de su carpeta,
+    /// como Nautilus y Dolphin. No renombra nada.
+    SetHidden {
+        paths: Vec<PathBuf>,
+        hide: bool,
+    },
     /// Escribir bytes soltados (una imagen arrastrada desde otra app) como `dest/name`.
     WriteData {
         bytes: Arc<[u8]>,

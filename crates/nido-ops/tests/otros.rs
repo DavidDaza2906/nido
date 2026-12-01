@@ -201,3 +201,21 @@ fn cerrar_cancela_lo_que_quede() {
     assert!(tree(shm.path()).is_empty());
     let _ = Command::CancelJob(job);
 }
+
+#[test]
+fn ocultar_y_mostrar_con_punto_hidden() {
+    let d = Tmp::disk("ocultar");
+    write(&d.join("a.txt"), b"a");
+    write(&d.join("fotos/x.jpg"), b"x");
+    write(&d.join(".hidden"), b"ya-estaba\n");
+    let mut h = H::new();
+    h.ok(JobSpec::SetHidden { paths: vec![d.join("a.txt"), d.join("fotos"), d.join("a.txt")], hide: true });
+    assert_eq!(fs::read_to_string(d.join(".hidden")).unwrap(), "ya-estaba\na.txt\nfotos\n");
+    // Los que empiezan con punto no se anotan; volver a mostrar quita solo lo pedido.
+    h.ok(JobSpec::SetHidden { paths: vec![d.join("fotos"), d.join(".hidden")], hide: false });
+    assert_eq!(fs::read_to_string(d.join(".hidden")).unwrap(), "ya-estaba\na.txt\n");
+    h.ok(JobSpec::SetHidden { paths: vec![d.join("a.txt")], hide: false });
+    h.ok(JobSpec::SetHidden { paths: vec![d.join("ya-estaba")], hide: false });
+    assert!(!d.join(".hidden").exists(), "vacío: se borra");
+    assert!(d.join("a.txt").exists() && d.join("fotos/x.jpg").exists(), "no renombra ni borra nada");
+}

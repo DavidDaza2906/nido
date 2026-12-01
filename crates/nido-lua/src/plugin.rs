@@ -466,6 +466,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
                         count,
                         clipboard: w.get("clipboard")?,
                         writable: w.get("writable")?,
+                        enabled: w.get("enabled")?,
                     })
                 }
             };

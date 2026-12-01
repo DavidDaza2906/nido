@@ -407,6 +407,7 @@ Cualquier entrada puede llevar una condición `when`:
 | `count` | `"1"` \| `"many"` \| `"any"` | cuántos elementos seleccionados |
 | `clipboard` | booleano | solo si el portapapeles tiene archivos |
 | `writable` | booleano | solo en ubicaciones donde se puede escribir |
+| `enabled` | booleano | `true`: la entrada aparece solo si su acción se puede usar ahora (si no, se ve atenuada) |
 
 ### Ejemplo
 
@@ -577,6 +578,8 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `ops.mkdir` | crear una carpeta | `name` (opcional: sin él abre el diálogo) |
 | `ops.touch` | crear un archivo vacío | `name`, `template` (ruta de una plantilla; sin `name` usa su nombre) |
 | `ops.duplicate` | duplicar en la misma carpeta | |
+| `ops.hide` | ocultar lo elegido (lo anota en el `.hidden` de su carpeta, como Nautilus y Dolphin; no renombra) | |
+| `ops.unhide` | dejar de ocultar lo anotado en `.hidden` | |
 | `ops.undo` | deshacer la última operación | `job` (opcional) |
 | `ops.extract` | extraer los archivos comprimidos seleccionados | `dest` (carpeta; por defecto, la de cada archivo) |
 | `ops.compress` | comprimir lo seleccionado | `dest` (ruta del archivo), `format` (`zip`, `7z`, `tar`, `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`). Sin `dest` ni `format` abre el diálogo |

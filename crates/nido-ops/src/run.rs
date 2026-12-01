@@ -212,6 +212,7 @@ impl<'a> Run<'a> {
             JobSpec::Extract { archive, dest } => self.extract(&archive, &dest),
             JobSpec::Compress { sources, dest } => self.compress(sources, &dest),
             JobSpec::Chmod { paths, mode, recursive } => self.chmod(paths, mode, recursive),
+            JobSpec::SetHidden { paths, hide } => self.set_hidden(paths, hide),
             JobSpec::Download { url, dest } => self.download(&url, &dest),
             JobSpec::WriteData { bytes, name, dest } => self.write_data(&bytes, &name, &dest),
             JobSpec::Trash { .. } | JobSpec::Restore { .. } | JobSpec::DeleteFromTrash { .. } | JobSpec::EmptyTrash => {
@@ -1135,6 +1136,68 @@ impl<'a> Run<'a> {
         }
         self.created.push(path.into());
         self.add_item();
+        Ok(())
+    }
+
+    /// Anota o quita los nombres en el `.hidden` de cada carpeta. El archivo se reescribe entero
+    /// (temporal + renombre), conservando las líneas que ya tenía; si queda vacío, se borra.
+    fn set_hidden(&mut self, paths: Vec<PathBuf>, hide: bool) -> R {
+        let mut by_dir: std::collections::BTreeMap<PathBuf, Vec<std::ffi::OsString>> = Default::default();
+        for p in &paths {
+            let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { continue };
+            // Los que empiezan con punto ya están ocultos y no se pueden mostrar sin renombrar.
+            if name.as_bytes().first() == Some(&b'.') || name.as_bytes().contains(&b'\n') {
+                continue;
+            }
+            by_dir.entry(dir.to_path_buf()).or_default().push(name.to_os_string());
+        }
+        self.set_totals(paths.len() as u64, None);
+        for (dir, names) in by_dir {
+            self.check()?;
+            let file = dir.join(".hidden");
+            let old = match fs::read(&file) {
+                Ok(b) => b,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => return Err(io_fail(&e, &file)),
+            };
+            let mut lines: Vec<Vec<u8>> =
+                old.split(|&c| c == b'\n').filter(|l| !l.is_empty()).map(<[u8]>::to_vec).collect();
+            for n in &names {
+                let n = n.as_bytes().to_vec();
+                if hide {
+                    if !lines.contains(&n) {
+                        lines.push(n);
+                    }
+                } else {
+                    lines.retain(|l| *l != n);
+                }
+            }
+            if lines.is_empty() {
+                match fs::remove_file(&file) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_fail(&e, &file)),
+                    _ => {}
+                }
+            } else {
+                let mut data = lines.join(&b'\n');
+                data.push(b'\n');
+                let tmp = self.temp(&file);
+                let mut guard = TmpFile(Some(tmp.clone()));
+                let mut out = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o644)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .open(&tmp)
+                    .map_err(|e| io_fail(&e, &file))?;
+                out.write_all(&data).map_err(|e| io_fail(&e, &file))?;
+                drop(out);
+                fs::rename(&tmp, &file).map_err(|e| io_fail(&e, &file))?;
+                guard.0 = None;
+            }
+            for _ in &names {
+                self.add_item();
+            }
+        }
         Ok(())
     }
 

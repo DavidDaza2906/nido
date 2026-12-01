@@ -24,6 +24,8 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act_if("ops.rename_many", "Renombrar varios", "edit-rename", rename_many, write_items_ok));
     r.replace(act_if("ops.mkdir", "Carpeta nueva", "folder-new", mkdir, writable_ok));
     r.replace(act_if("ops.touch", "Archivo nuevo", "document-new", touch, writable_ok));
+    r.replace(act_if("ops.hide", "Ocultar", "view-hidden", hide, hide_ok));
+    r.replace(act_if("ops.unhide", "Dejar de ocultar", "view-visible", unhide, unhide_ok));
     r.replace(act_if("ops.duplicate", "Duplicar", "edit-copy", duplicate, duplicate_ok));
     r.replace(act_if("ops.undo", "Deshacer", "edit-undo", undo, undo_ok));
     r.replace(act_if("ops.extract", "Extraer aquí", "archive-extract", extract, extract_ok));
@@ -93,6 +95,23 @@ fn copy_path_ok(q: &Query) -> bool {
 fn write_items_ok(q: &Query) -> bool {
     q.target_pane().is_some_and(|p| matches!(p.location, Location::Local(_) | Location::Search { .. }))
         && !items(q).is_empty()
+}
+
+/// Lo que se puede anotar en `.hidden`: nombres que no empiezan con punto.
+fn hideable(q: &Query) -> Vec<(bool, bool)> {
+    let Some(p) = q.target_pane() else { return vec![] };
+    if !matches!(p.location, Location::Local(_) | Location::Search { .. }) {
+        return vec![];
+    }
+    item_entries(p, q.args).iter().map(|e| (e.hidden, e.name.as_encoded_bytes().first() == Some(&b'.'))).collect()
+}
+
+fn hide_ok(q: &Query) -> bool {
+    hideable(q).iter().any(|&(hidden, dot)| !hidden && !dot)
+}
+
+fn unhide_ok(q: &Query) -> bool {
+    hideable(q).iter().any(|&(hidden, dot)| hidden && !dot)
 }
 
 fn writable_ok(q: &Query) -> bool {
@@ -236,6 +255,25 @@ fn copy_path(ctx: &mut Ctx, args: &ActionArgs) -> R {
 /// A la papelera. Pide confirmación si `confirm_trash` está activo (el diálogo vuelve a
 /// llamar con `confirmed = true` y las mismas `paths`). Dentro de la papelera, borra para
 /// siempre.
+fn set_hidden(ctx: &mut Ctx, args: &ActionArgs, hide: bool) -> R {
+    let paths = {
+        let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.hide"))?;
+        item_paths(p, args)
+    };
+    if !paths.is_empty() {
+        send_job(ctx, JobSpec::SetHidden { paths, hide });
+    }
+    Ok(())
+}
+
+fn hide(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    set_hidden(ctx, args, true)
+}
+
+fn unhide(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    set_hidden(ctx, args, false)
+}
+
 fn trash(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let (paths, in_trash) = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.trash"))?;

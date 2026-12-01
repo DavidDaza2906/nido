@@ -38,6 +38,7 @@ pub fn verb(k: JobKind) -> &'static str {
         JobKind::Extract => "Extrayendo",
         JobKind::Compress => "Comprimiendo",
         JobKind::Chmod => "Cambiando permisos",
+        JobKind::Hide => "Ocultando",
         JobKind::Download => "Descargando",
         JobKind::WriteData => "Guardando",
         JobKind::Undo => "Deshaciendo",

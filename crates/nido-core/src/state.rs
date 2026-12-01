@@ -293,6 +293,7 @@ pub enum JobKind {
     Chmod,
     Download,
     WriteData,
+    Hide,
     Undo,
 }
 
@@ -313,6 +314,7 @@ impl JobSpec {
             JobSpec::Extract { .. } => JobKind::Extract,
             JobSpec::Compress { .. } => JobKind::Compress,
             JobSpec::Chmod { .. } => JobKind::Chmod,
+            JobSpec::SetHidden { .. } => JobKind::Hide,
             JobSpec::Download { .. } => JobKind::Download,
             JobSpec::WriteData { .. } => JobKind::WriteData,
         }
