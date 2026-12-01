@@ -14,8 +14,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libluajit-5.1-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev libudev-dev dbus libglib2.0-bin gocryptfs fuse3 fonts-dejavu-core
-      - uses: dtolnay/rust-toolchain@stable
+      # La misma versión con la que se desarrolla: una más nueva trae lints de clippy nuevos.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.97.1"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: fmt, clippy, tests and binary budget
