@@ -30,8 +30,7 @@ pub fn paint_folder(canvas: &mut Canvas, b: Rect, c: Color, opacity: f32) {
     let tab = Rect::new(body.x, body.y - s * 0.08, body.w * 0.4, s * 0.08 + r * 2.0);
     canvas.fill_rounded(tab, r * 0.7, a(c.mix(black, 0.2)));
     canvas.fill_rounded(body, r, a(c.mix(white, 0.1)));
-    // Frente: mismo ancho que el fondo, esquinas chicas arriba y las redondeadas solo abajo,
-    // así los costados quedan rectos de arriba abajo (sin el escalón de dos curvas).
+    // Frente: mismo ancho que el fondo, con las cuatro esquinas redondeadas.
     let top = body.y + s * 0.1;
     let front_c = a(c.mix(white, 0.22));
     canvas.fill_rounded(Rect::new(body.x, top, body.w, body.bottom() - top), r, front_c);
