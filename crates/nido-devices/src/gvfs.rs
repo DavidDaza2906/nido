@@ -305,17 +305,113 @@ pub(crate) struct GioOutput {
 /// Ejecuta `gio <args>` sin terminal, con el idioma fijo (los mensajes se analizan) y un límite
 /// de tiempo. Si se pasa, mata el proceso.
 pub(crate) fn run_gio(program: &Path, args: &[&str], limit: Duration) -> Result<GioOutput, String> {
+    run_gio_with(program, args, limit, None)
+}
+
+/// Usuario y contraseña para contestar las preguntas de `gio mount` por su entrada estándar,
+/// para que la contraseña nunca vaya en la línea de comandos (la ve cualquiera con `ps`).
+pub(crate) struct Credentials {
+    pub user: String,
+    pub password: String,
+}
+
+/// Separa la contraseña de una dirección `proto://usuario:clave@servidor/…`: devuelve la
+/// dirección sin la clave y las credenciales, o `None` si no trae contraseña.
+pub(crate) fn split_password(url: &str) -> Option<(String, Credentials)> {
+    let (_, rest) = url.split_once("://")?;
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let at = rest[..auth_end].rfind('@')?;
+    let (user, password) = rest[..at].split_once(':')?;
+    let user = percent_decode(user);
+    let password = percent_decode(password);
+    Some((redact(url), Credentials { user, password }))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Contesta una pregunta de `gio mount` (`User: `, `Domain [X]: `, `Password: `). `None` si
+/// no es una pregunta conocida.
+fn answer_for<'a>(prompt: &str, c: &'a Credentials) -> Option<&'a str> {
+    let p = prompt.trim_end().to_ascii_lowercase();
+    if p.ends_with("password:") {
+        Some(&c.password)
+    } else if p.starts_with("domain") {
+        Some("")
+    } else if p.starts_with("user") {
+        Some(&c.user)
+    } else {
+        None
+    }
+}
+
+/// Contesta las preguntas de `gio mount`. Llegan por la salida estándar sin salto de línea:
+/// se lee de a poco y se contesta cada una. Una segunda pregunta de contraseña (la primera
+/// estaba mal) se contesta cerrando la entrada, para que `gio` falle en vez de reintentar.
+fn answer_prompts(out: &mut impl Read, mut stdin: std::process::ChildStdin, c: &Credentials) {
+    use std::io::Write;
+    let mut line = String::new();
+    let mut passwords = 0;
+    let mut buf = [0u8; 256];
+    for _ in 0..64 {
+        let n = match out.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        line.push_str(&String::from_utf8_lossy(&buf[..n]));
+        if let Some(i) = line.rfind('\n') {
+            line.drain(..=i);
+        }
+        if !line.trim_end().ends_with(':') {
+            continue;
+        }
+        let Some(ans) = answer_for(&line, c) else { return };
+        if line.to_ascii_lowercase().contains("password") {
+            passwords += 1;
+            if passwords > 1 {
+                return;
+            }
+        }
+        if writeln!(stdin, "{ans}").is_err() {
+            return;
+        }
+        line.clear();
+    }
+}
+
+pub(crate) fn run_gio_with(
+    program: &Path,
+    args: &[&str],
+    limit: Duration,
+    creds: Option<Credentials>,
+) -> Result<GioOutput, String> {
     let mut child = Command::new(program)
         .args(args)
         .env("LC_ALL", "C")
         .env("LANG", "C")
-        .stdin(Stdio::null())
+        .stdin(if creds.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("no se pudo ejecutar {}: {e}", program.display()))?;
     let pid = child.id();
     let mut so = child.stdout.take();
+    let stdin = child.stdin.take();
     let mut se = child.stderr.take();
     let read = |r: Option<&mut dyn Read>| {
         let mut s = String::new();
@@ -328,6 +424,9 @@ pub(crate) fn run_gio(program: &Path, args: &[&str], limit: Duration) -> Result<
     std::thread::Builder::new()
         .name("nido-devices-gio".into())
         .spawn(move || {
+            if let (Some(c), Some(stdin), Some(out)) = (creds, stdin, so.as_mut()) {
+                answer_prompts(out, stdin, &c);
+            }
             let out = read(so.as_mut().map(|r| r as &mut dyn Read));
             let err = read(se.as_mut().map(|r| r as &mut dyn Read));
             let status = child.wait();
@@ -482,5 +581,52 @@ mod tests {
         assert!(looks_like_auth_failure("Error mounting: Password required"));
         assert!(!looks_like_auth_failure("Error mounting: Host unreachable"));
         assert_eq!(first_error_line("\ngio: algo salió mal\nmás"), "algo salió mal");
+    }
+}
+
+#[cfg(test)]
+mod credenciales {
+    use super::*;
+
+    #[test]
+    fn la_clave_sale_de_la_direccion() {
+        let (bare, c) = split_password("smb://ana:se%40creta@nas/fotos").unwrap();
+        assert_eq!(bare, "smb://ana@nas/fotos");
+        assert_eq!((c.user.as_str(), c.password.as_str()), ("ana", "se@creta"));
+        assert!(split_password("smb://ana@nas/fotos").is_none());
+        assert!(split_password("sftp://nas/home").is_none());
+    }
+
+    #[test]
+    fn contesta_las_preguntas_de_gio() {
+        let c = Credentials { user: "ana".into(), password: "x".into() };
+        assert_eq!(answer_for("Password: ", &c), Some("x"));
+        assert_eq!(answer_for("Domain [WORKGROUP]: ", &c), Some(""));
+        assert_eq!(answer_for("User: ", &c), Some("ana"));
+        assert_eq!(answer_for("Something else: ", &c), None);
+    }
+
+    /// Un `gio` de mentira que pregunta como el de verdad y anota lo que recibió.
+    #[test]
+    fn la_clave_va_por_stdin_y_no_en_argv() {
+        let dir = std::env::temp_dir().join(format!("nido-gio-falso-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gio = dir.join("gio");
+        let log = dir.join("log");
+        std::fs::write(
+            &gio,
+            format!(
+                "#!/bin/sh\nprintf 'Domain [WG]: '; read d\nprintf 'Password: '; read p\necho \"$* d=$d p=$p\" > '{}'\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gio, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (bare, c) = split_password("smb://ana:clave@nas/x").unwrap();
+        let o = run_gio_with(&gio, &["mount", &bare], Duration::from_secs(5), Some(c)).unwrap();
+        assert!(o.ok);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "mount smb://ana@nas/x d= p=clave");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

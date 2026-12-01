@@ -119,6 +119,8 @@ poner_ini() { # poner_ini ARCHIVO SECCION CLAVE VALOR
   mkdir -p "$(dirname "$f")"
   cat "$tmp" > "$f"
   rm -f "$tmp"
+  # para --deshacer: si después alguien cambia el archivo, solo se quita esta clave
+  printf 'ini\t%s\t%s\t%s\t%s\n' "$f" "$(sha256sum < "$f" | cut -d' ' -f1)" "$2" "$3" >> "$manifiesto"
   decir "  listo        $f ($3=$4)"
 }
 
@@ -135,12 +137,28 @@ if [[ "$modo" == deshacer ]]; then
   fi
   decir "== deshaciendo desde $respaldo"
   # en orden inverso, por si una ruta se registró dos veces
-  tac "$manifiesto" | while IFS=$'\t' read -r est ruta copia; do
+  # Un ini que cambió después de instalar (otra app tocó mimeapps.list, por ejemplo) no se
+  # restaura entero: solo se le quita la clave que puso nido y se conservan los demás cambios.
+  conservar="$(mktemp)"
+  tac "$manifiesto" | while IFS=$'\t' read -r est ruta copia sec clave; do
+    if grep -qxF -- "$ruta" "$conservar"; then continue; fi
     case "$est" in
+      ini)
+        if [[ -f "$ruta" && "$(sha256sum < "$ruta" | cut -d' ' -f1)" != "$copia" ]]; then
+          tmp_q="$(mktemp)"
+          awk -v sec="[$sec]" -v clave="$clave" '
+            /^\[.*\][ \t]*$/ { dentro = ($0 == sec) }
+            dentro && $0 ~ ("^[ \t]*" clave "[ \t]*=") { next }
+            { print }' "$ruta" > "$tmp_q"
+          cat "$tmp_q" > "$ruta"; rm -f "$tmp_q"
+          printf '%s\n' "$ruta" >> "$conservar"
+          decir "  cambió desde la instalación: solo se quitó $clave de $ruta"
+        fi ;;
       nuevo) rm -f -- "$ruta"; decir "  quitado      $ruta" ;;
       reemplazado) cp -a -- "$respaldo/$copia" "$ruta"; decir "  restaurado   $ruta" ;;
     esac
   done
+  rm -f "$conservar"
   # cachés de update-desktop-database: se regeneran, o se borran si ya no queda ningún .desktop
   if compgen -G "$datos/applications/*.desktop" >/dev/null; then
     command -v update-desktop-database >/dev/null && update-desktop-database "$datos/applications" 2>/dev/null || true

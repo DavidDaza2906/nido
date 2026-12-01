@@ -249,7 +249,13 @@ impl Shared {
             self.notice_once(out, &format!("backend:{}", b.name), NoticeLevel::Warning, text.clone());
             return fail(text, false);
         }
-        match gvfs::run_gio(&self.cfg.gio, &["mount", url.trim()], self.cfg.gio_timeout) {
+        // La contraseña escrita en la dirección no va en la línea de comandos (la vería
+        // cualquiera con `ps`): se le contesta a `gio` por su entrada estándar.
+        let (target, creds) = match gvfs::split_password(url.trim()) {
+            Some((bare, c)) => (bare, Some(c)),
+            None => (url.trim().to_owned(), None),
+        };
+        match gvfs::run_gio_with(&self.cfg.gio, &["mount", &target], self.cfg.gio_timeout, creds) {
             Err(e) => return fail(e, false),
             Ok(o) if !o.ok && !o.stderr.to_lowercase().contains("already mounted") => {
                 let auth = gvfs::looks_like_auth_failure(&o.stderr);

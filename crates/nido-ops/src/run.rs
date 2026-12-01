@@ -703,35 +703,53 @@ impl<'a> Run<'a> {
                 if sm.is_dir() && dst.starts_with(src) {
                     return Err(Fail::Err(src.into(), FsError::IntoItself));
                 }
+                // Reemplazar algo de otro tipo: lo de antes se aparta a un temporal y se borra
+                // recién cuando el movimiento salió bien; si falla, vuelve a su lugar.
                 if place == Place::Replace && fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir() != sm.is_dir()) {
-                    self.clear_dst(dst)?;
-                }
-                let r = if place == Place::New { rename_noreplace(src, dst) } else { fs::rename(src, dst) };
-                match r {
-                    Ok(()) => {
-                        self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
-                        self.add_item();
-                        Ok(())
+                    let aside = self.temp(dst);
+                    rename_noreplace(dst, &aside).map_err(|e| io_fail(&e, dst))?;
+                    let fails = self.failed.len();
+                    let r = self.move_into(src, sm, dst, place);
+                    if r.is_ok() && self.failed.len() == fails {
+                        return self.clear_dst(&aside);
                     }
-                    Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-                        // Otro sistema de archivos: copiar entero y después borrar el origen.
-                        let mark = self.journal.len();
-                        let fails = self.failed.len();
-                        self.copy_entry(src, sm, dst, place)?;
-                        if self.failed.len() != fails {
-                            // Algo no se pudo copiar: el origen queda entero y lo copiado, en el diario.
-                            return Ok(());
-                        }
-                        self.journal.truncate(mark);
-                        self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
-                        self.shield += 1;
-                        let r = self.remove_tree(src, false);
-                        self.shield -= 1;
-                        r
+                    if fs::symlink_metadata(dst).is_err() {
+                        let _ = rename_noreplace(&aside, dst);
                     }
-                    Err(e) => Err(io_fail(&e, src)),
+                    return r;
                 }
+                self.move_into(src, sm, dst, place)
             }
+        }
+    }
+
+    /// Mueve `src` a `dst` (libre, o del mismo tipo si es `Replace`): `rename`, o copiar y
+    /// borrar si es otro sistema de archivos.
+    fn move_into(&mut self, src: &Path, sm: &fs::Metadata, dst: &Path, place: Place) -> R {
+        let r = if place == Place::New { rename_noreplace(src, dst) } else { fs::rename(src, dst) };
+        match r {
+            Ok(()) => {
+                self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                self.add_item();
+                Ok(())
+            }
+            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+                // Otro sistema de archivos: copiar entero y después borrar el origen.
+                let mark = self.journal.len();
+                let fails = self.failed.len();
+                self.copy_entry(src, sm, dst, place)?;
+                if self.failed.len() != fails {
+                    // Algo no se pudo copiar: el origen queda entero y lo copiado, en el diario.
+                    return Ok(());
+                }
+                self.journal.truncate(mark);
+                self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                self.shield += 1;
+                let r = self.remove_tree(src, false);
+                self.shield -= 1;
+                r
+            }
+            Err(e) => Err(io_fail(&e, src)),
         }
     }
 
