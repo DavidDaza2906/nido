@@ -25,12 +25,20 @@ pub fn paint_folder(canvas: &mut Canvas, b: Rect, c: Color, opacity: f32) {
     let white = Color::rgba(255, 255, 255, 255);
     let black = Color::rgba(0, 0, 0, 255);
     let body = Rect::new(b.x + s * 0.03, b.y + s * 0.2, s * 0.94, s * 0.7);
-    let r = (s * 0.09).max(1.5);
-    let tab = Rect::new(body.x, body.y - s * 0.09, body.w * 0.4, s * 0.18);
-    canvas.fill_rounded(tab, r * 0.8, a(c.mix(black, 0.2)));
-    canvas.fill_rounded(body, r, a(c.mix(white, 0.12)));
-    let front = Rect::new(body.x, body.y + s * 0.09, body.w, body.h - s * 0.09);
-    canvas.fill_rounded(front, r, a(c.mix(white, 0.3)));
+    let r = (s * 0.08).max(1.5);
+    // Fondo: la pestaña baja hasta adentro del cuerpo (sin unión visible) y el cuerpo es uno.
+    let back = c.mix(black, 0.18);
+    let tab = Rect::new(body.x, body.y - s * 0.08, body.w * 0.4, s * 0.08 + r * 2.0);
+    canvas.fill_rounded(tab, r * 0.7, a(back));
+    canvas.fill_rounded(body, r, a(back));
+    // Frente: mismo ancho que el fondo, esquinas chicas arriba y las redondeadas solo abajo,
+    // así los costados quedan rectos de arriba abajo (sin el escalón de dos curvas).
+    let top = body.y + s * 0.1;
+    let front_c = a(c.mix(white, 0.22));
+    let small = (s * 0.02).max(0.75);
+    let lower = Rect::new(body.x, top + r, body.w, body.bottom() - top - r);
+    canvas.fill_rounded(lower, r, front_c);
+    canvas.fill_rounded(Rect::new(body.x, top, body.w, r * 2.5), small, front_c);
 }
 
 /// El icono de archivo de la maqueta: una hoja blanca con la extensión en una etiqueta de
