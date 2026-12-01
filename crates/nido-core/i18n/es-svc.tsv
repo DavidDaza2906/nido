@@ -222,3 +222,4 @@ the root cannot be moved to the trash	no se puede enviar la raíz a la papelera
 {path}: there is no trash for this file system	{path}: no hay papelera para este sistema de archivos
 {path}: not a folder of your own (a link or another user's)	{path}: no es una carpeta propia (enlace o de otro usuario)
 image too large for a thumbnail ({w}×{h})	imagen demasiado grande para una miniatura ({w}×{h})
+only xdg-desktop-portal can ask for a file chooser	solo xdg-desktop-portal puede pedir un diálogo de archivos

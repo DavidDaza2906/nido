@@ -3,7 +3,7 @@
 //! ```text
 //! nido [CARPETA…]                         una ventana, una pestaña por carpeta
 //! nido --pick open|save|dir [opciones]    diálogo para scripts: rutas elegidas en stdout
-//!      [--multiple] [--title T] [--name N] [CARPETA]
+//!      [--multiple] [--title T] [--name N] [--print0] [CARPETA]
 //! nido --portal                           backend del portal (FileChooser) y de FileManager1
 //! nido shot (--state F.toml | --dir D) -o X.png [--size WxH] [--scale S] [--config DIR]
 //!           [--save-state F.toml] [--accion "id k=v…"]…
@@ -151,6 +151,7 @@ fn shot_options(args: &[String]) -> anyhow::Result<ShotOptions> {
 fn window(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
     let mut locs = vec![];
     let mut pick: Option<Pick> = None;
+    let mut print0 = false;
     let mut portal = false;
     let mut quit_after = None;
     let mut i = 0;
@@ -180,6 +181,8 @@ fn window(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
                     done: None,
                 });
             }
+            // Rutas separadas por NUL: un nombre puede tener saltos de línea.
+            "--print0" | "-0" => print0 = true,
             "--multiple" => {
                 if let Some(p) = &mut pick {
                     p.multiple = true;
@@ -206,7 +209,7 @@ fn window(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
     }
     let timings = std::env::var_os("NIDO_TIEMPOS").is_some();
     let picking = pick.is_some();
-    let r = run(RunOptions { locs, pick, portal, quit_after, timings, started })?;
+    let r = run(RunOptions { locs, pick, print0, portal, quit_after, timings, started })?;
     Ok(match r {
         Some(PickResult::Accepted { .. }) => 0,
         Some(PickResult::Cancelled) => 1,

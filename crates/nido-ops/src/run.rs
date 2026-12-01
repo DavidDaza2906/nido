@@ -755,6 +755,9 @@ impl<'a> Run<'a> {
                     // Algo no se pudo copiar: el origen queda entero y lo copiado, en el diario.
                     return Ok(());
                 }
+                // Antes de borrar el único otro ejemplar, lo copiado tiene que estar en el disco
+                // (un corte de luz no puede dejar la copia vacía y el origen ya borrado).
+                sync_fs_of(dst).map_err(|e| io_fail(&e, dst))?;
                 self.journal.truncate(mark);
                 self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
                 self.shield += 1;
@@ -1302,6 +1305,8 @@ impl<'a> Run<'a> {
             f.write_all(chunk).map_err(|e| io_fail(&e, &dst))?;
             self.add_bytes(chunk.len() as u64);
         }
+        // Lo pegado suele ser el único ejemplar (una imagen del portapapeles).
+        f.sync_all().map_err(|e| io_fail(&e, &dst))?;
         drop(f);
         self.finalize(&tmp, &dst, place)?;
         guard.disarm();
@@ -1315,6 +1320,17 @@ impl<'a> Run<'a> {
 }
 
 // -------------------------------------------------------------------- ayudas de sistema
+
+/// Baja al disco todo lo pendiente del sistema de archivos donde está `p` (`syncfs`): datos,
+/// nombres y carpetas de una copia entera, con una sola llamada.
+fn sync_fs_of(p: &Path) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // La carpeta que lo contiene está en el mismo sistema de archivos (y no es un enlace).
+    let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let d = File::open(dir)?;
+    // SAFETY: syncfs sobre un descriptor propio y abierto.
+    if unsafe { libc::syncfs(d.as_raw_fd()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
 
 fn times_of(m: &Metadata) -> FileTimes {
     let mut t = FileTimes::new();

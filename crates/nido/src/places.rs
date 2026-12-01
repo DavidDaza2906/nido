@@ -378,7 +378,7 @@ pub fn guardar_lugares(
         }
         let tmp = real.with_extension("toml.nido-tmp");
         let r = std::fs::create_dir_all(real.parent().unwrap_or(Path::new("/")))
-            .and_then(|()| std::fs::write(&tmp, &nuevo))
+            .and_then(|()| write_synced(&tmp, nuevo.as_bytes()))
             .and_then(|()| std::fs::rename(&tmp, &real));
         if let Err(e) = r {
             let _ = std::fs::remove_file(&tmp);
@@ -394,6 +394,15 @@ pub fn guardar_lugares(
     if r.is_err() {
         aviso(&o2, tr("the sidebar was not saved: could not create the thread").into());
     }
+}
+
+/// Escribe `data` en `path` y lo baja al disco antes de volver: lo que sigue es un `rename`
+/// sobre el archivo bueno, y un corte de luz no puede dejarlo vacío.
+pub(crate) fn write_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(data)?;
+    f.sync_all()
 }
 
 #[cfg(test)]

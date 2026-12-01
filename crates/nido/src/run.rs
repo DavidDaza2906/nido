@@ -20,6 +20,8 @@ pub struct RunOptions {
     pub locs: Vec<Location>,
     /// `--pick`: la ventana es un diálogo y el resultado sale por stdout.
     pub pick: Option<Pick>,
+    /// `--print0`: las rutas elegidas separadas por NUL en vez de salto de línea.
+    pub print0: bool,
     /// `--portal`: backend del portal y de FileManager1; sigue vivo sin ventanas.
     pub portal: bool,
     /// `--salir-tras <ms>` (oculta, para pruebas): terminar sola.
@@ -59,6 +61,7 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
         plugins: true,
         portal: o.portal,
         pick_stdout: o.pick.is_some(),
+        pick_print0: o.print0,
         started: o.started,
         timings: o.timings,
         language: true,

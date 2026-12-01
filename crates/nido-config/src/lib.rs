@@ -260,6 +260,18 @@ mod tests {
         assert_eq!(l, Loaded::default());
     }
 
+    /// Un FIFO con el nombre de `config.toml` no congela el arranque: se reporta y se usan los
+    /// valores por defecto.
+    #[test]
+    fn fifo_en_lugar_de_config_no_cuelga() {
+        let t = Tmp::new("fifo");
+        let p = std::ffi::CString::new(t.0.join("config.toml").into_os_string().into_encoded_bytes()).unwrap();
+        // SAFETY: crea un FIFO en una carpeta temporal propia.
+        assert_eq!(unsafe { libc::mkfifo(p.as_ptr(), 0o600) }, 0);
+        let (_, problems) = load(&t.0);
+        assert!(problems.iter().any(|e| e.kind == ConfigFile::Config), "{problems:?}");
+    }
+
     #[test]
     fn archivo_invalido_no_tumba_y_reporta_linea() {
         let t = Tmp::new("invalido");

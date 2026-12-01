@@ -38,12 +38,32 @@ pub(crate) struct Source {
     counts: RefCell<HashMap<String, usize>>,
 }
 
+/// Lee un archivo común de hasta 4 MiB. Se abre sin bloquear y se mira el tipo ya abierto:
+/// un FIFO o un dispositivo con el nombre de un archivo de configuración congelaría el arranque.
+/// Los enlaces se siguen (es normal tener la configuración en un repo con stow).
+fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    const MAX: u64 = 4 << 20;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tr("not a regular file")));
+    }
+    if m.len() > MAX {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tr("file too large")));
+    }
+    let mut out = Vec::new();
+    f.take(MAX + 1).read_to_end(&mut out)?;
+    Ok(out)
+}
+
 impl Source {
     /// `Ok(None)` si el archivo no existe (se usan los defaults; no es un problema).
     pub(crate) fn read(dir: &Path, kind: ConfigFile) -> Result<Option<Source>, ConfigProblem> {
         let path = dir.join(file_name(kind));
         let problem = |message: String| ConfigProblem { file: path.clone(), kind, line: None, message };
-        match std::fs::read(&path) {
+        match read_regular(&path) {
             Ok(bytes) => match String::from_utf8(bytes) {
                 Ok(mut text) => {
                     if text.starts_with('\u{feff}') {

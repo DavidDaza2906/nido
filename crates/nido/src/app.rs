@@ -94,6 +94,8 @@ pub struct Options {
     pub portal: bool,
     /// Modo `--pick`: imprimir el resultado en stdout.
     pub pick_stdout: bool,
+    /// Con `pick_stdout`, separar con NUL (`--print0`).
+    pub pick_print0: bool,
     /// Cuándo arrancó el proceso (para medir el primer cuadro).
     pub started: Instant,
     /// Imprimir tiempos en stderr (`NIDO_TIEMPOS=1`).
@@ -110,6 +112,7 @@ impl Default for Options {
             plugins: false,
             portal: false,
             pick_stdout: false,
+            pick_print0: false,
             started: Instant::now(),
             language: false,
             timings: false,
@@ -164,6 +167,8 @@ struct Win {
     /// Superficies que presentaron y esperan su `Frame`.
     frames: HashSet<SurfaceId>,
     mod_popups: HashMap<u32, ModPopup>,
+    /// Pánicos seguidos al pintar (ver `render`).
+    paint_panics: u8,
     title: String,
     /// Sin compositor: cuándo vence el próximo `WakeIn`.
     wake_at: Option<u32>,
@@ -1096,9 +1101,16 @@ impl App {
                 reply.send(r);
             } else if self.opts.pick_stdout {
                 if let PickResult::Accepted { paths, .. } = &r {
+                    // Los bytes tal cual (un nombre no UTF-8 no se cambia por otro) y, con
+                    // `--print0`, separados por NUL.
+                    use std::io::Write;
+                    use std::os::unix::ffi::OsStrExt;
+                    let sep: &[u8] = if self.opts.pick_print0 { b"\0" } else { b"\n" };
+                    let mut out = std::io::stdout().lock();
                     for p in paths {
-                        println!("{}", p.display());
+                        let _ = out.write_all(p.as_os_str().as_bytes()).and_then(|()| out.write_all(sep));
                     }
+                    let _ = out.flush();
                 }
                 self.pick_result = Some(r);
             }
@@ -1156,6 +1168,7 @@ impl App {
                 canvases: HashMap::new(),
                 frames: HashSet::new(),
                 mod_popups: HashMap::new(),
+                paint_panics: 0,
                 title,
                 wake_at: None,
                 wake_on_frame: false,
@@ -1387,7 +1400,28 @@ impl App {
                         }
                         _ => {
                             let mut cx = res::cx(&self.state, &self.registry, &mut self.res, id, now);
-                            win.ui.paint(s, canvas, &mut cx)
+                            // Un pánico al pintar (un nombre o una imagen que un widget no
+                            // esperaba) no tumba la app: se descarta el cuadro y el siguiente se
+                            // pinta entero. Tres seguidos sí, para no quedar pintando en vano.
+                            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                win.ui.paint(s, canvas, &mut cx)
+                            })) {
+                                Ok(d) => {
+                                    win.paint_panics = 0;
+                                    d
+                                }
+                                Err(p) => {
+                                    win.paint_panics += 1;
+                                    if win.paint_panics >= 3 {
+                                        std::panic::resume_unwind(p);
+                                    }
+                                    log::error!("nido: a frame panicked while painting; repainting");
+                                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| canvas.finish()));
+                                    entry.1 = (0, 0, 0.0);
+                                    win.ui.damage_all();
+                                    Vec::new()
+                                }
+                            }
                         }
                     };
                 }

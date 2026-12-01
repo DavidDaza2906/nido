@@ -282,6 +282,10 @@ impl Future for Outcome {
 struct Shared {
     pending: Mutex<HashMap<String, Arc<Pending>>>,
     stopping: AtomicBool,
+    /// En el bus de la sesión solo atiende a xdg-desktop-portal (el dueño de
+    /// `org.freedesktop.portal.Desktop`): otro proceso no puede abrir diálogos con títulos
+    /// y botones inventados. En un bus privado (tests) atiende a cualquiera.
+    only_frontend: bool,
 }
 
 impl Shared {
@@ -326,9 +330,10 @@ impl FileChooser {
         options: Options,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] conn: &Connection,
     ) -> fdo::Result<(u32, Options)> {
         let a = Args { handle, app_id, parent_window, title, options };
-        pick(self, Method::OpenFile, a, &hdr, server).await
+        pick(self, conn, Method::OpenFile, a, &hdr, server).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -341,9 +346,10 @@ impl FileChooser {
         options: Options,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] conn: &Connection,
     ) -> fdo::Result<(u32, Options)> {
         let a = Args { handle, app_id, parent_window, title, options };
-        pick(self, Method::SaveFile, a, &hdr, server).await
+        pick(self, conn, Method::SaveFile, a, &hdr, server).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -356,9 +362,10 @@ impl FileChooser {
         options: Options,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] conn: &Connection,
     ) -> fdo::Result<(u32, Options)> {
         let a = Args { handle, app_id, parent_window, title, options };
-        pick(self, Method::SaveFiles, a, &hdr, server).await
+        pick(self, conn, Method::SaveFiles, a, &hdr, server).await
     }
 }
 
@@ -370,16 +377,32 @@ struct Args<'a> {
     options: Options,
 }
 
+/// Si el pedido viene de xdg-desktop-portal: el remitente es el dueño de
+/// `org.freedesktop.portal.Desktop` y el `handle` está en su espacio de pedidos.
+async fn from_frontend(conn: &Connection, hdr: &zbus::message::Header<'_>, handle: &str) -> bool {
+    let Some(sender) = hdr.sender() else { return false };
+    if !handle.starts_with("/org/freedesktop/portal/desktop/request/") {
+        return false;
+    }
+    let Ok(dbus) = fdo::DBusProxy::new(conn).await else { return false };
+    let Ok(name) = zbus::names::BusName::try_from("org.freedesktop.portal.Desktop") else { return false };
+    dbus.get_name_owner(name).await.is_ok_and(|owner| owner.as_str() == sender.as_str())
+}
+
 /// Atiende un `OpenFile`/`SaveFile`/`SaveFiles`: registra el objeto `Request`, avisa a la UI y
 /// espera su respuesta (el método D-Bus queda abierto hasta entonces, sin bloquear ningún hilo).
 async fn pick(
     fc: &FileChooser,
+    conn: &Connection,
     method: Method,
     a: Args<'_>,
     hdr: &zbus::message::Header<'_>,
     server: &ObjectServer,
 ) -> fdo::Result<(u32, Options)> {
     let handle = a.handle.to_string();
+    if fc.shared.only_frontend && !from_frontend(conn, hdr, &handle).await {
+        return Err(fdo::Error::AccessDenied(tr("only xdg-desktop-portal can ask for a file chooser").into()));
+    }
     let d = portal::decode(method, &a.parent_window, &a.title, &a.options);
     let p = Arc::new(Pending {
         shared: fc.shared.clone(),
@@ -512,7 +535,9 @@ impl Server {
     }
 
     fn start_with(address: Option<String>, on_request: OnRequest) -> Result<Server, String> {
-        let shared = Arc::new(Shared { pending: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false) });
+        let only_frontend = address.is_none();
+        let shared =
+            Arc::new(Shared { pending: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false), only_frontend });
         let (tx, rx) = channel::<Result<(Connection, Vec<String>), String>>();
         let sh = shared.clone();
         let thread = std::thread::Builder::new()

@@ -233,3 +233,5 @@ Accessed	Accedido
 … (showing the first {shown} of {total})\n	… (se muestran los primeros {shown} de {total})\n
 it is no longer a file	ya no es un archivo
 Could not open the window: {e}	No se pudo abrir la ventana: {e}
+not a regular file	no es un archivo común
+file too large	archivo demasiado grande

@@ -26,7 +26,7 @@ pub fn guardar(dir: PathBuf, sort: Sort) {
             format!("{}\n{t}", nido_core::i18n::tr("# Written by nido when the order changes; safe to delete."));
         let (dst, tmp) = (dir.join(ARCHIVO), dir.join("orden.toml.nido-tmp"));
         let r = std::fs::create_dir_all(&dir)
-            .and_then(|()| std::fs::write(&tmp, texto))
+            .and_then(|()| crate::places::write_synced(&tmp, texto.as_bytes()))
             .and_then(|()| std::fs::rename(&tmp, &dst));
         if let Err(e) = r {
             let _ = std::fs::remove_file(&tmp);

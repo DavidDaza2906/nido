@@ -20,8 +20,9 @@ Hay cuatro plugins de ejemplo, comentados, en [`examples/plugins/`](../examples/
 
 El entorno de los plugins evita que uno **rompa o congele nido** (tiempo y memoria
 limitados, sin `ffi`, `debug`, `package` ni código binario de Lua), pero **no es una frontera
-de seguridad**: un plugin puede leer cualquier archivo que tú puedas leer (`io.open`) y
-ejecutar programas (`nido.cmd.run`). Instala solo plugins en los que confíes, igual que
+de seguridad**: un plugin puede leer cualquier archivo que tú puedas leer (`io.open`,
+`nido.fs.*`; también claves SSH o cookies del navegador), leer las variables de entorno
+(`os.getenv`) y ejecutar cualquier programa (`nido.cmd.run`, incluido `sh -c`). Instala solo plugins en los que confíes, igual que
 cualquier programa. nido solo carga plugins de `~/.config/nido/plugins/`; nunca de las
 carpetas que navegas.
 

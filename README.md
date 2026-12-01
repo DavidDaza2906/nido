@@ -53,7 +53,7 @@ from `target/release/`.
 ```text
 nido [FOLDER…]                          one window, one tab per folder
 nido --pick open|save|dir [options]     chooser for scripts: prints the chosen paths
-     [--multiple] [--title T] [--name N] [FOLDER]
+     [--multiple] [--title T] [--name N] [--print0] [FOLDER]
 nido --portal                           file-chooser portal and FileManager1 backend
 nido actions                            list built-in actions
 nido defaults <file>                    print a default config file
@@ -161,10 +161,14 @@ terminal = ["foot", "--working-directory", "{dir}"]
 
 ## Writing plugins
 
-A plugin is a folder `~/.config/nido/plugins/<name>/` with an `init.lua`. It runs on LuaJIT inside
-a sandbox (it cannot write files or start processes on its own) with a time limit per call, so a
-failing plugin is disabled without affecting nido. Plugins run with your user's permissions for
-what the API allows, so only install plugins you trust.
+A plugin is a folder `~/.config/nido/plugins/<name>/` with an `init.lua`. It runs on LuaJIT with
+a time and memory limit per call, so a buggy plugin is disabled without freezing or crashing nido.
+
+> **A plugin can do what you can.** The sandbox protects nido, not your data: a plugin can read
+> any file you can read (including SSH keys and browser cookies), read environment variables and
+> run any program through `nido.cmd.run`. Installing a plugin is like running a program: only
+> install plugins you trust. nido only loads plugins from `~/.config/nido/plugins/`, never from
+> the folders you browse.
 
 ```lua
 -- ~/.config/nido/plugins/copy-name/init.lua

@@ -217,12 +217,16 @@ fn bucle(c: &Compartido, cfg: &Config, out: &EventSink, solo_urgente: bool) {
             }
         };
         if t.size == CARPETA {
-            let images = carpeta::imagenes_recientes(&t.ruta, carpeta::FOTOS);
+            let images =
+                std::panic::catch_unwind(|| carpeta::imagenes_recientes(&t.ruta, carpeta::FOTOS)).unwrap_or_default();
             c.cola().terminado(&t);
             out.send(Event::FolderImages { dir: t.ruta, images });
             continue;
         }
-        let resultado = procesar(&t, c, cfg);
+        // Un decodificador que entra en pánico con un archivo raro no puede llevarse el hilo
+        // (el pool quedaría con uno menos y el trabajo, «en curso» para siempre).
+        let resultado = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| procesar(&t, c, cfg)))
+            .unwrap_or_else(|_| Err(Fallo::Permanente("panic".into())));
         if cfg.trim {
             // Lo decodificado ya se soltó: que el pico no se quede reservado.
             // SAFETY: malloc_trim solo recorre el heap de glibc; no toca memoria en uso.
