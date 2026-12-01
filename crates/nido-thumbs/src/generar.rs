@@ -60,11 +60,28 @@ pub fn imagen(ruta: &Path, max: u32) -> Result<Generada, Fallo> {
     let lector = ImageReader::open(ruta).map_err(|e| Fallo::Temporal(e.to_string()))?;
     let lector = lector.with_guessed_format().map_err(|e| Fallo::Temporal(e.to_string()))?;
     let formato = lector.format();
-    let mut dec = lector.into_decoder().map_err(|e| Fallo::Permanente(e.to_string()))?;
-    let orientacion = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut img = DynamicImage::from_decoder(dec).map_err(|e| Fallo::Permanente(e.to_string()))?;
+    // Un JPEG se puede leer ya achicado (1/2, 1/4, 1/8): una foto 4K para una miniatura ocupa
+    // ~1,5 MB en vez de ~25. Ni se abre el decodificador general (que ya reserva la imagen
+    // entera). Si no se puede (CMYK, 16 bits, error), se lee entero.
+    let rapido = if formato == Some(image::ImageFormat::Jpeg) { jpeg_reducido(ruta, max) } else { None };
+    let (mut img, original, orientacion) = match rapido {
+        Some(r) => r,
+        None => {
+            let mut dec = lector.into_decoder().map_err(|e| Fallo::Permanente(e.to_string()))?;
+            let orientacion = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+            let img = DynamicImage::from_decoder(dec).map_err(|e| Fallo::Permanente(e.to_string()))?;
+            let o = (img.width(), img.height());
+            (img, o, orientacion)
+        }
+    };
     img.apply_orientation(orientacion);
-    let original = (img.width(), img.height());
+    let original = match orientacion {
+        image::metadata::Orientation::Rotate90
+        | image::metadata::Orientation::Rotate270
+        | image::metadata::Orientation::Rotate90FlipH
+        | image::metadata::Orientation::Rotate270FlipH => (original.1, original.0),
+        _ => original,
+    };
     // Se reduce en el formato en que vino y recién después se pasa a RGBA: una foto 4K no
     // llega a tener dos copias enteras (la decodificada y la RGBA) a la vez.
     let img = if img.width() > max || img.height() > max {
@@ -75,6 +92,33 @@ pub fn imagen(ruta: &Path, max: u32) -> Result<Generada, Fallo> {
         img.into_rgba8()
     };
     Ok(Generada { img, mime: formato.map(|f| f.to_mime_type().to_string()), original })
+}
+
+/// Lee un JPEG a la escala más chica cuyo lado mayor no baje de `max`. Devuelve la imagen, el
+/// tamaño del original (sin orientar) y la orientación EXIF.
+pub fn jpeg_reducido(ruta: &Path, max: u32) -> Option<(DynamicImage, (u32, u32), image::metadata::Orientation)> {
+    let f = std::io::BufReader::new(std::fs::File::open(ruta).ok()?);
+    let mut d = jpeg_decoder::Decoder::new(f);
+    d.read_info().ok()?;
+    let info = d.info()?;
+    let (w, h) = (u32::from(info.width), u32::from(info.height));
+    let lado = w.max(h).max(1);
+    let pedir = |v: u32| {
+        ((u64::from(v) * u64::from(max)).div_ceil(u64::from(lado)) as u32).clamp(1, u32::from(u16::MAX)) as u16
+    };
+    let (sw, sh) = d.scale(pedir(w), pedir(h)).ok()?;
+    let px = d.decode().ok()?;
+    let orientacion = d
+        .exif_data()
+        .and_then(image::metadata::Orientation::from_exif_chunk)
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let (sw, sh) = (u32::from(sw), u32::from(sh));
+    let img = match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => DynamicImage::ImageRgb8(image::RgbImage::from_raw(sw, sh, px)?),
+        jpeg_decoder::PixelFormat::L8 => DynamicImage::ImageLuma8(image::GrayImage::from_raw(sw, sh, px)?),
+        _ => return None,
+    };
+    Some((img, (w, h), orientacion))
 }
 
 /// Busca un ejecutable en `PATH` sin invocar un shell.

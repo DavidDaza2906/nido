@@ -47,6 +47,7 @@ vello_cpu = { version = "=0.4.0", default-features = false, features = ["std", "
 tiny-skia = "0.12"
 parley = "=0.13.0"
 fontique = "=0.13.0"
+jpeg-decoder = { version = "0.3", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 resvg = { version = "0.50", default-features = false }
 
