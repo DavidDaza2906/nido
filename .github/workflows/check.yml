@@ -13,7 +13,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libluajit-5.1-dev pkg-config libwayland-dev libxkbcommon-dev dbus libglib2.0-bin gocryptfs fuse3 fonts-dejavu-core
+          sudo apt-get install -y libluajit-5.1-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev libudev-dev dbus libglib2.0-bin gocryptfs fuse3 fonts-dejavu-core
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
