@@ -1294,7 +1294,9 @@ mod tests {
                 PathBuf::from("/srv/nido-web"),
             ]
         });
-        let mut p = bar(&mut kit, 600.0).with_lister(Arc::new(|_: &Path| Ok(vec![(OsString::from("nidos"), true)])));
+        let mut p = bar(&mut kit, 600.0)
+            .with_lister(Arc::new(|_: &Path| Ok(vec![(OsString::from("nidos"), true)])))
+            .with_home(Some("/home/usuario".into()));
         p.set_jumper(Some(jumper));
         p.begin_edit(&mut kit.cx());
         for c in "nido".chars() {
@@ -1316,7 +1318,8 @@ mod tests {
         p.event(&plain("down"), B, &mut kit.cx());
         p.event(&plain("down"), B, &mut kit.cx());
         let r = p.event(&plain("return"), B, &mut kit.cx());
-        assert_eq!(r.actions[0].1.path("path"), Some(PathBuf::from("/home/usuario/nido")));
+        // «~/nido» se expande con el HOME de quien corre el test.
+        assert_eq!(r.actions[0].1.path("path"), Some(expand_home("~/nido")));
 
         // Si lo escrito es una subcarpeta, Enter entra ahí y no salta.
         p.begin_edit(&mut kit.cx());

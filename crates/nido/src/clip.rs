@@ -197,11 +197,15 @@ mod tests {
     fn fixtures_de_dolphin_y_nautilus() {
         let host = Some("equipo");
         // Dolphin, copiar: CRLF, acentos en UTF-8 porcentuado, y `0` en cutselection.
-        let dolphin = b"file:///home/usuario/Documentos/a%20b.txt\r\nfile:///home/usuario/Documentos/%C3%B1and%C3%BA.png\r\n";
+        let dolphin =
+            b"file:///home/usuario/Documentos/a%20b.txt\r\nfile:///home/usuario/Documentos/%C3%B1and%C3%BA.png\r\n";
         let (paths, _) = uri::parse_uri_list(dolphin, host);
         assert_eq!(
             paths,
-            vec![PathBuf::from("/home/usuario/Documentos/a b.txt"), PathBuf::from("/home/usuario/Documentos/ñandú.png")]
+            vec![
+                PathBuf::from("/home/usuario/Documentos/a b.txt"),
+                PathBuf::from("/home/usuario/Documentos/ñandú.png")
+            ]
         );
         assert!(!uri::parse_kde_cut(b"0"));
         // Dolphin, cortar: `1`.
@@ -209,7 +213,8 @@ mod tests {
         // Nautilus, copiar: sin salto final; cortar: con salto final y host local.
         let (p, cut) = uri::parse_gnome_copied(b"copy\nfile:///home/usuario/a%20b\nfile:///home/usuario/c", host);
         assert_eq!((p, cut), (vec!["/home/usuario/a b".into(), "/home/usuario/c".into()], false));
-        let (p, cut) = uri::parse_gnome_copied(b"cut\nfile://equipo/home/usuario/d\nfile:///home/usuario/e%25f\n", host);
+        let (p, cut) =
+            uri::parse_gnome_copied(b"cut\nfile://equipo/home/usuario/d\nfile:///home/usuario/e%25f\n", host);
         assert_eq!((p, cut), (vec!["/home/usuario/d".into(), "/home/usuario/e%f".into()], true));
         // Nautilus con CRLF (algunas versiones) y una URI remota que no se puede pegar.
         let (p, cut) = uri::parse_gnome_copied(b"cut\r\nfile:///x/1\r\nsmb://srv/share/f\r\n", host);

@@ -86,7 +86,7 @@ Cada uno es independiente.
 | Parche | Archivo(s) | Qué hace |
 |---|---|---|
 | `0001-hyprland-bind-super-e-nido` | `.config/hypr/bindings.lua` | `SUPER + E` abre nido (`hl.bind(mainMod .. " + E", hl.dsp.exec_cmd("~/.local/bin/nido"), { description = "File manager (nido)" })`, junto al `SUPER + F` de yazi). `E` estaba libre en todo `.config/hypr/*.lua`. Aplicar con `hyprctl reload`. |
-| `0002-quickshell-dock-nido` | `.config/quickshell/dock-fijadas.json` | Fija nido en el dock (clase `nido`, que es el `app_id` de la ventana; icono `system-file-manager`; ruta absoluta `/home/usuario/.local/bin/nido`, porque Quickshell no hereda el PATH del shell). `Dock.qml` y `EstadoDock.qml` no cambian: ya leen ese JSON. |
+| `0002-quickshell-dock-nido` | `.config/quickshell/dock-fijadas.json` | Fija nido en el dock (clase `nido`, que es el `app_id` de la ventana; icono `system-file-manager`; ruta absoluta `/home/TU_USUARIO/.local/bin/nido`: cambia `TU_USUARIO` por el tuyo, porque Quickshell no hereda el PATH del shell). `Dock.qml` y `EstadoDock.qml` no cambian: ya leen ese JSON. |
 | `0003-matugen-plantilla-nido` | `.config/matugen/config.toml` y nuevo `.config/matugen/templates/nido-theme.toml` | Bloque `[templates.nido]` que escribe `~/.config/nido/theme.toml` con los colores del fondo; la plantilla es copia exacta de `templates/nido-theme.toml` de este repo (si cambia aquí, hay que volver a copiarla). |
 
 Después de aplicar 0003: `mkdir -p ~/.config/nido` una vez y regenerar el tema con tu comando

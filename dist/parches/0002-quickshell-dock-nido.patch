@@ -8,7 +8,7 @@ diff --git a/.config/quickshell/dock-fijadas.json b/.config/quickshell/dock-fija
 +    "clase": "nido",
 +    "icono": "system-file-manager",
 +    "comando": [
-+      "/home/usuario/.local/bin/nido"
++      "/home/TU_USUARIO/.local/bin/nido"
 +    ],
 +    "clases": [
 +      "nido"
