@@ -714,9 +714,9 @@ mod tests {
         menu_at(&mut app, w, ActionArgs::new().with("empty", true));
         key(&mut app, w, "down");
         key(&mut app, w, "right");
-        assert_eq!(labels(&app, w, 1), ["Carpeta", "Archivo vacío", "", "Informe", "Nota"]);
+        assert_eq!(labels(&app, w, 1), ["Carpeta", "Archivo vacío", "Bóveda cifrada…", "", "Informe", "Nota"]);
         let m = app.mods.menus.menu(w).expect("menú");
-        let fila = m.0.borrow().rows(1)[3].clone();
+        let fila = m.0.borrow().rows(1)[4].clone();
         let MenuRow::Action { action, args, .. } = fila else { panic!("fila de plantilla") };
         assert_eq!(action.as_str(), "ops.touch");
         assert_eq!(args.path("template"), Some(tpl.join("Informe.odt")));

@@ -480,6 +480,10 @@ pub const BUILTIN: &[&str] = &[
     "ops.touch", // args: template (opcional)
     "ops.duplicate",
     "ops.hide",
+    "vault.new",
+    "vault.create",
+    "vault.unlock",
+    "vault.close",
     "ops.unhide",
     "ops.undo", // args: job (opcional; sin él, el último de State::undo)
     "ops.extract",

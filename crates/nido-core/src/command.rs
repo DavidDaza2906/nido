@@ -164,6 +164,20 @@ pub enum Command {
     Connect {
         url: String,
     },
+    /// Crear una bóveda cifrada (`gocryptfs -init`) en la carpeta nueva `cipher` y abrirla.
+    VaultCreate {
+        cipher: PathBuf,
+        passphrase: Secret,
+    },
+    /// Abrir (montar) la bóveda `cipher`. Llega `Event::VaultOpened` o `Event::VaultFailed`.
+    VaultOpen {
+        cipher: PathBuf,
+        passphrase: Secret,
+    },
+    /// Cerrar (desmontar) una bóveda abierta en `mount`.
+    VaultClose {
+        mount: PathBuf,
+    },
 
     // ---- los atiende el binario ----
     /// Pedir un preview para el panel de vista previa. → `Event::Preview` (puede llegar primero

@@ -44,6 +44,21 @@ pub struct State {
     /// tema, y lo sigue si cambia) o `None` para dejarlos como vienen del tema de iconos.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_color: Option<String>,
+    /// Bóvedas cifradas abiertas en esta sesión.
+    #[serde(default)]
+    pub vaults: Vec<VaultMount>,
+}
+
+/// Una bóveda abierta: la carpeta cifrada y dónde se ve descifrada.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VaultMount {
+    pub cipher: PathBuf,
+    pub mount: PathBuf,
+}
+
+/// Una carpeta es una bóveda de `gocryptfs` si tiene su `gocryptfs.conf`.
+pub fn is_vault(dir: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(dir.join("gocryptfs.conf")).is_ok_and(|m| m.is_file())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -450,6 +465,19 @@ pub enum Modal {
     RenameSidebar {
         place: Option<usize>,
         url: Option<String>,
+    },
+    /// Contraseña de una bóveda cifrada; al abrirse, `pane` entra en ella.
+    VaultPassword {
+        cipher: PathBuf,
+        pane: PaneId,
+        error: Option<String>,
+    },
+    /// Crear una bóveda en `dir`. `cipher` se llena al pedirla (mientras `gocryptfs` trabaja).
+    VaultNew {
+        dir: PathBuf,
+        pane: PaneId,
+        cipher: Option<PathBuf>,
+        error: Option<String>,
     },
     /// `error`: por qué falló el intento anterior ("contraseña incorrecta").
     Password {
@@ -936,6 +964,7 @@ impl State {
             layout,
             notices: vec![],
             folder_color: None,
+            vaults: vec![],
         }
     }
 
@@ -1194,6 +1223,71 @@ impl State {
                         }
                     }
                     _ => self.notice(NoticeLevel::Error, err.clone()),
+                }
+                out.chrome = true;
+            }
+            Event::VaultOpened { cipher, mount } => {
+                if !self.vaults.iter().any(|v| v.mount == *mount) {
+                    self.vaults.push(VaultMount { cipher: cipher.clone(), mount: mount.clone() });
+                }
+                let mut go = vec![];
+                for w in &mut self.windows {
+                    w.modals.retain(|m| match m {
+                        Modal::VaultPassword { cipher: c, pane, .. }
+                        | Modal::VaultNew { cipher: Some(c), pane, .. }
+                            if c == cipher =>
+                        {
+                            go.push(*pane);
+                            false
+                        }
+                        _ => true,
+                    });
+                }
+                for id in go {
+                    if let Some(p) = self.pane_mut(id) {
+                        p.navigate(Location::Local(mount.clone()));
+                        out.relist.push(id);
+                        out.locations = true;
+                    }
+                }
+                out.chrome = true;
+            }
+            Event::VaultFailed { cipher, err, wrong_password } => {
+                let mut shown = false;
+                for w in &mut self.windows {
+                    for m in &mut w.modals {
+                        match m {
+                            Modal::VaultPassword { cipher: c, error, .. } if c == cipher => {
+                                *error =
+                                    Some(if *wrong_password { "Contraseña incorrecta".into() } else { err.clone() });
+                                shown = true;
+                            }
+                            Modal::VaultNew { cipher: c @ Some(_), error, .. } if c.as_ref() == Some(cipher) => {
+                                *c = None;
+                                *error = Some(err.clone());
+                                shown = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if !shown {
+                    self.notice(NoticeLevel::Error, err.clone());
+                }
+                out.chrome = true;
+            }
+            Event::VaultClosed { mount } => {
+                let cipher = self.vaults.iter().find(|v| v.mount == *mount).map(|v| v.cipher.clone());
+                self.vaults.retain(|v| v.mount != *mount);
+                // Quien estaba adentro vuelve a la carpeta donde está la bóveda.
+                let back = cipher.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
+                for p in self.panes_mut() {
+                    let inside = matches!(&p.location, Location::Local(d) if d.starts_with(mount));
+                    if inside && let Some(b) = &back {
+                        p.navigate(Location::Local(b.clone()));
+                        out.relist.push(p.id);
+                        out.locations = true;
+                    }
                 }
                 out.chrome = true;
             }

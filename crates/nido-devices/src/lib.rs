@@ -45,6 +45,7 @@ mod bus;
 mod gvfs;
 mod model;
 mod udisks;
+mod vault;
 
 pub use bus::BusSpec;
 pub use gvfs::{
@@ -430,6 +431,13 @@ impl DevicesService {
     }
 }
 
+fn spawn(out: &EventSink, f: impl FnOnce(&EventSink) + Send + 'static) {
+    let o = out.clone();
+    if let Err(e) = std::thread::Builder::new().name("nido-boveda".into()).spawn(move || f(&o)) {
+        out.send(Event::Notice { level: nido_core::event::NoticeLevel::Error, text: format!("bóveda: {e}") });
+    }
+}
+
 impl Service for DevicesService {
     fn name(&self) -> &'static str {
         "devices"
@@ -444,6 +452,9 @@ impl Service for DevicesService {
                 | Command::Unmount(_)
                 | Command::Eject(_)
                 | Command::Connect { .. }
+                | Command::VaultCreate { .. }
+                | Command::VaultOpen { .. }
+                | Command::VaultClose { .. }
         )
     }
 
@@ -470,6 +481,10 @@ impl Service for DevicesService {
                 None => s.unknown(o, id, false),
             }),
             Command::Connect { url } => self.run("connect", out, move |s, o| s.gvfs_connect(o, &url)),
+            // gocryptfs tarda (scrypt): cada una en su hilo, sin pasar por la cola de discos.
+            Command::VaultCreate { cipher, passphrase } => spawn(out, move |o| vault::create(cipher, passphrase.0, o)),
+            Command::VaultOpen { cipher, passphrase } => spawn(out, move |o| vault::open(cipher, passphrase.0, o)),
+            Command::VaultClose { mount } => spawn(out, move |o| vault::close(mount, o)),
             other => {
                 out.send(Event::Notice { level: NoticeLevel::Warning, text: format!("devices no procesa {other:?}") });
             }

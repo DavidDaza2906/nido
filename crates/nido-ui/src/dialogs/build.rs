@@ -95,6 +95,8 @@ pub fn build(modal: &Modal, cx: &mut Cx, ex: &Extras) -> Dialog {
         Modal::ConnectServer => connect_server(),
         Modal::RenameSidebar { place, url } => rename_sidebar(cx, *place, url.as_deref()),
         Modal::Password { device, error } => password(cx, *device, error.as_deref()),
+        Modal::VaultPassword { cipher, error, .. } => vault_password(cipher, error.as_deref()),
+        Modal::VaultNew { cipher, error, .. } => vault_new(cipher.is_some(), error.as_deref()),
         Modal::Error { text } => error(text),
         Modal::Compress { pane, paths } => compress(cx, *pane, paths),
         Modal::DropAsk { pane, dest, paths } => drop_ask(*pane, dest, paths),
@@ -641,6 +643,66 @@ fn password(cx: &Cx, device: DeviceId, error: Option<&str>) -> Dialog {
                     ActionArgs::new()
                         .with("device", ActionArgs::id_value(device.0))
                         .with("passphrase", v.fields[0].clone()),
+                )]
+            })
+            .needs_valid(),
+        )
+        .button(DialogButton::close("Cancelar"))
+}
+
+fn vault_password(cipher: &Path, error: Option<&str>) -> Dialog {
+    let mut d = Dialog::new("Bóveda cifrada")
+        .text(format!("«{}» está cifrada. Escribe la contraseña para abrirla.", file_name(cipher)), Tone::Normal);
+    if let Some(e) = error {
+        d = d.text(e, Tone::Danger);
+    }
+    d.secret("Contraseña")
+        .live(0, |v: &Values, _: &Cx| Live { error: v.fields[0].is_empty().then(String::new), ..Default::default() })
+        .button(
+            DialogButton::new("Abrir", BtnStyle::Primary, Role::Default, move |v| {
+                vec![act("vault.unlock", ActionArgs::new().with("passphrase", v.fields[0].clone()))]
+            })
+            .needs_valid(),
+        )
+        .button(DialogButton::close("Cancelar"))
+}
+
+/// Las bóvedas: el contenido y los nombres quedan cifrados en disco; sin la contraseña no hay
+/// forma de recuperarlos, así que se pide dos veces.
+fn vault_new(working: bool, error: Option<&str>) -> Dialog {
+    let mut d = Dialog::new("Bóveda cifrada nueva").text(
+        "Lo que guardes adentro queda cifrado. Si olvidas la contraseña, no hay forma de recuperarlo.",
+        Tone::Dim,
+    );
+    if working {
+        d = d.text("Creando la bóveda…", Tone::Normal);
+    }
+    if let Some(e) = error {
+        d = d.text(e, Tone::Danger);
+    }
+    d.field("Nombre", "Bóveda", "")
+        .secret("Contraseña")
+        .secret("Repetir la contraseña")
+        .live(0, |v: &Values, _: &Cx| {
+            let name = v.fields[0].trim();
+            let error = if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+                Some(String::new())
+            } else if v.fields[1].chars().count() < 8 {
+                Some(if v.fields[1].is_empty() { String::new() } else { "Al menos 8 caracteres".into() })
+            } else if v.fields[1] != v.fields[2] {
+                Some(if v.fields[2].is_empty() { String::new() } else { "Las contraseñas no coinciden".into() })
+            } else {
+                None
+            };
+            Live { error, ..Default::default() }
+        })
+        .button(
+            DialogButton::new("Crear", BtnStyle::Primary, Role::Default, move |v| {
+                vec![act(
+                    "vault.create",
+                    ActionArgs::new()
+                        .with("name", v.fields[0].trim().to_string())
+                        .with("passphrase", v.fields[1].clone()),
                 )]
             })
             .needs_valid(),

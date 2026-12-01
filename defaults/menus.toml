@@ -52,8 +52,9 @@ dir = [
 ]
 
 empty = [
-  { label = "Nuevo", submenu = [{ action = "ops.mkdir", label = "Carpeta" }, { action = "ops.touch", label = "Archivo vacío" }, { separator = true }, { special = "templates" }], when = { writable = true } },
+  { label = "Nuevo", submenu = [{ action = "ops.mkdir", label = "Carpeta" }, { action = "ops.touch", label = "Archivo vacío" }, { action = "vault.new", label = "Bóveda cifrada…" }, { separator = true }, { special = "templates" }], when = { writable = true } },
   { action = "ops.paste", when = { clipboard = true, writable = true } },
+  { action = "vault.close", when = { enabled = true } },
   { separator = true },
   { action = "open.terminal", label = "Abrir terminal aquí" },
   { action = "sel.all" },

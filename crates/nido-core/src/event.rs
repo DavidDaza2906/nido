@@ -108,6 +108,21 @@ pub enum Event {
         needs_password: bool,
     },
 
+    /// La bóveda `cipher` quedó abierta (descifrada) en `mount`.
+    VaultOpened {
+        cipher: PathBuf,
+        mount: PathBuf,
+    },
+    /// No se pudo crear o abrir. `wrong_password`: la contraseña no era.
+    VaultFailed {
+        cipher: PathBuf,
+        err: String,
+        wrong_password: bool,
+    },
+    VaultClosed {
+        mount: PathBuf,
+    },
+
     // ---- plataforma (los genera el binario a partir de nido-wl) ----
     /// Otra app puso archivos en el portapapeles del sistema (o lo vació: `paths` vacío).
     ClipboardExternal {

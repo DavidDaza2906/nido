@@ -879,3 +879,43 @@ fn renombrar_varios_simple_como_dolphin() {
     assert_eq!(x("# de junio", 2), "2 de junio.png");
     assert_eq!(x("{name}-{n}{ext}", 4), "foto-4.png");
 }
+
+#[test]
+fn boveda_nueva_pide_nombre_y_dos_contrasenas_iguales() {
+    let mut kit = Kit::new();
+    let m = Modal::VaultNew { dir: "/tmp/x".into(), pane: PaneId(1), cipher: None, error: None };
+    let mut d = dialog_for(&mut kit, &m);
+    // El nombre viene escrito; falta la contraseña.
+    assert!(send(&mut d, &mut kit, plain("return")).actions.is_empty(), "sin contraseña no se crea");
+    send(&mut d, &mut kit, plain("tab"));
+    for c in "clave-larga".chars() {
+        send(&mut d, &mut kit, typed(&c.to_string()));
+    }
+    send(&mut d, &mut kit, plain("tab"));
+    for c in "clave-larg".chars() {
+        send(&mut d, &mut kit, typed(&c.to_string()));
+    }
+    assert!(send(&mut d, &mut kit, plain("return")).actions.is_empty(), "si no coinciden no se crea");
+    send(&mut d, &mut kit, typed("a"));
+    snapshot(&mut d, &mut kit, "boveda-nueva");
+    let r = send(&mut d, &mut kit, plain("return"));
+    let (id, args) = first_action(&r);
+    assert_eq!(id, "vault.create");
+    assert_eq!(args.str("name"), Some("Bóveda"));
+    assert_eq!(args.str("passphrase"), Some("clave-larga"));
+
+    let m = Modal::VaultPassword {
+        cipher: "/tmp/x/Bóveda".into(),
+        pane: PaneId(1),
+        error: Some("Contraseña incorrecta".into()),
+    };
+    let mut d = dialog_for(&mut kit, &m);
+    for c in "clave".chars() {
+        send(&mut d, &mut kit, typed(&c.to_string()));
+    }
+    snapshot(&mut d, &mut kit, "boveda-contrasena");
+    let r = send(&mut d, &mut kit, plain("return"));
+    let (id, args) = first_action(&r);
+    assert_eq!(id, "vault.unlock");
+    assert_eq!(args.str("passphrase"), Some("clave"));
+}

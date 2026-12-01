@@ -578,6 +578,10 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `ops.mkdir` | crear una carpeta | `name` (opcional: sin él abre el diálogo) |
 | `ops.touch` | crear un archivo vacío | `name`, `template` (ruta de una plantilla; sin `name` usa su nombre) |
 | `ops.duplicate` | duplicar en la misma carpeta | |
+| `vault.new` | crear una bóveda cifrada (carpeta con contraseña, con `gocryptfs`) en la carpeta actual | |
+| `vault.create` | crear la bóveda pedida en su diálogo | `name`, `passphrase` |
+| `vault.unlock` | abrir la bóveda de su diálogo de contraseña | `passphrase` |
+| `vault.close` | cerrar la bóveda abierta donde estás: su contenido vuelve a quedar ilegible | |
 | `ops.hide` | ocultar lo elegido (lo anota en el `.hidden` de su carpeta, como Nautilus y Dolphin; no renombra) | |
 | `ops.unhide` | dejar de ocultar lo anotado en `.hidden` | |
 | `ops.undo` | deshacer la última operación | `job` (opcional) |

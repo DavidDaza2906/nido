@@ -51,6 +51,7 @@ mod pick;
 mod sel;
 mod sidebar;
 mod tab;
+mod vault;
 mod view;
 mod win;
 
@@ -94,6 +95,7 @@ pub fn register_builtin(r: &mut Registry) {
     win::register(r);
     dev::register(r);
     pick::register(r);
+    vault::register(r);
 }
 
 #[cfg(test)]

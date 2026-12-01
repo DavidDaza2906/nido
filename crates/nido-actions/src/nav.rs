@@ -190,6 +190,9 @@ fn open(ctx: &mut Ctx, args: &ActionArgs) -> R {
         return crate::pick::accept(ctx, args);
     }
     if files.is_empty() && dirs.len() == 1 {
+        if crate::vault::enter(ctx, args, &dirs[0]) {
+            return Ok(());
+        }
         let p = ctx.target_pane_mut(args).ok_or_else(|| no_pane("nav.open"))?;
         navigate(p, Location::Local(dirs[0].clone()), cmd);
         return Ok(());
