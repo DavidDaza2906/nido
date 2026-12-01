@@ -354,7 +354,9 @@ impl Worker {
         let text = fs::read(&info_path).map_err(|e| FsError::from_io(&e, &info_path))?;
         let info = parse_info(&text)
             .ok_or_else(|| FsError::Other(format!("{}: .trashinfo no válido", info_path.display())))?;
-        let mut dest = td.resolve_original(&info.path);
+        let mut dest = td.resolve_original(&info.path).ok_or_else(|| {
+            FsError::Other(format!("{}: el lugar original no es válido ({})", info_path.display(), info.path.display()))
+        })?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| FsError::from_io(&e, parent))?;
         }

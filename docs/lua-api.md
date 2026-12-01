@@ -16,6 +16,15 @@ Hay cuatro plugins de ejemplo, comentados, en [`examples/plugins/`](../examples/
 `copiar-nombre` (acción, atajo, menú y portapapeles). Copiar una carpeta entera a
 `~/.config/nido/plugins/` basta para usarla.
 
+## Seguridad: un plugin puede lo mismo que tú
+
+El entorno de los plugins evita que uno **rompa o congele nido** (tiempo y memoria
+limitados, sin `ffi`, `debug`, `package` ni código binario de Lua), pero **no es una frontera
+de seguridad**: un plugin puede leer cualquier archivo que tú puedas leer (`io.open`) y
+ejecutar programas (`nido.cmd.run`). Instala solo plugins en los que confíes, igual que
+cualquier programa. nido solo carga plugins de `~/.config/nido/plugins/`; nunca de las
+carpetas que navegas.
+
 ## Instalar y administrar plugins
 
 - Cada subcarpeta de `plugins/` con un `init.lua` es un plugin; su nombre es el de la carpeta.

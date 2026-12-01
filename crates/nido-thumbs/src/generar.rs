@@ -94,14 +94,25 @@ pub fn imagen(ruta: &Path, max: u32) -> Result<Generada, Fallo> {
     Ok(Generada { img, mime: formato.map(|f| f.to_mime_type().to_string()), original })
 }
 
+/// 100 megapíxeles: más que cualquier cámara de bolsillo; lo demás va por el camino general.
+const MAX_PIXELES_JPEG: u64 = 100_000_000;
+/// Lo más que puede reservar el decodificador rápido (coeficientes de un progresivo incluidos).
+const MAX_BUFFER_JPEG: usize = 256 << 20;
+
 /// Lee un JPEG a la escala más chica cuyo lado mayor no baje de `max`. Devuelve la imagen, el
 /// tamaño del original (sin orientar) y la orientación EXIF.
 pub fn jpeg_reducido(ruta: &Path, max: u32) -> Option<(DynamicImage, (u32, u32), image::metadata::Orientation)> {
     let f = std::io::BufReader::new(std::fs::File::open(ruta).ok()?);
     let mut d = jpeg_decoder::Decoder::new(f);
+    // Un JPEG chico puede declarar 65535×65535: el progresivo guarda los coeficientes enteros
+    // (~25 GB). Con un tope, uno así falla acá y el camino general (con sus límites) decide.
+    d.set_max_decoding_buffer_size(MAX_BUFFER_JPEG);
     d.read_info().ok()?;
     let info = d.info()?;
     let (w, h) = (u32::from(info.width), u32::from(info.height));
+    if u64::from(w) * u64::from(h) > MAX_PIXELES_JPEG {
+        return None;
+    }
     let lado = w.max(h).max(1);
     let pedir = |v: u32| {
         ((u64::from(v) * u64::from(max)).div_ceil(u64::from(lado)) as u32).clamp(1, u32::from(u16::MAX)) as u16

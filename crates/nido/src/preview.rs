@@ -417,7 +417,15 @@ pub fn read_preview(path: &Path, mime: Option<&str>) -> PreviewContent {
         return table_of(path, mime);
     }
     let mut buf = Vec::new();
-    match std::fs::File::open(path).and_then(|f| f.take(TEXT_PREVIEW_BYTES).read_to_end(&mut buf)) {
+    // Sin bloquear al abrir (si entre el `metadata` y acá lo cambiaron por un FIFO, `open` no
+    // espera a un escritor) y se vuelve a mirar el tipo ya abierto: solo se leen archivos.
+    let abierto = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)
+    };
+    let abierto = abierto
+        .and_then(|f| if f.metadata()?.is_file() { Ok(f) } else { Err(std::io::Error::other("ya no es un archivo")) });
+    match abierto.and_then(|f| f.take(TEXT_PREVIEW_BYTES).read_to_end(&mut buf)) {
         Ok(_) => {}
         Err(e) => return PreviewContent::Error(e.to_string()),
     }

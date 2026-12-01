@@ -444,6 +444,12 @@ impl<'a> Run<'a> {
     // ---------------------------------------------------------------- copiar
 
     pub(crate) fn copy_entry(&mut self, src: &Path, sm: &Metadata, dst: &Path, place: Place) -> R {
+        self.copy_at(src, src, sm, dst, place)
+    }
+
+    /// `real` es por dónde se lee (anclado a la carpeta ya abierta, ver [`pin_dir`]); `src`, el
+    /// nombre que se muestra y se anota.
+    fn copy_at(&mut self, src: &Path, real: &Path, sm: &Metadata, dst: &Path, place: Place) -> R {
         self.check()?;
         self.view.current = Some(src.into());
         let ft = sm.file_type();
@@ -458,7 +464,8 @@ impl<'a> Run<'a> {
                 self.journal.push(UndoOp::Created(dst.into()));
             }
             self.add_item();
-            let rd = fs::read_dir(src).map_err(|e| io_fail(&e, src))?;
+            let pin = pin_dir(real).map_err(|e| io_fail(&e, src))?;
+            let rd = fs::read_dir(&pin.root).map_err(|e| io_fail(&e, src))?;
             for ent in rd {
                 let ent = match ent {
                     Ok(e) => e,
@@ -467,8 +474,9 @@ impl<'a> Run<'a> {
                         continue;
                     }
                 };
-                let cs = ent.path();
-                let cm = match fs::symlink_metadata(&cs) {
+                let cs = src.join(ent.file_name());
+                let cr = pin.root.join(ent.file_name());
+                let cm = match fs::symlink_metadata(&cr) {
                     Ok(m) => m,
                     Err(e) => {
                         self.failed.push((cs.clone(), FsError::from_io(&e, &cs)));
@@ -478,7 +486,7 @@ impl<'a> Run<'a> {
                 let cd = dst.join(ent.file_name());
                 let r = if made { Ok(Some((cd, Place::New))) } else { self.resolve(&cs, Some(&cm), cd, Mode::Copy) };
                 let r = match r {
-                    Ok(Some((d, p))) => self.copy_entry(&cs, &cm, &d, p),
+                    Ok(Some((d, p))) => self.copy_at(&cs, &cr, &cm, &d, p),
                     Ok(None) => {
                         self.skip(&cs, &cm, true);
                         Ok(())
@@ -492,7 +500,7 @@ impl<'a> Run<'a> {
             }
             Ok(())
         } else if ft.is_symlink() {
-            let target = fs::read_link(src).map_err(|e| io_fail(&e, src))?;
+            let target = fs::read_link(real).map_err(|e| io_fail(&e, src))?;
             let tmp = self.temp(dst);
             std::os::unix::fs::symlink(&target, &tmp).map_err(|e| io_fail(&e, dst))?;
             let _ = set_symlink_times(&tmp, sm);
@@ -503,7 +511,7 @@ impl<'a> Run<'a> {
             self.add_item();
             Ok(())
         } else if ft.is_file() {
-            self.copy_file(src, sm, dst, place, true)?;
+            self.copy_file_from(src, real, sm, dst, place, true)?;
             self.add_item();
             Ok(())
         } else {
@@ -513,7 +521,19 @@ impl<'a> Run<'a> {
 
     /// Copia un archivo regular a un temporal junto al destino y lo renombra al final.
     pub(crate) fn copy_file(&mut self, src: &Path, sm: &Metadata, dst: &Path, place: Place, keep_times: bool) -> R {
-        let mut input = open_regular(src).map_err(|e| io_fail(&e, src))?;
+        self.copy_file_from(src, src, sm, dst, place, keep_times)
+    }
+
+    fn copy_file_from(
+        &mut self,
+        src: &Path,
+        real: &Path,
+        sm: &Metadata,
+        dst: &Path,
+        place: Place,
+        keep_times: bool,
+    ) -> R {
+        let mut input = open_regular(real).map_err(|e| io_fail(&e, src))?;
         // Tope: lo que medía al abrir. Un archivo que sigue creciendo (un log) no se persigue
         // hasta que el escritor pare; la copia es una foto consistente de lo que había. Con
         // tamaño 0 (procfs, sysfs) no hay tope: se lee hasta el final.
@@ -716,26 +736,35 @@ impl<'a> Run<'a> {
 
     /// Borra un árbol sin seguir enlaces. Los errores de lo de adentro se anotan y se sigue.
     pub(crate) fn remove_tree(&mut self, p: &Path, count: bool) -> R {
+        self.remove_at(p, p, count)
+    }
+
+    /// Lo de adentro se recorre por la carpeta ya abierta ([`pin_dir`]): si mientras tanto
+    /// alguien cambia una carpeta por un enlace (un servidor de red, una carpeta compartida),
+    /// no se borra lo que hay del otro lado del enlace.
+    fn remove_at(&mut self, p: &Path, real: &Path, count: bool) -> R {
         self.check()?;
-        let m = fs::symlink_metadata(p).map_err(|e| io_fail(&e, p))?;
+        let m = fs::symlink_metadata(real).map_err(|e| io_fail(&e, p))?;
         if m.is_dir() {
             self.view.current = Some(p.into());
             let fails = self.failed.len();
-            let rd = fs::read_dir(p).map_err(|e| io_fail(&e, p))?;
+            let pin = pin_dir(real).map_err(|e| io_fail(&e, p))?;
+            let rd = fs::read_dir(&pin.root).map_err(|e| io_fail(&e, p))?;
             for ent in rd {
                 let r = match ent {
-                    Ok(ent) => self.remove_tree(&ent.path(), count),
+                    Ok(ent) => self.remove_at(&p.join(ent.file_name()), &pin.root.join(ent.file_name()), count),
                     Err(e) => Err(io_fail(&e, p)),
                 };
                 self.soft(r)?;
             }
+            drop(pin);
             if self.failed.len() != fails {
                 // Ya se avisó lo que no se pudo borrar; la carpeta no va a estar vacía.
                 return Ok(());
             }
-            fs::remove_dir(p).map_err(|e| io_fail(&e, p))?;
+            fs::remove_dir(real).map_err(|e| io_fail(&e, p))?;
         } else {
-            fs::remove_file(p).map_err(|e| io_fail(&e, p))?;
+            fs::remove_file(real).map_err(|e| io_fail(&e, p))?;
         }
         if count {
             self.add_item();
@@ -1125,17 +1154,24 @@ impl<'a> Run<'a> {
     /// `mode` y las carpetas además `x` donde haya `r`, para que se puedan seguir abriendo.
     /// Los enlaces simbólicos no se tocan (`chmod` seguiría el enlace).
     fn chmod_one(&mut self, p: &Path, mode: u32, recursive: bool, top: bool) -> R {
+        self.chmod_at(p, p, mode, recursive, top)
+    }
+
+    /// Se cambia por un descriptor abierto sin seguir enlaces: si entre el `lstat` y el `chmod`
+    /// alguien pone un enlace en su lugar, no se le cambian los permisos a lo que apunta.
+    fn chmod_at(&mut self, p: &Path, real: &Path, mode: u32, recursive: bool, top: bool) -> R {
         self.check()?;
-        let m = fs::symlink_metadata(p).map_err(|e| io_fail(&e, p))?;
+        let m = fs::symlink_metadata(real).map_err(|e| io_fail(&e, p))?;
         if m.file_type().is_symlink() {
             self.add_item();
             return Ok(());
         }
         if recursive && m.is_dir() {
-            let rd = fs::read_dir(p).map_err(|e| io_fail(&e, p))?;
+            let pin = pin_dir(real).map_err(|e| io_fail(&e, p))?;
+            let rd = fs::read_dir(&pin.root).map_err(|e| io_fail(&e, p))?;
             for e in rd {
                 let r = match e {
-                    Ok(e) => self.chmod_one(&e.path(), mode, true, false),
+                    Ok(e) => self.chmod_at(&p.join(e.file_name()), &pin.root.join(e.file_name()), mode, true, false),
                     Err(e) => Err(io_fail(&e, p)),
                 };
                 self.soft(r)?;
@@ -1144,7 +1180,7 @@ impl<'a> Run<'a> {
         let new = if top || !m.is_dir() { mode & 0o7777 } else { (mode | ((mode & 0o444) >> 2)) & 0o7777 };
         let old = m.mode() & 0o7777;
         if old != new {
-            fs::set_permissions(p, Permissions::from_mode(new)).map_err(|e| io_fail(&e, p))?;
+            chmod_nofollow(real, &m, new).map_err(|e| io_fail(&e, p))?;
             self.journal.push(UndoOp::Chmod { path: p.into(), mode: old });
         }
         self.add_item();
@@ -1212,6 +1248,37 @@ fn set_symlink_times(p: &Path, sm: &Metadata) -> io::Result<()> {
     // SAFETY: `c` es una cadena C válida y `ts` un arreglo de dos timespec, como pide utimensat.
     let r = unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), ts.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
     if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Una carpeta abierta sin seguir enlaces y la ruta que lleva a ella por su descriptor
+/// (`/proc/self/fd/N`): lo que se haga con `root.join(nombre)` queda dentro de esa carpeta
+/// aunque después cambien su nombre o lo reemplacen por un enlace.
+pub(crate) struct Pinned {
+    _dir: File,
+    pub root: PathBuf,
+}
+
+pub(crate) fn pin_dir(p: &Path) -> io::Result<Pinned> {
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(p)?;
+    let root = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    if !root.exists() {
+        return Err(io::Error::other("sin /proc: no se puede recorrer la carpeta con seguridad"));
+    }
+    Ok(Pinned { _dir: dir, root })
+}
+
+/// `chmod` sin seguir enlaces: abre con `O_PATH | O_NOFOLLOW`, comprueba que sea lo mismo que se
+/// miró (`lstat`) y cambia los permisos por el descriptor.
+fn chmod_nofollow(p: &Path, seen: &Metadata, mode: u32) -> io::Result<()> {
+    let f = OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)?;
+    let now = f.metadata()?;
+    if now.file_type().is_symlink() || now.ino() != seen.ino() || now.dev() != seen.dev() {
+        return Err(io::Error::other("cambió mientras se trabajaba: no se tocan sus permisos"));
+    }
+    fs::set_permissions(format!("/proc/self/fd/{}", f.as_raw_fd()), Permissions::from_mode(mode))
 }
 
 /// Abre para leer un archivo regular sin riesgo de colgarse: `O_NONBLOCK` (abrir una FIFO sin

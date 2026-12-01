@@ -141,11 +141,18 @@ impl TrashDir {
         self.info().join(OsString::from_vec(n))
     }
 
-    /// Ruta absoluta del original a partir de lo que dice el `.trashinfo`.
-    pub fn resolve_original(&self, stored: &Path) -> PathBuf {
-        match (&self.topdir, stored.is_absolute()) {
-            (Some(top), false) => top.join(stored),
-            _ => stored.to_path_buf(),
+    /// Ruta absoluta del original a partir de lo que dice el `.trashinfo`. `None` si no es
+    /// creíble: en la papelera de un disco (que puede venir de otra máquina, en un pendrive)
+    /// el original tiene que quedar dentro de ese disco y sin `..`; en la de casa, absoluto.
+    pub fn resolve_original(&self, stored: &Path) -> Option<PathBuf> {
+        use std::path::Component;
+        if stored.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+            return None;
+        }
+        match &self.topdir {
+            Some(top) if stored.is_absolute() => stored.starts_with(top).then(|| stored.to_path_buf()),
+            Some(top) => Some(top.join(stored)),
+            None => stored.is_absolute().then(|| stored.to_path_buf()),
         }
     }
 
@@ -351,6 +358,20 @@ pub fn dirsizes_remove(td: &TrashDir, name: &std::ffi::OsStr) -> io::Result<()> 
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn restaurar_no_sale_del_disco_ni_acepta_rutas_raras() {
+        let disco = TrashDir { root: "/media/usb/.Trash-1000".into(), topdir: Some("/media/usb".into()) };
+        assert_eq!(disco.resolve_original(Path::new("fotos/a.jpg")), Some("/media/usb/fotos/a.jpg".into()));
+        assert_eq!(disco.resolve_original(Path::new("/media/usb/b")), Some("/media/usb/b".into()));
+        assert_eq!(disco.resolve_original(Path::new("/home/u/.config/autostart/x")), None);
+        assert_eq!(disco.resolve_original(Path::new("../../home/u/x")), None);
+        assert_eq!(disco.resolve_original(Path::new("/media/usb/../../etc/x")), None);
+        let casa = TrashDir { root: "/home/u/.local/share/Trash".into(), topdir: None };
+        assert_eq!(casa.resolve_original(Path::new("/home/u/doc.txt")), Some("/home/u/doc.txt".into()));
+        assert_eq!(casa.resolve_original(Path::new("relativo.txt")), None);
+    }
+
     use super::*;
 
     #[test]

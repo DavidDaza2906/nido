@@ -386,8 +386,14 @@ mod tests {
             .ok()?;
         let mut out = ch.stdout.take()?;
         let th = std::thread::spawn(move || {
+            // Otro programa puede ofrecer un portapapeles enorme o sin fin: se corta en 64 MiB
+            // y, si se pasa, se descarta entero (nunca se pega algo a medias).
+            const TOPE: u64 = 64 << 20;
             let mut v = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut out, &mut v);
+            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut out, TOPE + 1), &mut v);
+            if v.len() as u64 > TOPE {
+                v.clear();
+            }
             v
         });
         let ok = dispatch_for(lp, t, Duration::from_secs(5), |_| th.is_finished());

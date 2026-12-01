@@ -50,7 +50,8 @@ pub fn trash_entry(td: &TrashDir, stem: &std::ffi::OsStr) -> Option<Entry> {
     let text = fs::read(td.info_of(stem)).ok()?;
     let info = parse_info(&text)?;
     let mut e = entry_for_path(&td.files().join(stem))?;
-    let original = td.resolve_original(&info.path);
+    // Si no es creíble se muestra igual (para poder vaciarlo), pero restaurar lo rechaza.
+    let original = td.resolve_original(&info.path).unwrap_or_else(|| info.path.clone());
     e.name = original.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| stem.to_os_string());
     e.hidden = e.name.as_bytes().first() == Some(&b'.');
     e.trash = Some(TrashInfo { original, deleted: info.deleted });

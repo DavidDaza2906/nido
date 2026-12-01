@@ -56,15 +56,27 @@ pub fn remove_tree(p: &Path) -> io::Result<()> {
     }
 }
 
+/// Da `u+rwx` a las carpetas del árbol, sin seguir enlaces: cada carpeta se abre con
+/// `O_NOFOLLOW` y se cambia y recorre por su descriptor, así que si alguien pone un enlace en
+/// lugar de una carpeta mientras tanto, lo de afuera no se toca.
 fn make_tree_writable(p: &Path) {
-    let Ok(m) = fs::symlink_metadata(p) else { return };
-    if !m.is_dir() {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    let Ok(dir) = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(p)
+    else {
         return;
-    }
-    let _ = fs::set_permissions(p, fs::Permissions::from_mode(m.permissions().mode() | 0o700));
-    if let Ok(rd) = fs::read_dir(p) {
+    };
+    let Ok(m) = dir.metadata() else { return };
+    let root = std::path::PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let _ = fs::set_permissions(&root, fs::Permissions::from_mode(m.permissions().mode() | 0o700));
+    if let Ok(rd) = fs::read_dir(&root) {
         for e in rd.flatten() {
-            make_tree_writable(&e.path());
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                make_tree_writable(&root.join(e.file_name()));
+            }
         }
     }
 }
