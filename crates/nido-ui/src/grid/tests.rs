@@ -630,11 +630,12 @@ fn snapshots_en_tres_niveles_de_zoom() {
         let mut g = ready(&mut env, &s, pid, b);
         let mut cv = Canvas::new(Backend::Vello, 720, 420, 1.0);
         frame(&mut g, &mut env, &s, &mut cv, b);
-        // Pasa el mouse sobre la primera celda para ver el hover.
+        // Pasa el mouse sobre el centro de la primera celda para ver el hover (en la esquina depende
+        // de las fuentes instaladas).
         let c = g.geometry().unwrap().cell(0);
         let ev = UiEvent::Pointer {
             kind: PointerKind::Move,
-            pos: Point::new(c.x + 5.0, c.y + 5.0),
+            pos: Point::new(c.x + c.w / 2.0, c.y + c.h / 2.0),
             mods: Mods::NONE,
             time_ms: 0,
         };
