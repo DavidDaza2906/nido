@@ -102,9 +102,9 @@ pub const HEADER_H: f32 = 52.0;
 pub const TABS_H: f32 = 34.0;
 pub const STATUS_H: f32 = 26.0;
 /// Alto de la fila de abajo cuando también lleva la barra de ruta.
-pub const STATUS_H_PATH: f32 = 34.0;
+pub const STATUS_H_PATH: f32 = 42.0;
 /// Alto de la barra de ruta.
-const PATH_H: f32 = 28.0;
+const PATH_H: f32 = 36.0;
 /// Ancho del texto de estado cuando comparte la fila con la ruta.
 const STATUS_W: f32 = 260.0;
 pub const SIDEBAR_MIN: f32 = 120.0;
