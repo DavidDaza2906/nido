@@ -240,7 +240,7 @@ fn undo_de_trash_restaura() {
         Event::UndoPushed { label, .. } => Some(label.clone()),
         _ => None,
     });
-    assert_eq!(label.as_deref(), Some("Deshacer: enviar 1 elemento a la papelera"));
+    assert_eq!(label.as_deref(), Some("Undo move 1 item to Trash"));
     assert!(!a.exists());
     f.got.lock().unwrap().clear();
     f.send_raw(Command::Undo(id));

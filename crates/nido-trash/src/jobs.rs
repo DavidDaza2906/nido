@@ -6,6 +6,7 @@ use crate::info::{parse_info, render_info};
 use crate::scan::{entry_for_path, trash_entry};
 use nido_core::command::{ConflictAnswer, JobSpec};
 use nido_core::event::{Conflict, Event, EventSink, JobResult, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::state::{JobKind, JobView};
 use nido_core::{FsError, JobId, WindowId};
 use std::collections::{HashMap, VecDeque};
@@ -103,7 +104,10 @@ impl Shared {
             out.send(Event::JobDone {
                 job: id,
                 kind,
-                result: JobResult::Failed(FsError::Other(format!("no se pudo crear el hilo: {e}"))),
+                result: JobResult::Failed(FsError::Other(fill(
+                    tr("could not create the thread: {e}"),
+                    &[("e", &e.to_string())],
+                ))),
             });
         }
     }
@@ -134,7 +138,7 @@ impl Shared {
                 let paths = j.items.into_iter().map(|(_, t)| t).collect();
                 self.spawn(job, JobKind::Undo, None, Work::Undo(paths), out);
             }
-            None => out.send(Event::Notice { level: NoticeLevel::Warning, text: "trash: nada que deshacer".into() }),
+            None => out.send(Event::Notice { level: NoticeLevel::Warning, text: tr("trash: nothing to undo").into() }),
         }
     }
 
@@ -234,7 +238,10 @@ impl Worker {
             Work::Spec(JobSpec::EmptyTrash) => self.empty(),
             Work::Spec(other) => {
                 // `handles` solo acepta trabajos de papelera; esto no debería pasar.
-                self.failed.push((PathBuf::new(), FsError::Other(format!("trabajo no soportado: {other:?}"))));
+                self.failed.push((
+                    PathBuf::new(),
+                    FsError::Other(fill(tr("unsupported job: {job}"), &[("job", &format!("{other:?}"))])),
+                ));
             }
         }
         self.finish();
@@ -270,7 +277,11 @@ impl Worker {
         let journal = std::mem::take(&mut self.journal);
         if self.kind == JobKind::Trash && !journal.is_empty() {
             let n = journal.len();
-            let label = format!("Deshacer: enviar {n} elemento{} a la papelera", if n == 1 { "" } else { "s" });
+            let label = if n == 1 {
+                tr("Undo move 1 item to Trash").to_string()
+            } else {
+                fill(tr("Undo move {n} items to Trash"), &[("n", &n.to_string())])
+            };
             let mut dropped = Vec::new();
             {
                 let mut g = self.sh.lock();
@@ -307,24 +318,33 @@ impl Worker {
     fn trash_one(&mut self, path: &Path) -> Result<Option<PathBuf>, FsError> {
         let abs = std::path::absolute(path).map_err(|e| FsError::from_io(&e, path))?;
         if abs.parent().is_none() {
-            return Err(FsError::InvalidName("no se puede enviar la raíz a la papelera".into()));
+            return Err(FsError::InvalidName(tr("the root cannot be moved to the trash").into()));
         }
         let name = abs.file_name().ok_or_else(|| FsError::InvalidName(abs.display().to_string()))?.to_os_string();
         fs::symlink_metadata(&abs).map_err(|e| FsError::from_io(&e, &abs))?;
         let canon = canonical_target(&abs).map_err(|e| FsError::from_io(&e, &abs))?;
         if self.sh.cfg.volumes().contains(&canon) {
-            return Err(FsError::Other(format!("{}: es un punto de montaje", abs.display())));
+            return Err(FsError::Other(fill(
+                tr("{path}: it is a mount point"),
+                &[("path", &abs.display().to_string())],
+            )));
         }
         let td = self.sh.cfg.dir_for_trashing(&abs)?;
         if canon.starts_with(&td.root) || abs.starts_with(&self.sh.cfg.home_trash) {
-            return Err(FsError::Other(format!("{}: ya está en la papelera", abs.display())));
+            return Err(FsError::Other(fill(
+                tr("{path}: it is already in the trash"),
+                &[("path", &abs.display().to_string())],
+            )));
         }
         let stored = td.stored_path(&canon, &abs);
         let (stored_name, files_path) = reserve_name(&td, &name, &stored)?;
         if let Err(e) = rename_noreplace(&abs, &files_path) {
             let _ = fs::remove_file(td.info_of(&stored_name));
             return Err(if is_cross_device(&e) {
-                FsError::Other(format!("{}: está en otro sistema de archivos que su papelera", abs.display()))
+                FsError::Other(fill(
+                    tr("{path}: it is on a different file system than its trash"),
+                    &[("path", &abs.display().to_string())],
+                ))
             } else {
                 FsError::from_io(&e, &abs)
             });
@@ -341,10 +361,9 @@ impl Worker {
     // ---- restaurar ----
 
     fn locate(&self, item: &Path) -> Result<(TrashDir, OsString), FsError> {
-        self.dirs
-            .iter()
-            .find_map(|td| td.name_of(item).map(|n| (td.clone(), n.to_os_string())))
-            .ok_or_else(|| FsError::Other(format!("{}: no está en una papelera conocida", item.display())))
+        self.dirs.iter().find_map(|td| td.name_of(item).map(|n| (td.clone(), n.to_os_string()))).ok_or_else(|| {
+            FsError::Other(fill(tr("{path}: it is not in a known trash"), &[("path", &item.display().to_string())]))
+        })
     }
 
     fn restore_one(&mut self, item: &Path) -> Result<Option<PathBuf>, FsError> {
@@ -352,10 +371,14 @@ impl Worker {
         fs::symlink_metadata(item).map_err(|e| FsError::from_io(&e, item))?;
         let info_path = td.info_of(&name);
         let text = fs::read(&info_path).map_err(|e| FsError::from_io(&e, &info_path))?;
-        let info = parse_info(&text)
-            .ok_or_else(|| FsError::Other(format!("{}: .trashinfo no válido", info_path.display())))?;
+        let info = parse_info(&text).ok_or_else(|| {
+            FsError::Other(fill(tr("{path}: invalid .trashinfo"), &[("path", &info_path.display().to_string())]))
+        })?;
         let mut dest = td.resolve_original(&info.path).ok_or_else(|| {
-            FsError::Other(format!("{}: el lugar original no es válido ({})", info_path.display(), info.path.display()))
+            FsError::Other(fill(
+                tr("{path}: the original location is not valid ({orig})"),
+                &[("path", &info_path.display().to_string()), ("orig", &info.path.display().to_string())],
+            ))
         })?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| FsError::from_io(&e, parent))?;
@@ -380,9 +403,9 @@ impl Worker {
                     }
                 },
                 Err(e) if is_cross_device(&e) => {
-                    return Err(FsError::Other(format!(
-                        "{}: el original está en otro sistema de archivos",
-                        dest.display()
+                    return Err(FsError::Other(fill(
+                        tr("{path}: the original is on a different file system"),
+                        &[("path", &dest.display().to_string())],
                     )));
                 }
                 Err(e) => return Err(FsError::from_io(&e, &dest)),
@@ -529,5 +552,5 @@ fn reserve_name(td: &TrashDir, name: &OsStr, stored: &Path) -> Result<(OsString,
             Err(e) => return Err(FsError::from_io(&e, &info)),
         }
     }
-    Err(FsError::Other(format!("{}: no se encontró un nombre libre en la papelera", name.to_string_lossy())))
+    Err(FsError::Other(fill(tr("{name}: no free name found in the trash"), &[("name", &name.to_string_lossy())])))
 }

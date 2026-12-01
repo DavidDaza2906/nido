@@ -19,6 +19,7 @@
 use crate::hooks::{Hx, Module};
 use nido_core::event::Event;
 use nido_core::geom::Rect;
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{SurfaceId, WindowId};
 use nido_core::input::{Button, Mods, PointerKind, UiEvent};
 use nido_core::location::Location;
@@ -273,7 +274,7 @@ pub fn editar_lugares(texto: &str, places: &[nido_core::config::Place]) -> Optio
             if !texto.is_empty() && !texto.ends_with('\n') {
                 out.push('\n');
             }
-            out.push_str("\n# Lugares de la barra lateral (los escribió nido al ocultar uno).\n");
+            out.push_str(tr("\n# Sidebar places (written by nido when one was hidden).\n"));
             out.push_str(&toml::to_string(&Lista { places }).ok()?);
         }
         Some(toml::Value::Array(a)) if a.len() == places.len() => {
@@ -353,10 +354,24 @@ pub fn guardar_lugares(
         let texto = match std::fs::read_to_string(&real) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return aviso(&out, format!("no se guardó la barra lateral: {}: {e}", real.display())),
+            Err(e) => {
+                return aviso(
+                    &out,
+                    fill(
+                        tr("the sidebar was not saved: {path}: {e}"),
+                        &[("path", &real.display().to_string()), ("e", &e.to_string())],
+                    ),
+                );
+            }
         };
         let Some(nuevo) = editar_config(&texto, &places, &servers) else {
-            return aviso(&out, format!("no se guardó la barra lateral: edítala a mano en {}", real.display()));
+            return aviso(
+                &out,
+                fill(
+                    tr("the sidebar was not saved: edit it by hand in {path}"),
+                    &[("path", &real.display().to_string())],
+                ),
+            );
         };
         if nuevo == texto {
             return;
@@ -367,11 +382,17 @@ pub fn guardar_lugares(
             .and_then(|()| std::fs::rename(&tmp, &real));
         if let Err(e) = r {
             let _ = std::fs::remove_file(&tmp);
-            aviso(&out, format!("no se guardó la barra lateral: {}: {e}", real.display()));
+            aviso(
+                &out,
+                fill(
+                    tr("the sidebar was not saved: {path}: {e}"),
+                    &[("path", &real.display().to_string()), ("e", &e.to_string())],
+                ),
+            );
         }
     });
     if r.is_err() {
-        aviso(&o2, "no se guardó la barra lateral: no se pudo crear el hilo".into());
+        aviso(&o2, tr("the sidebar was not saved: could not create the thread").into());
     }
 }
 

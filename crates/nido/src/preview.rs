@@ -16,6 +16,7 @@ use crate::sources::Plugins;
 use nido_core::command::{Command, CommandSink};
 use nido_core::entry::{Entry, EntryKind};
 use nido_core::event::{Event, EventSink, PreviewContent};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{EntryId, ReplyId, WindowId};
 use nido_ui::preview::{self, FOLDER_PREVIEW_MAX, PreviewPane, Target, highlight};
 use nido_ui::{PlatformRequest, PreviewSource, Response, Slot, Ui};
@@ -232,7 +233,7 @@ impl Previews {
             return false;
         }
         let mtime = c.mtime;
-        self.put(path.to_path_buf(), mtime, PreviewContent::Error("No se pudo leer la imagen.".into()));
+        self.put(path.to_path_buf(), mtime, PreviewContent::Error(tr("Could not read the image.").into()));
         true
     }
 
@@ -377,19 +378,25 @@ fn table_of(path: &Path, mime: &str) -> PreviewContent {
         Err(e) => return PreviewContent::Error(e.to_string()),
     };
     let mut rows =
-        vec![("Tipo".to_string(), if mime.is_empty() { "desconocido".to_string() } else { mime.to_string() })];
+        vec![(tr("Kind").to_string(), if mime.is_empty() { tr("unknown").to_string() } else { mime.to_string() })];
     if md.is_file() {
-        rows.push(("Tamaño".into(), format!("{} ({} bytes)", nido_ui::list::human_size(md.len()), md.len())));
+        rows.push((
+            tr("Size").into(),
+            fill(
+                tr("{size} ({n} bytes)"),
+                &[("size", &nido_ui::list::human_size(md.len())), ("n", &md.len().to_string())],
+            ),
+        ));
     }
     if let Ok(t) = md.modified() {
-        rows.push(("Modificado".into(), preview::format_time(t)));
+        rows.push((tr("Modified").into(), preview::format_time(t)));
     }
     if let Ok(t) = md.accessed() {
-        rows.push(("Accedido".into(), preview::format_time(t)));
+        rows.push((tr("Accessed").into(), preview::format_time(t)));
     }
-    rows.push(("Permisos".into(), format!("{:04o}", md.mode() & 0o7777)));
+    rows.push((tr("Permissions").into(), format!("{:04o}", md.mode() & 0o7777)));
     if let Ok(t) = std::fs::read_link(path) {
-        rows.push(("Enlace a".into(), t.to_string_lossy().into_owned()));
+        rows.push((tr("Link to").into(), t.to_string_lossy().into_owned()));
     }
     PreviewContent::Table { rows }
 }
@@ -423,8 +430,9 @@ pub fn read_preview(path: &Path, mime: Option<&str>) -> PreviewContent {
         use std::os::unix::fs::OpenOptionsExt;
         std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)
     };
-    let abierto = abierto
-        .and_then(|f| if f.metadata()?.is_file() { Ok(f) } else { Err(std::io::Error::other("ya no es un archivo")) });
+    let abierto = abierto.and_then(|f| {
+        if f.metadata()?.is_file() { Ok(f) } else { Err(std::io::Error::other(tr("it is no longer a file"))) }
+    });
     match abierto.and_then(|f| f.take(TEXT_PREVIEW_BYTES).read_to_end(&mut buf)) {
         Ok(_) => {}
         Err(e) => return PreviewContent::Error(e.to_string()),
@@ -446,10 +454,9 @@ pub fn read_preview(path: &Path, mime: Option<&str>) -> PreviewContent {
         if let Some(i) = text.rfind('\n') {
             text.truncate(i + 1);
         }
-        text.push_str(&format!(
-            "… (se muestran los primeros {} de {})\n",
-            nido_ui::list::human_size(buf.len() as u64),
-            nido_ui::list::human_size(md.len())
+        text.push_str(&fill(
+            tr("… (showing the first {shown} of {total})\n"),
+            &[("shown", &nido_ui::list::human_size(buf.len() as u64)), ("total", &nido_ui::list::human_size(md.len()))],
         ));
     }
     PreviewContent::Text { text: Arc::from(text), language: language_of(&name, mime) }
@@ -659,7 +666,7 @@ mod tests {
         );
         assert!(text.len() as u64 <= TEXT_PREVIEW_BYTES + 200, "se leyó de más: {}", text.len());
         assert!(!text.contains('\0'));
-        assert!(text.contains("se muestran los primeros"), "falta el aviso de corte");
+        assert!(text.contains("showing the first"), "falta el aviso de corte");
         assert!(ui_ms < 20.0, "la UI esperó {ui_ms} ms");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -697,7 +704,7 @@ mod tests {
         let bin = dir.join("datos");
         std::fs::write(&bin, [0u8, 1, 2, 0, 255, 254]).expect("escribir");
         let PreviewContent::Table { rows } = read_preview(&bin, None) else { panic!("debía ser una tabla") };
-        assert!(rows.iter().any(|(k, _)| k == "Tamaño"));
+        assert!(rows.iter().any(|(k, _)| k == "Size"));
         assert!(matches!(read_preview(&dir.join("no-existe"), None), PreviewContent::Error(_)));
         let zip = dir.join("a.zip");
         std::fs::write(&zip, "PK").expect("escribir");

@@ -27,6 +27,7 @@ use crate::{Constraints, Cx, PlatformRequest, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId};
 use nido_core::config::{InputContext, PathbarMode, PathbarPosition, expand_home};
 use nido_core::geom::{Point, Rect, Size};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::PaneId;
 use nido_core::input::{Button, HitTarget, Mods, PointerKind, UiEvent};
 use nido_core::location::Location;
@@ -338,7 +339,7 @@ impl PathBar {
         }
     }
 
-    /// La carpeta que se muestra como una sola miga ("Carpeta personal"). Por defecto `$HOME`.
+    /// La carpeta que se muestra como una sola miga ("Home"). Por defecto `$HOME`.
     pub fn with_home(mut self, home: Option<PathBuf>) -> Self {
         self.completer.home = home.clone();
         self.home = home;
@@ -558,7 +559,7 @@ impl PathBar {
             if let Some(h) = &self.home
                 && let Ok(r) = p.strip_prefix(h)
             {
-                v.push(Crumb { label: "Carpeta personal".into(), target: Some(CrumbTarget::Path(h.clone())) });
+                v.push(Crumb { label: tr("Home").into(), target: Some(CrumbTarget::Path(h.clone())) });
                 rest = r;
                 start = h.clone();
             } else {
@@ -579,13 +580,12 @@ impl PathBar {
             Location::Local(p) => path_crumbs(p),
             Location::Search { root, query } => {
                 let mut v = path_crumbs(root);
-                v.push(Crumb { label: format!("Buscar «{query}»"), target: None });
+                v.push(Crumb { label: fill(tr("Search “{query}”"), &[("query", query)]), target: None });
                 v
             }
-            Location::Trash => vec![Crumb { label: "Papelera".into(), target: Some(CrumbTarget::Trash) }],
+            Location::Trash => vec![Crumb { label: tr("Trash").into(), target: Some(CrumbTarget::Trash) }],
             Location::Device(id) => {
-                let label =
-                    state.devices.iter().find(|d| d.id == *id).map_or("Dispositivo".into(), |d| d.label.clone());
+                let label = state.devices.iter().find(|d| d.id == *id).map_or(tr("Device").into(), |d| d.label.clone());
                 vec![Crumb { label, target: None }]
             }
             Location::Remote(u) => vec![Crumb { label: u.clone(), target: None }],
@@ -1082,7 +1082,7 @@ mod tests {
     fn migas_y_clic_manda_nav_go() {
         let mut kit = Kit::at("/home/usuario/Documentos/2026");
         let mut p = bar(&mut kit, 600.0);
-        assert_eq!(p.visible_crumbs(), vec!["Carpeta personal", "Documentos", "2026"]);
+        assert_eq!(p.visible_crumbs(), vec!["Home", "Documentos", "2026"]);
         let c = center(&p, "Documentos");
         p.event(&down(c.x, c.y, 1), B, &mut kit.cx());
         let r = p.event(&up(c.x, c.y, 2), B, &mut kit.cx());
@@ -1126,7 +1126,7 @@ mod tests {
         let mut kit = Kit::at("/home/usuario/proyectos/clientes/acme/entregas/2026/noviembre/final");
         let mut p = bar(&mut kit, 360.0);
         let v = p.visible_crumbs();
-        assert_eq!(v.first().map(String::as_str), Some("Carpeta personal"));
+        assert_eq!(v.first().map(String::as_str), Some("Home"));
         assert_eq!(v.last().map(String::as_str), Some("final"));
         assert_eq!(v[1], "…", "las del medio se esconden: {v:?}");
         assert!(v.len() < 9);

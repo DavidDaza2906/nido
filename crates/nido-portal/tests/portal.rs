@@ -128,8 +128,8 @@ fn open_file_carpeta_y_cancelar() {
     let (p, folder, _, reply) = pick(&rx);
     assert_eq!(p.mode, PickMode::Dir);
     assert!(!p.multiple);
-    assert_eq!(p.accept, "Seleccionar");
-    assert_eq!(p.title, "Elegir carpeta");
+    assert_eq!(p.accept, "Select");
+    assert_eq!(p.title, "Choose folder");
     assert!(p.filters.is_empty());
     assert_eq!(folder, None);
     reply.send(PickResult::Cancelled);
@@ -165,7 +165,7 @@ fn save_file_nombre_carpeta_y_filtro_suelto() {
     let (p, folder, _, reply) = pick(&rx);
     assert_eq!(p.mode, PickMode::Save);
     assert_eq!(p.name, "nueva nota.txt");
-    assert_eq!(p.accept, "Guardar");
+    assert_eq!(p.accept, "Save");
     assert_eq!(folder, Some(PathBuf::from("/tmp/notas")));
     // La lista estaba vacía: el filtro actual se aplica solo.
     assert_eq!(p.filters, vec![("Texto".to_string(), vec!["text/plain".to_string()])]);
@@ -192,7 +192,7 @@ fn save_file_current_file_y_ruta_relativa() {
     );
     let (p, folder, _, reply) = pick(&rx);
     assert_eq!(p.name, "informe.odt");
-    assert_eq!(p.title, "Guardar archivo");
+    assert_eq!(p.title, "Save file");
     assert_eq!(folder, Some(PathBuf::from("/tmp/docs")));
     // Una ruta relativa no dice dónde quedó el archivo: respuesta 2, sin URIs.
     reply.send(PickResult::Accepted { paths: vec!["informe.odt".into()], filter: 0 });

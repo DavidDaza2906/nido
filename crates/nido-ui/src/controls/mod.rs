@@ -19,6 +19,7 @@ pub mod textfield;
 pub(crate) mod testkit;
 
 use crate::Cx;
+use nido_core::i18n::tr;
 use nido_core::input::KeyChord;
 use nido_px::{Align, Overflow, TextStyle, Weight};
 use std::sync::Arc;
@@ -38,7 +39,7 @@ pub fn chord_label(c: &KeyChord) -> String {
     let mut s = String::new();
     for (m, n) in [
         (nido_core::input::Mods::CTRL, "Ctrl+"),
-        (nido_core::input::Mods::SHIFT, "Mayús+"),
+        (nido_core::input::Mods::SHIFT, tr("Shift+")),
         (nido_core::input::Mods::ALT, "Alt+"),
         (nido_core::input::Mods::SUPER, "Super+"),
     ] {
@@ -48,22 +49,24 @@ pub fn chord_label(c: &KeyChord) -> String {
     }
     let k = c.key.0.as_str();
     let named = match k {
-        "return" => "Intro",
-        "kp_enter" => "Intro (num)",
+        "return" => tr("Enter"),
+        "kp_enter" => tr("Enter (num)"),
         "escape" => "Esc",
         "tab" => "Tab",
-        "backspace" => "Retroceso",
-        "delete" => "Supr",
+        "backspace" => tr("Backspace"),
+        "delete" => tr("Del"),
         "insert" => "Insert",
-        "home" => "Inicio",
-        "end" => "Fin",
-        "page_up" => "RePág",
-        "page_down" => "AvPág",
+        // "Home" ya es la carpeta personal en el catálogo: la tecla va aparte.
+        "home" if nido_core::i18n::lang() == nido_core::i18n::Lang::Es => "Inicio",
+        "home" => "Home",
+        "end" => tr("End"),
+        "page_up" => tr("PgUp"),
+        "page_down" => tr("PgDn"),
         "left" => "←",
         "right" => "→",
         "up" => "↑",
         "down" => "↓",
-        "space" => "Espacio",
+        "space" => tr("Space"),
         "minus" => "-",
         "equal" => "+",
         "comma" => ",",
@@ -75,8 +78,8 @@ pub fn chord_label(c: &KeyChord) -> String {
         "grave" => "`",
         "bracketleft" => "[",
         "bracketright" => "]",
-        "menu" => "Menú",
-        "print" => "ImprPant",
+        "menu" => tr("Menu"),
+        "print" => tr("PrtSc"),
         _ => "",
     };
     if !named.is_empty() {
@@ -98,9 +101,9 @@ mod tests {
     fn etiquetas_de_atajos() {
         let l = |s: &str| chord_label(&KeyChord::parse(s).unwrap());
         assert_eq!(l("ctrl+c"), "Ctrl+C");
-        assert_eq!(l("ctrl+shift+n"), "Ctrl+Mayús+N");
+        assert_eq!(l("ctrl+shift+n"), "Ctrl+Shift+N");
         assert_eq!(l("f2"), "F2");
-        assert_eq!(l("delete"), "Supr");
+        assert_eq!(l("delete"), "Del");
         assert_eq!(l("alt+up"), "Alt+↑");
         assert_eq!(l("ctrl++"), "Ctrl++");
         assert_eq!(l("kp_7"), "Num 7");

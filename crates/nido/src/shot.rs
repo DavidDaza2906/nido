@@ -12,6 +12,7 @@ use crate::plat::NullPlat;
 use nido_core::State;
 use nido_core::action::{ActionArgs, ActionId};
 use nido_core::geom::{Rect, Size};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::SurfaceId;
 use nido_core::image::Rgba;
 use nido_core::location::Location;
@@ -109,12 +110,14 @@ pub fn settle(app: &mut App, rx: &mpsc::Receiver<Msg>, quiet: Duration, timeout:
 
 /// Serializa un estado como fixture para `--state`.
 pub fn save_state(s: &State) -> anyhow::Result<String> {
-    toml::to_string(s).map_err(|e| anyhow::anyhow!("no se pudo serializar el estado: {e}"))
+    toml::to_string(s)
+        .map_err(|e| anyhow::anyhow!("{}", fill(tr("could not serialize the state: {e}"), &[("e", &e.to_string())])))
 }
 
 /// Lee un fixture de `--state`.
 pub fn load_state(text: &str) -> anyhow::Result<State> {
-    let mut s: State = toml::from_str(text).map_err(|e| anyhow::anyhow!("fixture inválido: {e}"))?;
+    let mut s: State = toml::from_str(text)
+        .map_err(|e| anyhow::anyhow!("{}", fill(tr("invalid fixture: {e}"), &[("e", &e.to_string())])))?;
     s.reindex();
     Ok(s)
 }
@@ -137,7 +140,7 @@ pub fn shot(o: ShotOptions) -> anyhow::Result<()> {
         }
     }
     settle(&mut app, &rx, Duration::from_millis(150), o.timeout);
-    let Some(id) = app.state.windows.first().map(|w| w.id) else { anyhow::bail!("el estado no tiene ventanas") };
+    let Some(id) = app.state.windows.first().map(|w| w.id) else { anyhow::bail!("{}", tr("the state has no windows")) };
     for (a, args) in o.actions {
         app.dispatch(id, a, args);
         settle(&mut app, &rx, Duration::from_millis(50), o.timeout);
@@ -146,7 +149,7 @@ pub fn shot(o: ShotOptions) -> anyhow::Result<()> {
         std::fs::write(f, save_state(&app.state)?).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
     }
     compose_popups(&mut app, id);
-    let canvas = app.canvas(SurfaceId::Window(id)).ok_or_else(|| anyhow::anyhow!("no se pintó nada"))?;
+    let canvas = app.canvas(SurfaceId::Window(id)).ok_or_else(|| anyhow::anyhow!("{}", tr("nothing was painted")))?;
     if let Some(d) = o.out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d)?;
     }

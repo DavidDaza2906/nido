@@ -3,6 +3,7 @@
 
 use crate::Choice;
 use crate::uri::path_to_uri;
+use nido_core::i18n::tr;
 use nido_core::state::{Pick, PickMode, PickResult};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -168,7 +169,7 @@ fn safe_name(raw: &[u8]) -> OsString {
     let p = Path::new(OsStr::from_bytes(raw));
     match p.file_name().filter(|_| !raw.contains(&0)) {
         Some(n) => n.to_os_string(),
-        None => OsString::from("archivo"),
+        None => OsString::from(tr("file")),
     }
 }
 
@@ -288,19 +289,19 @@ pub fn decode(method: Method, parent_window: &str, title: &str, options: &Option
 
     let accept = get("accept_label").and_then(as_str).map(strip_mnemonic).unwrap_or_else(|| {
         match (method, mode) {
-            (Method::OpenFile, PickMode::Dir) => "Seleccionar",
-            (Method::OpenFile, _) => "Abrir",
-            _ => "Guardar",
+            (Method::OpenFile, PickMode::Dir) => tr("Select"),
+            (Method::OpenFile, _) => tr("Open"),
+            _ => tr("Save"),
         }
         .to_string()
     });
     let title = if title.is_empty() {
         match (method, mode) {
-            (Method::OpenFile, PickMode::Dir) => "Elegir carpeta",
-            (Method::OpenFile, _) if multiple => "Abrir archivos",
-            (Method::OpenFile, _) => "Abrir archivo",
-            (Method::SaveFile, _) => "Guardar archivo",
-            (Method::SaveFiles, _) => "Guardar archivos",
+            (Method::OpenFile, PickMode::Dir) => tr("Choose folder"),
+            (Method::OpenFile, _) if multiple => tr("Open files"),
+            (Method::OpenFile, _) => tr("Open file"),
+            (Method::SaveFile, _) => tr("Save file"),
+            (Method::SaveFiles, _) => tr("Save files"),
         }
         .to_string()
     } else {
@@ -409,8 +410,8 @@ mod tests {
     fn nombres_seguros() {
         assert_eq!(safe_name(b"../../.bashrc"), OsString::from(".bashrc"));
         assert_eq!(safe_name(b"/etc/passwd"), OsString::from("passwd"));
-        assert_eq!(safe_name(b".."), OsString::from("archivo"));
-        assert_eq!(safe_name(b""), OsString::from("archivo"));
+        assert_eq!(safe_name(b".."), OsString::from("file"));
+        assert_eq!(safe_name(b""), OsString::from("file"));
     }
 
     fn bytes(b: &[u8]) -> Variant<'static> {
@@ -458,7 +459,7 @@ mod tests {
         for (raro, quedo) in [
             ("../../.bashrc", ".bashrc"),
             ("/etc/passwd", "passwd"),
-            ("..", "archivo"),
+            ("..", "file"),
             ("a/b/", "b"),
             ("nota final.txt", "nota final.txt"),
             ("-rf", "-rf"),
@@ -487,7 +488,7 @@ mod tests {
         // Nombres de SaveFiles con NUL o vacíos.
         let files = Variant::from(vec![b"a\0b".to_vec(), vec![], b"../..".to_vec()]);
         let d = decode(Method::SaveFiles, "", "", &opts(vec![("files", files)]));
-        assert_eq!(d.files, vec![OsString::from("archivo"); 3]);
+        assert_eq!(d.files, vec![OsString::from("file"); 3]);
     }
 
     #[test]

@@ -57,6 +57,7 @@ use gvfs::{RawMount, TRACKER_IFACE, TRACKER_PATH, redact, scheme_of};
 use model::{Item, Target};
 use nido_core::command::Secret;
 use nido_core::event::{Event, EventSink, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::state::Device;
 use nido_core::{Command, DeviceId, Service};
 use std::collections::{HashMap, HashSet};
@@ -202,7 +203,7 @@ impl Shared {
         if self.system.enabled()
             && let Err(e) = self.refresh_udisks(out, false)
         {
-            self.unavailable(out, "udisks", &format!("udisks2 no está disponible: {e}"));
+            self.unavailable(out, "udisks", &fill(tr("udisks2 is not available: {e}"), &[("e", &e.to_string())]));
         }
         if self.session.enabled() {
             let _ = self.refresh_gvfs(out);
@@ -264,7 +265,7 @@ impl Shared {
             Ok(_) => {}
         }
         if let Err(e) = self.refresh_gvfs(out) {
-            return fail(format!("montado, pero no se pudo leer gvfs: {e}"), false);
+            return fail(fill(tr("mounted, but gvfs could not be read: {e}"), &[("e", &e.to_string())]), false);
         }
         let want = shown.trim_end_matches('/').to_owned();
         let st = self.st();
@@ -294,12 +295,10 @@ impl Shared {
                 out.send(Event::Mounted { device: Some(id), url: Some(shown), at });
             }
             Some((_, None)) => fail(
-                "gvfs montó la dirección, pero no expone una carpeta (¿gvfsd-fuse no está \
-                 corriendo?)"
-                    .into(),
+                tr("gvfs mounted the address, but it exposes no folder (is gvfsd-fuse not running?)").into(),
                 false,
             ),
-            None => fail("gio dijo que montó, pero gvfs no lo lista".into(), false),
+            None => fail(tr("gio reported it mounted, but gvfs does not list it").into(), false),
         }
     }
 
@@ -307,22 +306,25 @@ impl Shared {
     fn gvfs_leave(&self, out: &EventSink, id: DeviceId, url: &str, eject: bool) {
         let label = self.label_of_pub(id);
         let flag = if eject { "-e" } else { "-u" };
-        let verb = if eject { "expulsar" } else { "desmontar" };
+        let verb =
+            if eject { tr("Could not eject “{label}”: {e}") } else { tr("Could not unmount “{label}”: {e}") };
         match gvfs::run_gio(&self.cfg.gio, &["mount", flag, url], self.cfg.gio_timeout) {
             Ok(o) if o.ok => {
                 if eject {
                     out.send(Event::Notice {
                         level: NoticeLevel::Info,
-                        text: format!("«{label}» ya se puede retirar"),
+                        text: fill(tr("“{label}” can now be safely removed"), &[("label", &label)]),
                     });
                 }
             }
             Ok(o) => out.send(Event::Notice {
                 level: NoticeLevel::Error,
-                text: format!("No se pudo {verb} «{label}»: {}", gvfs::first_error_line(&o.stderr)),
+                text: fill(verb, &[("label", &label), ("e", &gvfs::first_error_line(&o.stderr))]),
             }),
-            Err(e) => out
-                .send(Event::Notice { level: NoticeLevel::Error, text: format!("No se pudo {verb} «{label}»: {e}") }),
+            Err(e) => out.send(Event::Notice {
+                level: NoticeLevel::Error,
+                text: fill(verb, &[("label", &label), ("e", &e.to_string())]),
+            }),
         }
         let _ = self.refresh_gvfs(out);
     }
@@ -342,11 +344,11 @@ impl Shared {
             out.send(Event::MountFailed {
                 device: Some(id),
                 url: None,
-                err: "ese dispositivo ya no existe".into(),
+                err: tr("that device no longer exists").into(),
                 needs_password: false,
             });
         } else {
-            out.send(Event::Notice { level: NoticeLevel::Warning, text: "Ese dispositivo ya no existe".into() });
+            out.send(Event::Notice { level: NoticeLevel::Warning, text: tr("That device no longer exists").into() });
         }
     }
 }
@@ -431,7 +433,10 @@ impl DevicesService {
             let o = out.clone();
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&s, &o)));
             if r.is_err() {
-                o.send(Event::Notice { level: NoticeLevel::Error, text: format!("Error interno en devices ({name})") });
+                o.send(Event::Notice {
+                    level: NoticeLevel::Error,
+                    text: fill(tr("Internal error in devices ({name})"), &[("name", name)]),
+                });
             }
         });
     }
@@ -440,7 +445,10 @@ impl DevicesService {
 fn spawn(out: &EventSink, f: impl FnOnce(&EventSink) + Send + 'static) {
     let o = out.clone();
     if let Err(e) = std::thread::Builder::new().name("nido-boveda".into()).spawn(move || f(&o)) {
-        out.send(Event::Notice { level: nido_core::event::NoticeLevel::Error, text: format!("bóveda: {e}") });
+        out.send(Event::Notice {
+            level: nido_core::event::NoticeLevel::Error,
+            text: fill(tr("vault: {e}"), &[("e", &e.to_string())]),
+        });
     }
 }
 
@@ -492,7 +500,10 @@ impl Service for DevicesService {
             Command::VaultOpen { cipher, passphrase } => spawn(out, move |o| vault::open(cipher, passphrase.0, o)),
             Command::VaultClose { mount } => spawn(out, move |o| vault::close(mount, o)),
             other => {
-                out.send(Event::Notice { level: NoticeLevel::Warning, text: format!("devices no procesa {other:?}") });
+                out.send(Event::Notice {
+                    level: NoticeLevel::Warning,
+                    text: fill(tr("devices does not handle {other}"), &[("other", &format!("{other:?}"))]),
+                });
             }
         }
     }

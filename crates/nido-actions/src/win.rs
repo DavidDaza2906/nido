@@ -10,13 +10,13 @@ use nido_core::location::Location;
 use nido_core::state::{MenuContext, MenuTarget, Modal, OpenMenu, PickResult};
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act("win.new", "Ventana nueva", "window-new", new));
-    r.replace(act("win.close", "Cerrar la ventana", "window-close", close));
-    r.replace(act("win.palette", "Paleta de comandos", "system-search", palette));
-    r.replace(act_if("win.context_menu", "Menú contextual", "", context_menu, menu_ok).hidden_from_palette());
-    r.replace(act("win.escape", "Cerrar / cancelar", "", escape).hidden_from_palette());
-    r.replace(act("win.reload_config", "Recargar la configuración", "view-refresh", reload_config));
-    r.replace(act("win.help", "Ayuda y atajos", "help-contents", help));
+    r.replace(act("win.new", "New window", "window-new", new));
+    r.replace(act("win.close", "Close window", "window-close", close));
+    r.replace(act("win.palette", "Command palette", "system-search", palette));
+    r.replace(act_if("win.context_menu", "Context menu", "", context_menu, menu_ok).hidden_from_palette());
+    r.replace(act("win.escape", "Close / cancel", "", escape).hidden_from_palette());
+    r.replace(act("win.reload_config", "Reload configuration", "view-refresh", reload_config));
+    r.replace(act("win.help", "Help and shortcuts", "help-contents", help));
 }
 
 fn new(ctx: &mut Ctx, args: &ActionArgs) -> R {

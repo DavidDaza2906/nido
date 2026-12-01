@@ -55,7 +55,7 @@ fn string_rep_gigante_en_bucle_se_corta_a_tiempo() {
     });
     eprintln!("string.rep en bucle cortado en {dt:?} (límite 100 ms)");
     assert!(fallo);
-    assert!(err.as_deref().unwrap_or("").contains("límite de 100 ms"), "{err:?}");
+    assert!(err.as_deref().unwrap_or("").contains("limit of 100 ms"), "{err:?}");
     assert!(dt < Duration::from_millis(400), "{dt:?}");
 }
 
@@ -70,7 +70,7 @@ fn string_rep_enorme_sola_falla_por_memoria_sin_colgar() {
     });
     eprintln!("string.rep de 1 GiB rechazado en {dt:?}");
     assert!(fallo);
-    assert!(err.as_deref().unwrap_or("").contains("memoria"), "{err:?}");
+    assert!(err.as_deref().unwrap_or("").contains("memory"), "{err:?}");
     assert!(dt < Duration::from_millis(300), "{dt:?}");
 }
 
@@ -89,7 +89,7 @@ fn concatenar_sin_fin_choca_con_el_limite_de_memoria() {
     });
     eprintln!("tabla de strings hasta el límite de memoria: {dt:?}");
     assert!(fallo);
-    assert!(err.as_deref().unwrap_or("").contains("memoria"), "{err:?}");
+    assert!(err.as_deref().unwrap_or("").contains("memory"), "{err:?}");
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn patron_con_retroceso_catastrofico_se_corta() {
     });
     eprintln!("patrón catastrófico cortado en {dt:?}");
     assert!(fallo);
-    assert!(err.as_deref().unwrap_or("").contains("límite de 100 ms"), "{err:?}");
+    assert!(err.as_deref().unwrap_or("").contains("limit of 100 ms"), "{err:?}");
     assert!(dt < Duration::from_millis(400), "{dt:?}");
 }
 
@@ -197,7 +197,7 @@ fn metametodos_de_un_preview_corren_con_el_reloj() {
     });
     let (a, b, err) = r;
     assert!(!matches!(a, Some(PreviewContent::Text { .. })), "{a:?}");
-    assert!(err.as_deref().unwrap_or("").contains("límite"), "{err:?}");
+    assert!(err.as_deref().unwrap_or("").contains("limit"), "{err:?}");
     if let Some(PreviewContent::Table { rows }) = &b {
         assert_eq!(rows[0].1, "", "{b:?}");
     }
@@ -313,7 +313,7 @@ fn require_no_sigue_enlaces_fuera_de_la_carpeta() {
     let h = load(&pdir, 200);
     let got = h.notices().remove(0).1;
     assert!(got.starts_with("false false"), "{got}");
-    assert!(got.contains("fuera de la carpeta"), "{got}");
+    assert!(got.contains("outside the plugin folder"), "{got}");
 }
 
 unsafe extern "C" {
@@ -627,7 +627,7 @@ fn funciones_de_c_caras_en_bucle_se_cortan_a_tiempo() {
         let (fallo, dt, err, _) = sin_colgarse(30, move || correr_accion("c-caras", &src, 100));
         eprintln!("{cuerpo}: cortado en {dt:?}");
         assert!(fallo, "{cuerpo}");
-        assert!(err.as_deref().unwrap_or("").contains("límite de 100 ms"), "{cuerpo}: {err:?}");
+        assert!(err.as_deref().unwrap_or("").contains("limit of 100 ms"), "{cuerpo}: {err:?}");
         assert!(dt < Duration::from_millis(400), "{cuerpo}: {dt:?}");
     }
 }
@@ -645,7 +645,7 @@ fn busqueda_literal_cuadratica_se_corta() {
         let (fallo, dt, err, _) = sin_colgarse(30, move || correr_accion("plano", &src, 100));
         eprintln!("find literal (plain={plain}) cortado en {dt:?}");
         assert!(fallo);
-        assert!(err.as_deref().unwrap_or("").contains("límite de 100 ms"), "{err:?}");
+        assert!(err.as_deref().unwrap_or("").contains("limit of 100 ms"), "{err:?}");
         assert!(dt < Duration::from_millis(400), "{dt:?}");
     }
 }

@@ -29,6 +29,7 @@ mod run;
 mod tools;
 
 use nido_core::event::{Event, JobResult, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::state::{JobKind, JobView};
 use nido_core::{Command, EventSink, FsError, JobId, Service, WindowId};
 use std::collections::{HashMap, VecDeque};
@@ -117,7 +118,7 @@ impl OpsService {
                 out.send(Event::JobDone {
                     job: id,
                     kind,
-                    result: JobResult::Failed(FsError::Other("ya hay un trabajo con ese id".into())),
+                    result: JobResult::Failed(FsError::Other(tr("a job with that id already exists").into())),
                 });
                 return;
             }
@@ -150,7 +151,10 @@ impl OpsService {
             out.send(Event::JobDone {
                 job: id,
                 kind,
-                result: JobResult::Failed(FsError::Other(format!("no se pudo crear el hilo del trabajo: {e}"))),
+                result: JobResult::Failed(FsError::Other(fill(
+                    tr("could not create the job thread: {e}"),
+                    &[("e", &e.to_string())],
+                ))),
             });
         }
     }
@@ -178,7 +182,7 @@ impl Service for OpsService {
                     out.send(Event::JobDone {
                         job: id,
                         kind,
-                        result: JobResult::Failed(FsError::Other("la papelera la atiende nido-trash".into())),
+                        result: JobResult::Failed(FsError::Other(tr("the trash is handled by nido-trash").into())),
                     });
                     return;
                 }
@@ -200,7 +204,7 @@ impl Service for OpsService {
                 if self.ctl(job).is_some() {
                     out.send(Event::Notice {
                         level: NoticeLevel::Info,
-                        text: "Ese trabajo todavía está terminando; prueba deshacer en un momento.".into(),
+                        text: tr("That job is still finishing; try undoing in a moment.").into(),
                     });
                     return;
                 }
@@ -213,7 +217,7 @@ impl Service for OpsService {
                     None => {
                         out.send(Event::Notice {
                             level: NoticeLevel::Warning,
-                            text: "Eso ya no se puede deshacer.".into(),
+                            text: tr("That can no longer be undone.").into(),
                         });
                         out.send(Event::UndoDropped { job });
                     }
@@ -221,7 +225,7 @@ impl Service for OpsService {
             }
             other => out.send(Event::Notice {
                 level: NoticeLevel::Warning,
-                text: format!("ops: comando que no le corresponde: {other:?}"),
+                text: fill(tr("ops: command not handled here: {cmd}"), &[("cmd", &format!("{other:?}"))]),
             }),
         }
     }
@@ -472,7 +476,7 @@ fn job_thread(shared: Arc<Shared>, ctl: Arc<Ctl>, view: JobView, work: Work, out
                 }
                 result
             }
-            Err(_) => JobResult::Failed(FsError::Other("error interno en el trabajo (ver el log)".into())),
+            Err(_) => JobResult::Failed(FsError::Other(tr("internal error in the job (see the log)").into())),
         }
     } else {
         JobResult::Cancelled
@@ -492,27 +496,27 @@ fn job_thread(shared: Arc<Shared>, ctl: Arc<Ctl>, view: JobView, work: Work, out
 /// Lo que muestra el menú: "Deshacer: mover «foto.jpg»", "Deshacer: copiar 3 elementos".
 fn undo_label(kind: JobKind, ops: &[UndoOp]) -> String {
     let verb = match kind {
-        JobKind::Copy => "copiar",
-        JobKind::Move => "mover",
-        JobKind::Link => "enlazar",
-        JobKind::Rename => "renombrar",
-        JobKind::Mkdir => "crear carpeta",
-        JobKind::Touch => "crear",
-        JobKind::Extract => "extraer",
-        JobKind::Compress => "comprimir",
-        JobKind::Chmod => "cambiar permisos",
-        JobKind::Hide => "ocultar",
-        JobKind::Download => "descargar",
-        JobKind::WriteData => "guardar",
-        _ => "operación",
+        JobKind::Copy => "copy",
+        JobKind::Move => "move",
+        JobKind::Link => "link",
+        JobKind::Rename => "rename",
+        JobKind::Mkdir => "create folder",
+        JobKind::Touch => "create",
+        JobKind::Extract => "extract",
+        JobKind::Compress => "compress",
+        JobKind::Chmod => "change permissions",
+        JobKind::Hide => "hide",
+        JobKind::Download => "download",
+        JobKind::WriteData => "save",
+        _ => "operation",
     };
     let tops = run::top_level(ops);
     match tops.as_slice() {
         [one] => {
             let name = one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            format!("Deshacer: {verb} «{name}»")
+            fill(tr("Undo {verb} “{name}”"), &[("verb", tr(verb)), ("name", &name)])
         }
-        many => format!("Deshacer: {verb} {} elementos", many.len()),
+        many => fill(tr("Undo {verb} {n} items"), &[("verb", tr(verb)), ("n", &many.len().to_string())]),
     }
 }
 

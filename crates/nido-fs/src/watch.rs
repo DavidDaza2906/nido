@@ -13,6 +13,7 @@
 use crate::entry::{hidden_names, stat_entry, without_metadata};
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 use nido_core::event::{Diff, Event, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::{EventSink, Location};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -482,7 +483,13 @@ fn add_watch(mut watches: Watches, registry: Arc<Mutex<Registry>>, out: EventSin
 #[inline(never)]
 fn no_vigila(out: &EventSink, dir: &Path, e: &io::Error) {
     let level = if e.raw_os_error() == Some(libc::ENOSPC) { NoticeLevel::Warning } else { NoticeLevel::Info };
-    out.send(Event::Notice { level, text: format!("no se vigilan cambios en {}: {e}", dir.display()) });
+    out.send(Event::Notice {
+        level,
+        text: fill(
+            tr("not watching for changes in {path}: {e}"),
+            &[("path", &dir.display().to_string()), ("e", &e.to_string())],
+        ),
+    });
 }
 
 /// Avisa de que se llegó a [`MAX_EN_CURSO`]: casi seguro, un montaje de red que no contesta.
@@ -491,9 +498,9 @@ fn no_vigila(out: &EventSink, dir: &Path, e: &io::Error) {
 fn demasiadas(out: &EventSink, dir: &Path) {
     out.send(Event::Notice {
         level: NoticeLevel::Warning,
-        text: format!(
-            "no se vigilan cambios en {}: hay {MAX_EN_CURSO} vigilancias sin respuesta del sistema (¿un montaje de red colgado?)",
-            dir.display()
+        text: fill(
+            tr("not watching for changes in {path}: {n} watches are awaiting a reply from the system (a hung network mount?)"),
+            &[("path", &dir.display().to_string()), ("n", &MAX_EN_CURSO.to_string())],
         ),
     });
 }

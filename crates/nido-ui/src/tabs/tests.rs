@@ -137,7 +137,7 @@ fn reordenar_emite_un_paso_por_lugar() {
 fn el_titulo_es_el_nombre_de_la_carpeta() {
     assert_eq!(tab_title(&Location::local("/home/nido/Documentos")), "Documentos");
     assert_eq!(tab_title(&Location::local("/")), "/");
-    assert_eq!(tab_title(&Location::Trash), "Papelera");
+    assert_eq!(tab_title(&Location::Trash), "Trash");
 }
 
 // ---------------------------------------------------------------- soltar en un panel

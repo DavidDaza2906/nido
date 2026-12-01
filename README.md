@@ -5,8 +5,9 @@ in software, into shared memory. It is a single ~12 MB binary, uses no CPU while
 well from the keyboard as with the mouse, and is fully customizable through TOML files and Lua
 plugins.
 
-> **Heads-up:** the interface is currently **Spanish only**. Configuration keys, action names and
-> this README are in English; translations are welcome.
+The interface is available in **English and Spanish** (`language = "en"` or `"es"` in
+`config.toml`; empty follows the system locale). Translations are welcome: each language is a
+plain `English<TAB>translation` catalog in `crates/nido-core/i18n/`.
 
 ![nido with a split view](docs/shots/readme/split.png)
 
@@ -198,8 +199,8 @@ nido.keymap.bind("ctrl+alt+c", "plugin:copy-name.copy")
 - **Shortcuts use physical key positions** (named after a US layout): `ctrl+c` works the same on
   any keyboard, but in `keymap.toml` a key is written by its US name, not by the letter it
   prints on yours.
-- **The interface is Spanish only.** The `language` key in `config.toml` exists but does nothing
-  yet.
+- **Two languages so far**: English and Spanish. A few developer-facing messages (theme
+  warnings, Lua sandbox errors) are English only. The detailed docs in `docs/` are in Spanish.
 
 ## How it is built
 

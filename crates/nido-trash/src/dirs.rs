@@ -2,6 +2,7 @@
 
 use crate::info::{decode_bytes, encode_bytes};
 use nido_core::FsError;
+use nido_core::i18n::{fill, tr};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -88,7 +89,10 @@ impl TrashConfig {
             }
         }
         let top = best.ok_or_else(|| {
-            FsError::Other(format!("{}: no hay papelera para este sistema de archivos", abs.display()))
+            FsError::Other(fill(
+                tr("{path}: there is no trash for this file system"),
+                &[("path", &abs.display().to_string())],
+            ))
         })?;
         topdir_trash(&top, self.uid).map_err(|e| FsError::from_io(&e, &top))
     }
@@ -223,7 +227,10 @@ pub fn topdir_trash(top: &Path, uid: u32) -> io::Result<TrashDir> {
     if !owned_real_dir(&td.root, uid) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{}: no es una carpeta propia (enlace o de otro usuario)", td.root.display()),
+            fill(
+                tr("{path}: not a folder of your own (a link or another user's)"),
+                &[("path", &td.root.display().to_string())],
+            ),
         ));
     }
     Ok(td)

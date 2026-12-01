@@ -361,7 +361,7 @@ fn el_hover_daña_solo_las_filas() {
 fn tamanos_legibles() {
     assert_eq!(human_size(120), "120 B");
     assert_eq!(human_size(850_000), "850 kB");
-    assert_eq!(human_size(1_500_000_000), "1,5 GB");
+    assert_eq!(human_size(1_500_000_000), "1.5 GB");
     assert_eq!(human_size(180_400_000_000), "180 GB");
 }
 

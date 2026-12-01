@@ -109,7 +109,7 @@ fn copiar_nombre_registra_accion_menus_y_atajo() {
     assert!(h.notices().is_empty());
 
     let id = ActionId::new("plugin:copiar-nombre.copiar");
-    assert_eq!(h.registry.info(&id).map(|i| i.title), Some("Copiar nombre".into()));
+    assert_eq!(h.registry.info(&id).map(|i| i.title), Some("Copy name".into()));
 
     let items: Vec<_> = h
         .host
@@ -119,7 +119,7 @@ fn copiar_nombre_registra_accion_menus_y_atajo() {
         .collect();
     let en = |c: MenuContext| items.iter().filter(|m| m.context == c).count();
     assert_eq!((en(MenuContext::File), en(MenuContext::Dir)), (2, 1), "{items:?}");
-    let con_ext = items.iter().find(|m| m.item.label.as_deref() == Some("Copiar nombre con extensión")).unwrap();
+    let con_ext = items.iter().find(|m| m.item.label.as_deref() == Some("Copy name with extension")).unwrap();
     assert_eq!(con_ext.item.args.bool("extension"), Some(true));
 
     let km = h.host.keybinds();
@@ -147,7 +147,7 @@ fn copiar_nombre_copia_al_portapapeles() {
     h.dispatch(&mut st, id.as_str(), ActionArgs::new()).unwrap();
     aplicar(&mut h, &mut st);
     assert_eq!(st.clipboard.text.as_deref(), Some("informe.final"));
-    assert_eq!(h.notices(), [(NoticeLevel::Info, "Copiado: informe.final".to_string())]);
+    assert_eq!(h.notices(), [(NoticeLevel::Info, "Copied: informe.final".to_string())]);
 
     // Con `extension = true` se conserva.
     h.dispatch(&mut st, id.as_str(), ActionArgs::new().with("extension", true)).unwrap();
@@ -160,7 +160,7 @@ fn copiar_nombre_copia_al_portapapeles() {
     h.dispatch(&mut st, id.as_str(), ActionArgs::new()).unwrap();
     aplicar(&mut h, &mut st);
     assert_eq!(st.clipboard.text.as_deref(), Some("informe.final\n.bashrc\nLEEME\nv1.2"));
-    assert_eq!(h.notices(), [(NoticeLevel::Info, "Copiados 4 nombres".to_string())]);
+    assert_eq!(h.notices(), [(NoticeLevel::Info, "Copied 4 names".to_string())]);
     assert!(h.info("copiar-nombre").enabled);
 }
 

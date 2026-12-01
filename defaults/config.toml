@@ -14,7 +14,7 @@ width = 1060.0
 height = 680.0
 drag_same_fs = "move"        # move | copy | ask   (arrastrar dentro del mismo disco)
 drag_other_fs = "copy"       # move | copy | ask   (arrastrar a otro disco)
-language = ""                # vacío = el del sistema
+language = ""                # "en", "es", o vacío = el idioma del sistema
 zoxide = true                # sugerir carpetas recordadas por zoxide y avisarle las que abres
 background_opacity = 1.0     # 0.3…1, como en kitty: menos de 1 deja ver lo de atrás
 inner_radius = "auto"        # esquinas del área de archivos: "auto" (el radio de Hyprland, o 10) o px
@@ -42,32 +42,32 @@ call_timeout_ms = 200
 # `xdg:NOMBRE` es la carpeta de usuario de ~/.config/user-dirs.dirs (Downloads, Descargas…,
 # según el idioma del sistema).
 [[places]]
-label = "Inicio"
+label = "Home"
 path = "~"
 icon = "user-home"
 
 [[places]]
-label = "Escritorio"
+label = "Desktop"
 path = "xdg:DESKTOP"
 icon = "user-desktop"
 
 [[places]]
-label = "Documentos"
+label = "Documents"
 path = "xdg:DOCUMENTS"
 icon = "folder-documents"
 
 [[places]]
-label = "Descargas"
+label = "Downloads"
 path = "xdg:DOWNLOAD"
 icon = "folder-download"
 
 [[places]]
-label = "Imágenes"
+label = "Pictures"
 path = "xdg:PICTURES"
 icon = "folder-pictures"
 
 [[places]]
-label = "Música"
+label = "Music"
 path = "xdg:MUSIC"
 icon = "folder-music"
 
@@ -77,6 +77,6 @@ path = "xdg:VIDEOS"
 icon = "folder-videos"
 
 [[places]]
-label = "Papelera"
+label = "Trash"
 path = "trash:"
 icon = "user-trash"

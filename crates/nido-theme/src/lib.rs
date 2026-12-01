@@ -111,7 +111,7 @@ impl<'de> Deserialize<'de> for Color {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
         Color::parse(&s)
-            .ok_or_else(|| serde::de::Error::custom(format!("color no válido: {s:?} (se espera #rrggbb o #rrggbbaa)")))
+            .ok_or_else(|| serde::de::Error::custom(format!("invalid color: {s:?} (expected #rrggbb or #rrggbbaa)")))
     }
 }
 
@@ -307,7 +307,7 @@ impl Theme {
         .into_iter()
         .filter_map(|(n, a, b)| {
             let r = a.contrast(b);
-            (r < 4.5).then(|| format!("{n}: contraste {r:.1}:1 (mínimo 4.5:1)"))
+            (r < 4.5).then(|| format!("{n}: contrast {r:.1}:1 (minimum 4.5:1)"))
         })
         .collect()
     }
@@ -348,7 +348,7 @@ const MIN_SECUNDARIO: f32 = 3.0;
 /// Error al cargar un `theme.toml` desde disco.
 #[derive(Debug, thiserror::Error)]
 pub enum ThemeLoadError {
-    #[error("no se pudo leer {0}: {1}")]
+    #[error("could not read {0}: {1}")]
     Io(std::path::PathBuf, #[source] std::io::Error),
     #[error(transparent)]
     Parse(#[from] ThemeError),
@@ -395,7 +395,7 @@ impl Theme {
                 let ahora = antes.with_min_contrast(fondo, $min);
                 if ahora != antes {
                     avisos.push(format!(
-                        "{}: contraste {:.1}:1 corregido a {:.1}:1 ({} -> {})",
+                        "{}: contrast {:.1}:1 corrected to {:.1}:1 ({} -> {})",
                         $n,
                         antes.contrast(fondo),
                         ahora.contrast(fondo),
@@ -439,7 +439,7 @@ impl Theme {
     pub fn load_or_default(path: &std::path::Path) -> (Theme, Vec<String>) {
         match Theme::load_file(path) {
             Ok(r) => r,
-            Err(e) => (Theme::default(), vec![format!("se usa el tema por defecto: {e}")]),
+            Err(e) => (Theme::default(), vec![format!("using the default theme: {e}")]),
         }
     }
 }

@@ -8,6 +8,7 @@
 //! `CryptoBackingDevice` apunta al contenedor. Para el usuario es un solo dispositivo.
 
 use nido_core::DeviceId;
+use nido_core::i18n::{fill, tr};
 use nido_core::state::{Device, DeviceKind};
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -293,7 +294,8 @@ pub(crate) fn build(m: &Managed, id_for: &mut dyn FnMut(&str) -> DeviceId, with_
                 ))
             })
             .unwrap_or_else(|| {
-                let base = if encrypted { format!("{dev_name} cifrado") } else { dev_name.clone() };
+                let base =
+                    if encrypted { fill(tr("{dev} (encrypted)"), &[("dev", &dev_name)]) } else { dev_name.clone() };
                 match size {
                     Some(s) => format!("{base} ({})", human_size(s)),
                     None => base,

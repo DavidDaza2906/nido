@@ -39,6 +39,7 @@
 mod portal;
 mod uri;
 
+use nido_core::i18n::{fill, tr};
 use nido_core::state::{Pick, PickResult};
 use portal::{Answer, Method, Options, PortalFilter};
 use std::collections::HashMap;
@@ -400,7 +401,7 @@ async fn pick(
         let mut map = fc.shared.pending();
         if map.contains_key(&handle) || handle == PORTAL_PATH || handle == FILE_MANAGER_PATH {
             drop(map);
-            return invalid(&p, "ya hay un pedido en esa ruta");
+            return invalid(&p, tr("there is already a request at that path"));
         }
         map.insert(handle.clone(), p.clone());
     }
@@ -408,7 +409,7 @@ async fn pick(
         Ok(None) => {}
         Ok(Some(_)) | Err(_) => {
             p.forget();
-            return invalid(&p, "no se pudo crear el objeto del pedido");
+            return invalid(&p, tr("could not create the request object"));
         }
     }
     deliver(
@@ -438,7 +439,7 @@ impl RequestObject {
         // Solo quien hizo el pedido (xdg-desktop-portal) puede cerrarlo.
         let sender = hdr.sender().map(|s| s.to_string());
         if self.pending.caller != sender {
-            return Err(fdo::Error::AccessDenied("solo quien pidió puede cerrar".into()));
+            return Err(fdo::Error::AccessDenied(tr("only the requester can close it").into()));
         }
         self.pending.close();
         Ok(())
@@ -517,7 +518,7 @@ impl Server {
         let thread = std::thread::Builder::new()
             .name("nido-portal".into())
             .spawn(move || zbus::block_on(run(address, on_request, sh, tx)))
-            .map_err(|e| format!("nido-portal: no se pudo crear el hilo: {e}"))?;
+            .map_err(|e| fill(tr("nido-portal: could not create the thread: {e}"), &[("e", &e.to_string())]))?;
         match rx.recv() {
             Ok(Ok((conn, names))) => {
                 let unique = conn.unique_name().map(|n| n.to_string()).unwrap_or_default();
@@ -527,7 +528,7 @@ impl Server {
                 let _ = thread.join();
                 Err(e)
             }
-            Err(_) => Err("nido-portal: el hilo del portal terminó sin conectarse".into()),
+            Err(_) => Err(tr("nido-portal: the portal thread ended without connecting").into()),
         }
     }
 
@@ -576,7 +577,7 @@ async fn run(
             .serve_at(FILE_MANAGER_PATH, FileManager { on_request: on_request.clone() })
             .build()
             .await
-            .map_err(|e| format!("nido-portal: no se pudo conectar a D-Bus: {e}"))?;
+            .map_err(|e| fill(tr("nido-portal: could not connect to D-Bus: {e}"), &[("e", &e.to_string())]))?;
         let mut names = vec![];
         for name in [PORTAL_BUS_NAME, FILE_MANAGER_BUS_NAME] {
             match conn.request_name_with_flags(name, RequestNameFlags::DO_NOT_QUEUE).await {
@@ -587,7 +588,7 @@ async fn run(
         }
         if names.is_empty() {
             let _ = conn.close().await;
-            return Err("nido-portal: los nombres del portal y de FileManager1 ya tienen dueño".to_string());
+            return Err(tr("nido-portal: the portal and FileManager1 names already have an owner").to_string());
         }
         // Avisos de conexiones que se van (`new_owner` vacío), para cerrar los diálogos de quien
         // pidió y ya no está (p. ej. xdg-desktop-portal reiniciado). Solo llegan al desconectarse

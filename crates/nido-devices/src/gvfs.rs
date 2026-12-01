@@ -11,6 +11,7 @@
 
 use crate::model::{Item, Target, bytes_of, path_from_bytes};
 use nido_core::DeviceId;
+use nido_core::i18n::{fill, tr};
 use nido_core::state::{Device, DeviceKind};
 use std::collections::HashMap;
 use std::io::Read;
@@ -40,27 +41,27 @@ pub const MTP: Backend = Backend {
     name: "mtp",
     package: "gvfs-mtp",
     binaries: &["gvfsd-mtp", "gvfs-mtp-volume-monitor"],
-    purpose: "teléfonos Android y reproductores MTP",
+    purpose: "Android phones and MTP players",
 };
 pub const SMB: Backend = Backend {
     name: "smb",
     package: "gvfs-smb",
     binaries: &["gvfsd-smb", "gvfsd-smb-browse"],
-    purpose: "carpetas compartidas de Windows/Samba (smb://)",
+    purpose: "Windows/Samba shared folders (smb://)",
 };
 pub const NFS: Backend =
-    Backend { name: "nfs", package: "gvfs-nfs", binaries: &["gvfsd-nfs"], purpose: "recursos NFS (nfs://)" };
+    Backend { name: "nfs", package: "gvfs-nfs", binaries: &["gvfsd-nfs"], purpose: "NFS shares (nfs://)" };
 pub const AFC: Backend = Backend {
     name: "afc",
     package: "gvfs-afc",
     binaries: &["gvfsd-afc", "gvfs-afc-volume-monitor"],
-    purpose: "iPhone y iPad",
+    purpose: "iPhones and iPads",
 };
 pub const GPHOTO2: Backend = Backend {
     name: "gphoto2",
     package: "gvfs-gphoto2",
     binaries: &["gvfsd-gphoto2", "gvfs-gphoto2-volume-monitor"],
-    purpose: "cámaras (PTP)",
+    purpose: "cameras (PTP)",
 };
 
 /// El backend que atiende un esquema de URL, si hace falta uno aparte del núcleo de gvfs.
@@ -87,11 +88,11 @@ pub fn backend_installed(b: &Backend, dirs: &[PathBuf]) -> bool {
 
 /// El texto del aviso de que falta un backend.
 pub fn missing_backend_notice(b: &Backend) -> String {
-    format!(
-        "Falta {pkg}: sin él no se ven {what}. Instálalo con «sudo pacman -S {pkg}» y vuelve a \
-         conectar.",
-        pkg = b.package,
-        what = b.purpose
+    fill(
+        tr(
+            "{pkg} is missing: without it {what} are not shown. Install it with “sudo pacman -S {pkg}” and connect again.",
+        ),
+        &[("pkg", b.package), ("what", tr(b.purpose))],
     )
 }
 
@@ -104,20 +105,20 @@ const SCHEMES: &[&str] =
 pub(crate) fn scheme_of(url: &str) -> Result<&str, String> {
     let url = url.trim();
     if url.is_empty() {
-        return Err("la dirección está vacía".into());
+        return Err(tr("the address is empty").into());
     }
     if url.starts_with('-') || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("la dirección tiene caracteres no válidos".into());
+        return Err(tr("the address has invalid characters").into());
     }
     let Some((scheme, rest)) = url.split_once("://") else {
-        return Err("falta el protocolo, por ejemplo smb://servidor/recurso".into());
+        return Err(tr("the protocol is missing, for example smb://server/share").into());
     };
     let scheme = scheme.trim();
     if rest.is_empty() {
-        return Err("falta el servidor".into());
+        return Err(tr("the server is missing").into());
     }
     if !SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)) {
-        return Err(format!("protocolo no admitido: {scheme}://"));
+        return Err(fill(tr("unsupported protocol: {scheme}://"), &[("scheme", scheme)]));
     }
     Ok(scheme)
 }
@@ -408,7 +409,9 @@ pub(crate) fn run_gio_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("no se pudo ejecutar {}: {e}", program.display()))?;
+        .map_err(|e| {
+            fill(tr("could not run {prog}: {e}"), &[("prog", &program.display().to_string()), ("e", &e.to_string())])
+        })?;
     let pid = child.id();
     let mut so = child.stdout.take();
     let stdin = child.stdin.take();
@@ -432,7 +435,7 @@ pub(crate) fn run_gio_with(
             let status = child.wait();
             let _ = tx.send((status, out, err));
         })
-        .map_err(|e| format!("no se pudo crear el hilo: {e}"))?;
+        .map_err(|e| fill(tr("could not create the thread: {e}"), &[("e", &e.to_string())]))?;
     match rx.recv_timeout(limit) {
         Ok((status, _stdout, stderr)) => Ok(GioOutput { ok: status.map(|s| s.success()).unwrap_or(false), stderr }),
         Err(_) => {
@@ -440,7 +443,7 @@ pub(crate) fn run_gio_with(
             // terminado.
             unsafe { libc::kill(pid as i32, libc::SIGKILL) };
             let _ = rx.recv_timeout(Duration::from_secs(5));
-            Err(format!("se acabó el tiempo ({} s)", limit.as_secs()))
+            Err(fill(tr("timed out ({s} s)"), &[("s", &limit.as_secs().to_string())]))
         }
     }
 }
@@ -452,7 +455,7 @@ pub(crate) fn first_error_line(stderr: &str) -> String {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .map(|l| l.trim_start_matches("gio: ").to_owned())
-        .unwrap_or_else(|| "error desconocido".to_owned())
+        .unwrap_or_else(|| tr("unknown error").to_owned())
 }
 
 #[cfg(test)]

@@ -10,18 +10,17 @@ use nido_core::state::{Panes, Side, Window};
 const CLOSED_MAX: usize = 20;
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act("tab.new", "Pestaña nueva", "tab-new", new));
-    r.replace(act_if("tab.close", "Cerrar la pestaña", "tab-close", close, tab_ok));
-    r.replace(act_if("tab.next", "Pestaña siguiente", "go-next", next, many_ok));
-    r.replace(act_if("tab.prev", "Pestaña anterior", "go-previous", prev, many_ok));
-    r.replace(act_if("tab.reopen", "Reabrir la pestaña cerrada", "tab-new", reopen, reopen_ok));
-    r.replace(act_if("tab.goto", "Ir a la pestaña…", "", goto, goto_ok).hidden_from_palette());
-    r.replace(act_if("tab.move_left", "Mover la pestaña a la izquierda", "go-previous", move_left, left_ok));
-    r.replace(act_if("tab.move_right", "Mover la pestaña a la derecha", "go-next", move_right, right_ok));
-    r.replace(act_if("tab.move_to", "Mover la pestaña a una posición", "", move_to, move_to_ok).hidden_from_palette());
+    r.replace(act("tab.new", "New tab", "tab-new", new));
+    r.replace(act_if("tab.close", "Close tab", "tab-close", close, tab_ok));
+    r.replace(act_if("tab.next", "Next tab", "go-next", next, many_ok));
+    r.replace(act_if("tab.prev", "Previous tab", "go-previous", prev, many_ok));
+    r.replace(act_if("tab.reopen", "Reopen closed tab", "tab-new", reopen, reopen_ok));
+    r.replace(act_if("tab.goto", "Go to tab…", "", goto, goto_ok).hidden_from_palette());
+    r.replace(act_if("tab.move_left", "Move tab left", "go-previous", move_left, left_ok));
+    r.replace(act_if("tab.move_right", "Move tab right", "go-next", move_right, right_ok));
+    r.replace(act_if("tab.move_to", "Move tab to position", "", move_to, move_to_ok).hidden_from_palette());
     r.replace(
-        act_if("tab.to_pane", "Llevar la pestaña a un panel", "view-split-left-right", to_pane, to_pane_ok)
-            .hidden_from_palette(),
+        act_if("tab.to_pane", "Move tab to pane", "view-split-left-right", to_pane, to_pane_ok).hidden_from_palette(),
     );
 }
 
@@ -55,7 +54,7 @@ fn new(ctx: &mut Ctx, args: &ActionArgs) -> R {
 fn close(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let last = {
         let w = ctx.win().ok_or_else(|| no_pane("tab.close"))?;
-        let i = index_of(w, args).ok_or_else(|| bad("tab.close", "tab", "esa pestaña no existe"))?;
+        let i = index_of(w, args).ok_or_else(|| bad("tab.close", "tab", "that tab does not exist"))?;
         if w.tabs.len() == 1 { None } else { Some(i) }
     };
     let Some(i) = last else {
@@ -123,7 +122,7 @@ fn goto_ok(q: &Query) -> bool {
 
 fn goto(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let w = ctx.win_mut().ok_or_else(|| no_pane("tab.goto"))?;
-    let i = goto_index(w, args).ok_or_else(|| bad("tab.goto", "n", "no hay esa pestaña"))?;
+    let i = goto_index(w, args).ok_or_else(|| bad("tab.goto", "n", "no such tab"))?;
     w.active_tab = i;
     Ok(())
 }
@@ -139,7 +138,7 @@ fn right_ok(q: &Query) -> bool {
 /// Mueve la pestaña una posición. Si era la activa, la activa sigue siendo la misma.
 fn shift(ctx: &mut Ctx, args: &ActionArgs, delta: isize, id: &'static str) -> R {
     let w = ctx.win_mut().ok_or_else(|| no_pane(id))?;
-    let i = index_of(w, args).ok_or_else(|| bad(id, "tab", "esa pestaña no existe"))?;
+    let i = index_of(w, args).ok_or_else(|| bad(id, "tab", "that tab does not exist"))?;
     let Some(j) = i.checked_add_signed(delta).filter(|j| *j < w.tabs.len()) else { return Ok(()) };
     let active = w.tabs[w.active_tab.min(w.tabs.len() - 1)].id;
     w.tabs.swap(i, j);
@@ -169,8 +168,8 @@ fn move_to_ok(q: &Query) -> bool {
 /// pestaña (RFC 0009).
 fn move_to(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let w = ctx.win_mut().ok_or_else(|| no_pane("tab.move_to"))?;
-    let i = index_of(w, args).ok_or_else(|| bad("tab.move_to", "tab", "esa pestaña no existe"))?;
-    let to = move_target(w, args).ok_or_else(|| bad("tab.move_to", "to", "falta la posición (≥ 0)"))?;
+    let i = index_of(w, args).ok_or_else(|| bad("tab.move_to", "tab", "that tab does not exist"))?;
+    let to = move_target(w, args).ok_or_else(|| bad("tab.move_to", "to", "missing position (≥ 0)"))?;
     let active = w.tabs[w.active_tab.min(w.tabs.len() - 1)].id;
     let t = w.tabs.remove(i);
     w.tabs.insert(to, t);
@@ -213,13 +212,14 @@ fn to_pane(ctx: &mut Ctx, args: &ActionArgs) -> R {
     // Un panel de relleno para sacar el par sin clonar listados.
     let hueco = make_pane(ctx.state, Location::Trash, None);
     let w = ctx.win_mut().ok_or_else(|| no_pane("tab.to_pane"))?;
-    let t = args.tab().ok_or_else(|| bad("tab.to_pane", "tab", "falta la pestaña"))?;
-    let side = to_pane_side(w, args).ok_or_else(|| bad("tab.to_pane", "pane", "falta el panel o el lado"))?;
+    let t = args.tab().ok_or_else(|| bad("tab.to_pane", "tab", "missing tab"))?;
+    let side = to_pane_side(w, args).ok_or_else(|| bad("tab.to_pane", "pane", "missing pane or side"))?;
     let active = w.tab().id;
     if t == active {
-        return Err(bad("tab.to_pane", "tab", "la pestaña activa ya está a la vista"));
+        return Err(bad("tab.to_pane", "tab", "the active tab is already visible"));
     }
-    let i = w.tabs.iter().position(|x| x.id == t).ok_or_else(|| bad("tab.to_pane", "tab", "esa pestaña no existe"))?;
+    let i =
+        w.tabs.iter().position(|x| x.id == t).ok_or_else(|| bad("tab.to_pane", "tab", "that tab does not exist"))?;
     let moved = match w.tabs.remove(i).panes {
         Panes::Single(p) => p,
         Panes::Split { left, right, focus, .. } => {

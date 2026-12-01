@@ -7,6 +7,7 @@ use mlua::{Lua, Scope, Table, Value};
 use nido_core::action::{ActionArgs, Query};
 use nido_core::entry::{Entry, EntryKind};
 use nido_core::event::PreviewContent;
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::EntryId;
 use nido_core::location::Location;
 use nido_core::state::{JobKind, Pane, State};
@@ -337,9 +338,12 @@ pub fn lua_to_args(v: &Value) -> mlua::Result<ActionArgs> {
         Value::Table(t) if t.raw_len() == 0 => match lua_to_toml(v) {
             Some(toml::Value::Table(tab)) => Ok(ActionArgs(tab)),
             Some(_) => Ok(ActionArgs::new()),
-            None => Err(mlua::Error::runtime(format!("los argumentos tienen más de {MAX_NODES} valores"))),
+            None => Err(mlua::Error::runtime(fill(
+                tr("the arguments have more than {n} values"),
+                &[("n", &MAX_NODES.to_string())],
+            ))),
         },
-        _ => Err(mlua::Error::runtime("los argumentos deben ser una tabla con claves de texto")),
+        _ => Err(mlua::Error::runtime(tr("the arguments must be a table with string keys"))),
     }
 }
 
@@ -353,7 +357,7 @@ pub fn preview_from_lua(v: &Value) -> Result<Option<PreviewContent>, String> {
             return Ok(Some(PreviewContent::Text { text: Arc::from(s.to_string_lossy()), language: None }));
         }
         Value::Table(t) => t,
-        _ => return Err("un preview debe devolver una tabla, un texto o nil".into()),
+        _ => return Err(tr("a preview must return a table, a string or nil").into()),
     };
     let kind: Option<String> = t.get("kind").map_err(|e| e.to_string())?;
     let text = || -> Result<String, String> {
@@ -371,7 +375,7 @@ pub fn preview_from_lua(v: &Value) -> Result<Option<PreviewContent>, String> {
             let p: Option<mlua::LuaString> = t.get("path").map_err(|e| e.to_string())?;
             match p {
                 Some(p) => PreviewContent::ImagePath(lua_path(&p)),
-                None => return Err("preview de imagen sin `path`".into()),
+                None => return Err(tr("image preview without `path`").into()),
             }
         }
         Some("pending") => PreviewContent::Pending,
@@ -393,8 +397,8 @@ pub fn preview_from_lua(v: &Value) -> Result<Option<PreviewContent>, String> {
             }
             PreviewContent::Table { rows: out }
         }
-        Some(k) => return Err(format!("tipo de preview desconocido: {k:?}")),
-        None => return Err("al preview le falta `kind`".into()),
+        Some(k) => return Err(fill(tr("unknown preview kind: {k}"), &[("k", &format!("{k:?}"))])),
+        None => return Err(tr("the preview is missing `kind`").into()),
     }))
 }
 

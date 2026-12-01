@@ -106,13 +106,13 @@ fn sandbox_os_execute_io_popen_y_require_c_fallan_y_desactivan() {
         let info = h.info(name);
         assert!(!info.enabled, "{name} debería quedar desactivado");
         let err = info.error.expect("con el error");
-        assert!(err.starts_with("al cargar:"), "{name}: {err}");
+        assert!(err.starts_with("while loading:"), "{name}: {err}");
     }
-    assert!(h.info("reqc").error.unwrap().contains("módulo no encontrado: socket.core"));
+    assert!(h.info("reqc").error.unwrap().contains("module not found: socket.core"));
     assert!(h.info("bueno").enabled);
     assert!(!marca.exists(), "ningún proceso se lanzó");
     let n = h.notices();
-    assert_eq!(n.iter().filter(|(l, t)| *l == NoticeLevel::Warning && t.contains("desactivado")).count(), 4, "{n:?}");
+    assert_eq!(n.iter().filter(|(l, t)| *l == NoticeLevel::Warning && t.contains("disabled")).count(), 4, "{n:?}");
     assert!(n.iter().any(|(_, t)| t == "cargué"));
 }
 
@@ -172,12 +172,9 @@ fn timeout_corta_un_while_true_y_desactiva_sin_panico() {
     assert!(dt >= Duration::from_millis(100) && dt < Duration::from_millis(300), "{dt:?}");
     let info = h.info("colgado");
     assert!(!info.enabled);
-    assert!(info.error.as_deref().unwrap().contains("pasó el límite de 100 ms"), "{info:?}");
+    assert!(info.error.as_deref().unwrap().contains("exceeded the limit of 100 ms"), "{info:?}");
     let n = h.notices();
-    assert!(
-        n.iter().any(|(l, t)| *l == NoticeLevel::Warning && t.starts_with("Plugin «colgado» desactivado")),
-        "{n:?}"
-    );
+    assert!(n.iter().any(|(l, t)| *l == NoticeLevel::Warning && t.starts_with("Plugin “colgado” disabled")), "{n:?}");
 
     // Ya desactivado: no corre nada más de ese plugin.
     let t0 = Instant::now();
@@ -271,9 +268,9 @@ fn un_error_en_una_accion_desactiva_el_plugin_y_la_app_sigue() {
     let h = load(tmp.path(), 200);
     let mut st = state_with(tmp.path(), vec![], &[]);
     let e = h.dispatch(&mut st, "plugin:p.falla", ActionArgs::new()).unwrap_err();
-    assert!(e.to_string().contains("acción plugin:p.falla"), "{e}");
+    assert!(e.to_string().contains("action plugin:p.falla"), "{e}");
     assert!(!h.info("p").enabled);
-    assert!(h.notices().iter().any(|(_, t)| t.contains("Plugin «p» desactivado")));
+    assert!(h.notices().iter().any(|(_, t)| t.contains("Plugin “p” disabled")));
 }
 
 #[test]
@@ -292,7 +289,7 @@ fn carpeta_que_no_existe_y_deshabilitados() {
     assert_eq!(infos.len(), 2, "{infos:?}");
     let ap = h.info("apagado");
     assert!(!ap.enabled && ap.error.is_none());
-    assert!(h.info("nido").error.unwrap().contains("reservado"));
+    assert!(h.info("nido").error.unwrap().contains("reserved"));
 }
 
 // ---------------------------------------------------------------- nido.run
@@ -648,7 +645,7 @@ fn registrar_fuera_de_la_carga_falla() {
     h.host.emit(&HostEvent::Startup, &st);
     let info = h.info("t");
     assert!(!info.enabled);
-    assert!(info.error.unwrap().contains("solo se puede llamar mientras carga"));
+    assert!(info.error.unwrap().contains("can only be called while init.lua is loading"));
 }
 
 #[test]
@@ -659,7 +656,7 @@ fn limite_de_memoria_por_plugin() {
     let h = load(tmp.path(), 2000);
     let info = h.info("gloton");
     assert!(!info.enabled);
-    assert!(info.error.as_deref().unwrap().contains("memoria"), "{info:?}");
+    assert!(info.error.as_deref().unwrap().contains("memory"), "{info:?}");
     assert!(h.info("sano").enabled);
 }
 

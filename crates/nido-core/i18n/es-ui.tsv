@@ -1,0 +1,242 @@
+Copying	Copiando
+Moving	Moviendo
+Creating links	Creando enlaces
+Moving to Trash	Moviendo a la papelera
+Restoring	Restaurando
+Deleting	Borrando
+Emptying Trash	Vaciando la papelera
+Renaming	Renombrando
+Creating folder	Creando carpeta
+Creating file	Creando archivo
+Extracting	Extrayendo
+Compressing	Comprimiendo
+Changing permissions	Cambiando permisos
+Hiding	Ocultando
+Downloading	Descargando
+Saving	Guardando
+Undoing	Deshaciendo
+{done} of {total}	{done} de {total}
+Waiting for your answer	Esperando tu respuesta
+Calculating…	Calculando…
+{time} left	faltan {time}
+… and 1 more job	… y 1 trabajo más
+… and {n} more jobs	… y {n} trabajos más
+Kind	Tipo
+Size	Tamaño
+Resolution	Resolución
+Modified	Modificado
+Link to	Enlace a
+Permissions	Permisos
+Location	Ubicación
+Selection	Selección
+{n} items · {size}	{n} elementos · {size}
+(empty file)	(archivo vacío)
+Empty folder	Carpeta vacía
+First {n} items	Primeros {n} elementos
+1 item	1 elemento
+{n} items	{n} elementos
+Nothing selected	Nada seleccionado
+No preview	Sin vista previa
+Loading…	Cargando…
+Favorites	Favoritos
+Locations	Ubicaciones
+Network	Red
+System	Sistema
+Connect to server…	Conectar a un servidor…
+Folder	Carpeta
+Broken link	Enlace roto
+Link to folder	Enlace a carpeta
+Special	Especial
+File	Archivo
+Text	Texto
+PDF document	Documento PDF
+ZIP archive	Archivo ZIP
+TAR archive	Archivo TAR
+GZIP archive	Archivo GZIP
+7z archive	Archivo 7z
+RAR archive	Archivo RAR
+Executable	Ejecutable
+Shell script	Script de shell
+Binary	Binario
+HTML page	Página HTML
+Rust source code	Código Rust
+Word document	Documento de Word
+Excel spreadsheet	Hoja de cálculo de Excel
+PowerPoint presentation	Presentación de PowerPoint
+ODF document	Documento ODF
+ODF spreadsheet	Hoja de cálculo ODF
+ODF presentation	Presentación ODF
+Link	Enlace
+{sub} image	Imagen {sub}
+{sub} video	Vídeo {sub}
+{sub} audio	Audio {sub}
+{sub} text	Texto {sub}
+{sub} font	Fuente {sub}
+Image	Imagen
+Video	Vídeo
+Audio	Audio
+Font	Fuente
+Shift+	Mayús+
+Enter	Intro
+Enter (num)	Intro (num)
+Backspace	Retroceso
+Del	Supr
+End	Fin
+PgUp	RePág
+PgDn	AvPág
+Space	Espacio
+Menu	Menú
+PrtSc	ImprPant
+Name	Nombre
+Folder not found	Carpeta no encontrada
+You don't have permission to open this folder	No tienes permiso para abrir esta carpeta
+Not a folder	No es una carpeta
+Couldn't open the folder	No se pudo abrir la carpeta
+Nothing matches the filter	Nada coincide con el filtro
+The name can't be empty	El nombre no puede estar vacío
+The name can't be . or ..	El nombre no puede ser . ni ..
+The name can't contain /	El nombre no puede contener /
+The name is too long (255 bytes maximum)	El nombre es demasiado largo (máximo 255 bytes)
+{stem} (copy){ext}	{stem} (copia){ext}
+Trash	Papelera
+Device {id}	Dispositivo {id}
+Search “{query}” in {dir}	Buscar «{query}» en {dir}
+“{query}” in {dir}	«{query}» en {dir}
+path bar · W2-5	barra de ruta · W2-5
+tabs · W3-3	pestañas · W3-3
+sidebar · W3-2	barra lateral · W3-2
+list view (W2-2) / grid (W2-3)	vista de lista (W2-2) / cuadrícula (W2-3)
+preview · W3-8	vista previa · W3-8
+Places	Lugares
+list	lista
+grid	cuadrícula
+loading…	cargando…
+{n} entries	{n} entradas
+empty folder	carpeta vacía
+{n} selected	{n} seleccionados
+{size} free	{size} libres
+1 job	1 trabajo
+{n} jobs	{n} trabajos
+1 job running	1 trabajo en curso
+{n} jobs running	{n} trabajos en curso
+Home	Carpeta personal
+Search “{query}”	Buscar «{query}»
+Device	Dispositivo
+Search	Buscar
+Dropped image	Imagen soltada
+Rename folder	Renombrar carpeta
+Rename	Renombrar
+A name that starts with a dot is hidden	Un nombre que empieza con punto queda oculto
+Cancel	Cancelar
+The starting number isn't valid	El número inicial no es válido
+Rename multiple	Renombrar varios
+New name	Nombre nuevo
+vacation	vacaciones
+Start counting at	Empezar a contar en
+New folder	Carpeta nueva
+New file.txt	Archivo nuevo.txt
+New file	Archivo nuevo
+Create	Crear
+Source	Origen
+Destination	Destino
+The folder already exists	La carpeta ya existe
+The file already exists	El archivo ya existe
+Or save with another name	O guardar con otro nombre
+Apply to all conflicts in this job	Aplicar a todos los conflictos de este trabajo
+That's the name that already exists	Ese es el nombre que ya existe
+Replace	Reemplazar
+Skip	Saltar
+Keep both	Mantener ambos
+Merge	Fusionar
+Cancel job	Cancelar trabajo
+Delete permanently	Borrar para siempre
+Delete	Borrar
+Move to Trash	Mover a la papelera
+Empty Trash	Vaciar la papelera
+Everything in the Trash will be deleted permanently. This can't be undone.	Todo lo que hay en la papelera se borrará para siempre. No se puede deshacer.
+Points to	Apunta a
+Unknown	Desconocido
+Original location	Estaba en
+Deleted	Borrado
+Items	Elementos
+Total size	Tamaño total
+Open with…	Abrir con…
+Close	Cerrar
+default	predeterminada
+Open with	Abrir con
+Looking for applications…	Buscando aplicaciones…
+No applications for this type	No hay aplicaciones para este tipo
+Always use it for this file type	Usarla siempre para este tipo de archivo
+Open	Abrir
+Connect to server	Conectar a un servidor
+Type the address of the share.	Escribe la dirección del recurso.
+Address	Dirección
+smb://server/share	smb://servidor/recurso
+Examples: smb://server/share · sftp://user@host/path · ftp://server · dav://server/path	Ejemplos: smb://servidor/recurso · sftp://usuario@equipo/ruta · ftp://servidor · dav://servidor/ruta
+It must look like scheme://server/path	Debe tener la forma esquema://servidor/ruta
+Connect	Conectar
+Rename place	Cambiar nombre del lugar
+Rename server	Cambiar nombre del servidor
+Empty: goes back to the usual name	Vacío: vuelve al nombre de siempre
+Change	Cambiar
+Drive password	Contraseña del disco
+The drive is encrypted. Type the password to unlock it.	El disco está cifrado. Escribe la contraseña para desbloquearlo.
+Password	Contraseña
+Unlock	Desbloquear
+Encrypted vault	Bóveda cifrada
+New encrypted vault	Bóveda cifrada nueva
+What you keep inside is encrypted. If you forget the password, there's no way to recover it.	Lo que guardes adentro queda cifrado. Si olvidas la contraseña, no hay forma de recuperarlo.
+Creating the vault…	Creando la bóveda…
+Vault	Bóveda
+Repeat the password	Repetir la contraseña
+At least 8 characters	Al menos 8 caracteres
+The passwords don't match	Las contraseñas no coinciden
+Error	Error
+OK	Aceptar
+archive	archivo
+Compress	Comprimir
+Format	Formato
+Don't know where to create the archive	No se sabe dónde crear el archivo
+Drop here	Soltar aquí
+Move	Mover
+Copy	Copiar
+Create link	Enlazar
+Navigate	Navegar
+Files	Archivos
+View	Vista
+Tabs	Pestañas
+Panes	Paneles
+Window	Ventana
+Devices	Dispositivos
+Other	Otros
+Command palette	Paleta de comandos
+Type what you want to do…	Escribe lo que quieres hacer…
+No action matches	Ninguna acción coincide
+Run	Ejecutar
+Keyboard shortcuts	Atajos de teclado
+… and {n} more	… y {n} más
+New name for “{name}”	Nuevo nombre para «{name}»
+“{name}” already exists in this folder	Ya existe «{name}» en esta carpeta
+Rename {items}	Renombrar {items}
+“{name}” would be repeated	«{name}» quedaría repetido
+They're numbered automatically and keep their extension. # marks where the number goes (## = 01). Advanced: {name} {ext} {n}	Se numeran solos y conservan su extensión. # marca dónde va el número (## = 01). Avanzado: {name} {ext} {n}
+“{name}” already exists at the destination.	«{name}» ya existe en el destino.
+“{name}” already exists at the destination	Ya existe «{name}» en el destino
+Delete {items} permanently? This can't be undone.	¿Borrar {items} para siempre? No se puede deshacer.
+Move {items} to the Trash?	¿Mover {items} a la papelera?
+“{name}” already exists. Do you want to replace it?	«{name}» ya existe. ¿Quieres reemplazarlo?
+{files} files, {dirs} folders	{files} archivos, {dirs} carpetas
+{name} properties	Propiedades de {name}
+Choose what to open {items} with	Elige con qué abrir {items}
+“{name}” is encrypted. Type the password to unlock it.	«{name}» está cifrado. Escribe la contraseña para desbloquearlo.
+“{name}” is an encrypted vault. Type the password to open it.	«{name}» está cifrada. Escribe la contraseña para abrirla.
+Compress {items} into an archive	Comprimir {items} en un archivo
+“{name}” will be created	Se creará «{name}»
+What to do with {items} in “{dest}”?	¿Qué hacer con {items} en «{dest}»?
+Plugin {name}	Plugin {name}
+no Wayland compositor: {e}	no hay compositor Wayland: {e}
+couldn't read the Wayland registry: {e}	no se pudo leer el registro de Wayland: {e}
+couldn't register Wayland in the event loop: {e}	no se pudo registrar Wayland en el bucle: {e}
+couldn't register the internal channel: {e}	no se pudo registrar el canal interno: {e}
+couldn't register the internal wakeup: {e}	no se pudo registrar el aviso interno: {e}
+the compositor lacks {what}: {e}	falta {what}: {e}

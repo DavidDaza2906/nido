@@ -12,6 +12,7 @@ use crate::pipe;
 use crate::uri::{self, Payload};
 use crate::{Paint, Presented};
 use nido_core::geom::{Point, Rect, Size};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{SurfaceId, WindowId};
 use nido_core::image::SharedImage;
 use nido_core::input::{Button, DndAction, Mods, PointerKind, UiEvent};
@@ -407,9 +408,14 @@ impl WlState {
         qh: QueueHandle<WlState>,
         tx: calloop::channel::Sender<Internal>,
     ) -> Result<Self, String> {
-        let compositor = CompositorState::bind(&globals, &qh).map_err(|e| format!("falta wl_compositor: {e}"))?;
-        let xdg = XdgShell::bind(&globals, &qh).map_err(|e| format!("falta xdg_wm_base: {e}"))?;
-        let shm = Shm::bind(&globals, &qh).map_err(|e| format!("falta wl_shm: {e}"))?;
+        let compositor = CompositorState::bind(&globals, &qh).map_err(|e| {
+            fill(tr("the compositor lacks {what}: {e}"), &[("what", "wl_compositor"), ("e", &e.to_string())])
+        })?;
+        let xdg = XdgShell::bind(&globals, &qh).map_err(|e| {
+            fill(tr("the compositor lacks {what}: {e}"), &[("what", "xdg_wm_base"), ("e", &e.to_string())])
+        })?;
+        let shm = Shm::bind(&globals, &qh)
+            .map_err(|e| fill(tr("the compositor lacks {what}: {e}"), &[("what", "wl_shm"), ("e", &e.to_string())]))?;
         let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, Ud).ok();
         // Sin viewporter la escala fraccional no sirve (no hay cómo decir el tamaño lógico).
         let frac_mgr =

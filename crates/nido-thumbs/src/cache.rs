@@ -8,6 +8,7 @@
 use crate::png;
 use image::RgbaImage;
 use md5::{Digest, Md5};
+use nido_core::i18n::tr;
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -215,7 +216,7 @@ pub fn crear_dir(d: &Path) -> std::io::Result<()> {
 /// Escribe `bytes` en `destino` de forma atómica (temporal en el mismo directorio + rename),
 /// con permisos 0600 como pide la spec.
 pub fn escribir_atomico(destino: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = destino.parent().ok_or_else(|| std::io::Error::other("sin directorio"))?;
+    let dir = destino.parent().ok_or_else(|| std::io::Error::other(tr("no directory")))?;
     crear_dir(dir)?;
     let tmp = dir.join(format!(".nido-{}-{}.tmp", std::process::id(), CONTADOR.fetch_add(1, Ordering::Relaxed)));
     let r = (|| {

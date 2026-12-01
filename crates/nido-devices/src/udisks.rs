@@ -12,6 +12,7 @@ use crate::model::{
 };
 use nido_core::DeviceId;
 use nido_core::event::{Event, EventSink, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,10 +46,10 @@ fn is_authorization_or_busy(code: &str) -> bool {
 fn friendly(code: &str, text: &str) -> String {
     match code {
         "NotAuthorized" | "NotAuthorizedCanObtain" | "NotAuthorizedDismissed" => {
-            "no tienes autorización (polkit) para esta operación".to_owned()
+            tr("you are not authorized (polkit) for this operation").to_owned()
         }
-        "DeviceBusy" => "el dispositivo está en uso; cierra lo que lo use y reintenta".to_owned(),
-        "Cancelled" => "operación cancelada".to_owned(),
+        "DeviceBusy" => tr("the device is busy; close whatever is using it and try again").to_owned(),
+        "Cancelled" => tr("operation cancelled").to_owned(),
         _ => text.to_owned(),
     }
 }
@@ -102,7 +103,7 @@ impl Shared {
         let mut fs = fs_block(&managed, path);
         if is_encrypted(&managed, path) && fs.is_none() {
             let Some(pass) = passphrase else {
-                return self.mount_failed(out, id, "el disco está cifrado: hace falta la contraseña".into(), true);
+                return self.mount_failed(out, id, tr("the drive is encrypted: a password is needed").into(), true);
             };
             let res = zbus::block_on(async {
                 let m = call(&conn, SERVICE, path, ENCRYPTED, "Unlock", &(pass, Opts::new())).await?;
@@ -115,13 +116,13 @@ impl Shared {
                     // Cualquier otro fallo al desbloquear es, en la práctica, contraseña
                     // incorrecta (udisks2 responde `Failed: …Operation not permitted`).
                     let wrong = !is_authorization_or_busy(&code);
-                    let err = if wrong { "contraseña incorrecta".to_owned() } else { friendly(&code, &text) };
+                    let err = if wrong { tr("wrong password").to_owned() } else { friendly(&code, &text) };
                     return self.mount_failed(out, id, err, wrong);
                 }
             }
         }
         let Some(fs) = fs else {
-            return self.mount_failed(out, id, "no tiene un sistema de archivos".into(), false);
+            return self.mount_failed(out, id, tr("it has no file system").into(), false);
         };
 
         let res = zbus::block_on(async {
@@ -188,7 +189,8 @@ impl Shared {
         let label = self.label_of(id);
         let fail = |e: String| {
             out.send(Event::Notice {
-                level: NoticeLevel::Error, text: format!("No se pudo desmontar «{label}»: {e}")
+                level: NoticeLevel::Error,
+                text: fill(tr("Could not unmount “{label}”: {e}"), &[("label", &label), ("e", &e.to_string())]),
             })
         };
         let (managed, conn) = match (self.fetch_managed(), self.system.get()) {
@@ -200,7 +202,7 @@ impl Shared {
         if let Some(fs) = fs_block(&managed, path)
             && mount_of(&managed, &fs).is_some_and(|m| is_critical_mount(&m))
         {
-            return fail("es un montaje del sistema".into());
+            return fail(tr("it is a system mount").into());
         }
         if let Some(fs) = fs_block(&managed, path)
             && mount_of(&managed, &fs).is_some()
@@ -220,24 +222,27 @@ impl Shared {
     pub(crate) fn udisks_eject(&self, out: &EventSink, id: DeviceId, path: &str) {
         let label = self.label_of(id);
         let fail = |e: String| {
-            out.send(Event::Notice { level: NoticeLevel::Error, text: format!("No se pudo expulsar «{label}»: {e}") })
+            out.send(Event::Notice {
+                level: NoticeLevel::Error,
+                text: fill(tr("Could not eject “{label}”: {e}"), &[("label", &label), ("e", &e.to_string())]),
+            })
         };
         let (managed, conn) = match (self.fetch_managed(), self.system.get()) {
             (Ok(m), Ok(c)) => (m, c),
             (Err(e), _) | (_, Err(e)) => return fail(e),
         };
         let Some(drive) = drive_of(&managed, path) else {
-            return fail("no es una unidad que se pueda expulsar".into());
+            return fail(tr("this drive cannot be ejected").into());
         };
         // Lo mismo que `can_eject`, con datos frescos: un disco interno no se expulsa (y no se
         // desmontan sus particiones del sistema).
         let props = managed.iter().find(|(p, _)| p.as_str() == drive).and_then(|(_, i)| i.get(model::DRIVE));
         if !props.is_some_and(drive_can_eject) {
-            return fail("la unidad no es extraíble".into());
+            return fail(tr("the drive is not removable").into());
         }
         let blocks = blocks_of_drive(&managed, &drive);
         if blocks.iter().any(|b| mount_of(&managed, b).is_some_and(|m| is_critical_mount(&m))) {
-            return fail("la unidad tiene montajes del sistema".into());
+            return fail(tr("the drive has system mounts").into());
         }
         // 1. Desmontar todo lo montado de esa unidad (los bloques en claro primero).
         for b in &blocks {
@@ -264,15 +269,16 @@ impl Shared {
         } else if can_power_off {
             "PowerOff"
         } else {
-            return fail("la unidad no admite expulsión".into());
+            return fail(tr("the drive does not support ejecting").into());
         };
         let res = zbus::block_on(async {
             call(&conn, SERVICE, &drive, model::DRIVE, member, &(Opts::new(),)).await.map(|_| ())
         });
         match res {
-            Ok(()) => {
-                out.send(Event::Notice { level: NoticeLevel::Info, text: format!("«{label}» ya se puede retirar") })
-            }
+            Ok(()) => out.send(Event::Notice {
+                level: NoticeLevel::Info,
+                text: fill(tr("“{label}” can now be safely removed"), &[("label", &label)]),
+            }),
             Err(e) => {
                 let (c, t) = describe(&e);
                 fail(friendly(&c, &t));
@@ -330,7 +336,7 @@ pub(crate) fn watch(shared: Arc<Shared>, out: EventSink) {
     let conn = match shared.system.get() {
         Ok(c) => c,
         Err(e) => {
-            shared.unavailable(&out, "udisks", &format!("udisks2 no está disponible: {e}"));
+            shared.unavailable(&out, "udisks", &fill(tr("udisks2 is not available: {e}"), &[("e", &e.to_string())]));
             shared.publish(&out, true);
             return;
         }
@@ -346,12 +352,12 @@ pub(crate) fn watch(shared: Arc<Shared>, out: EventSink) {
     let mut stream = match zbus::block_on(signals(&conn, rule)) {
         Ok(s) => s,
         Err(e) => {
-            shared.unavailable(&out, "udisks", &format!("no se pudo vigilar udisks2: {e}"));
+            shared.unavailable(&out, "udisks", &fill(tr("could not watch udisks2: {e}"), &[("e", &e.to_string())]));
             return;
         }
     };
     if let Err(e) = shared.refresh_udisks(&out, true) {
-        shared.unavailable(&out, "udisks", &format!("udisks2 no está disponible: {e}"));
+        shared.unavailable(&out, "udisks", &fill(tr("udisks2 is not available: {e}"), &[("e", &e.to_string())]));
         shared.publish(&out, true);
     }
     // Un `block_on` por mensaje: las relecturas hacen su propio `block_on` y no se pueden anidar.

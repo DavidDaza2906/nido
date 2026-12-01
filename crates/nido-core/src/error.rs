@@ -5,25 +5,25 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 pub enum FsError {
-    #[error("no existe: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("does not exist: {path}"), &[("path", &.0.display().to_string())]))]
     NotFound(PathBuf),
-    #[error("permiso denegado: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("permission denied: {path}"), &[("path", &.0.display().to_string())]))]
     PermissionDenied(PathBuf),
-    #[error("ya existe: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("already exists: {path}"), &[("path", &.0.display().to_string())]))]
     AlreadyExists(PathBuf),
-    #[error("no hay espacio en el destino")]
+    #[error("{}", crate::i18n::tr("no space left at the destination"))]
     NoSpace,
-    #[error("sistema de archivos de solo lectura")]
+    #[error("{}", crate::i18n::tr("read-only file system"))]
     ReadOnly,
-    #[error("no es una carpeta: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("not a folder: {path}"), &[("path", &.0.display().to_string())]))]
     NotADirectory(PathBuf),
-    #[error("no se puede mover una carpeta dentro de sí misma")]
+    #[error("{}", crate::i18n::tr("cannot move a folder into itself"))]
     IntoItself,
-    #[error("nombre no válido: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("invalid name: {name}"), &[("name", &.0)]))]
     InvalidName(String),
-    #[error("cancelado")]
+    #[error("{}", crate::i18n::tr("cancelled"))]
     Cancelled,
-    #[error("el dispositivo no responde")]
+    #[error("{}", crate::i18n::tr("the device is not responding"))]
     Timeout,
     #[error("{0}")]
     Other(String),

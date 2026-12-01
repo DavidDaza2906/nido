@@ -1,6 +1,7 @@
 //! Conexiones D-Bus. zbus 6 es asíncrono; aquí se usa solo desde hilos propios con
 //! `zbus::block_on` (sin tokio y sin tocar el hilo de la interfaz).
 
+use nido_core::i18n::{fill, tr};
 use std::pin::Pin;
 use std::sync::Mutex;
 use zbus::connection::Builder;
@@ -45,12 +46,12 @@ impl Bus {
             return Ok(c.clone());
         }
         let c = match &self.spec {
-            BusSpec::Disabled => return Err("bus desactivado".into()),
+            BusSpec::Disabled => return Err(tr("bus disabled").into()),
             BusSpec::Default if self.system => zbus::block_on(Connection::system()),
             BusSpec::Default => zbus::block_on(Connection::session()),
             BusSpec::Address(a) => zbus::block_on(async { Builder::address(a.as_str()).build().await }),
         }
-        .map_err(|e| format!("no se pudo conectar al bus D-Bus: {e}"))?;
+        .map_err(|e| fill(tr("could not connect to D-Bus: {e}"), &[("e", &e.to_string())]))?;
         *g = Some(c.clone());
         Ok(c)
     }

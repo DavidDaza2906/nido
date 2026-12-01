@@ -9,13 +9,13 @@ use nido_core::state::{Panes, Side};
 use std::path::PathBuf;
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act_if("pane.focus", "Enfocar el panel", "", focus, focus_ok).hidden_from_palette());
-    r.replace(act("pane.toggle_split", "Vista dividida", "view-split-left-right", toggle_split));
-    r.replace(act_if("pane.focus_other", "Cambiar de panel", "go-next", focus_other, split_ok));
-    r.replace(act_if("pane.copy_to_other", "Copiar al otro panel", "edit-copy", copy_to_other, to_other_ok));
-    r.replace(act_if("pane.move_to_other", "Mover al otro panel", "edit-cut", move_to_other, move_to_other_ok));
-    r.replace(act_if("pane.swap", "Intercambiar los paneles", "view-split-left-right", swap, split_ok));
-    r.replace(act_if("pane.set_ratio", "Proporción de los paneles", "", set_ratio, ratio_ok).hidden_from_palette());
+    r.replace(act_if("pane.focus", "Focus pane", "", focus, focus_ok).hidden_from_palette());
+    r.replace(act("pane.toggle_split", "Split view", "view-split-left-right", toggle_split));
+    r.replace(act_if("pane.focus_other", "Switch pane", "go-next", focus_other, split_ok));
+    r.replace(act_if("pane.copy_to_other", "Copy to other pane", "edit-copy", copy_to_other, to_other_ok));
+    r.replace(act_if("pane.move_to_other", "Move to other pane", "edit-cut", move_to_other, move_to_other_ok));
+    r.replace(act_if("pane.swap", "Swap panes", "view-split-left-right", swap, split_ok));
+    r.replace(act_if("pane.set_ratio", "Pane ratio", "", set_ratio, ratio_ok).hidden_from_palette());
 }
 
 /// La proporción pedida, acotada a 0.1…0.9.
@@ -30,14 +30,14 @@ fn ratio_ok(q: &Query) -> bool {
 /// Fija el ancho de la izquierda en la vista dividida (el separador lo manda al soltarse;
 /// RFC 0009). Así la proporción vive en el estado y sobrevive a recrear la `Ui`.
 fn set_ratio(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let r = ratio_arg(args).ok_or_else(|| bad("pane.set_ratio", "ratio", "falta ratio (0.1…0.9)"))?;
+    let r = ratio_arg(args).ok_or_else(|| bad("pane.set_ratio", "ratio", "missing ratio (0.1…0.9)"))?;
     let w = ctx.win_mut().ok_or_else(|| no_pane("pane.set_ratio"))?;
     match &mut w.tab_mut().panes {
         Panes::Split { ratio, .. } => {
             *ratio = r;
             Ok(())
         }
-        Panes::Single(_) => Err(bad("pane.set_ratio", "ratio", "la pestaña no tiene vista dividida")),
+        Panes::Single(_) => Err(bad("pane.set_ratio", "ratio", "the tab has no split view")),
     }
 }
 
@@ -51,13 +51,13 @@ fn focus_ok(q: &Query) -> bool {
 
 /// Da el foco al panel `pane` (activando la pestaña que lo tiene).
 fn focus(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let id = args.pane().ok_or_else(|| bad("pane.focus", "pane", "falta el panel"))?;
+    let id = args.pane().ok_or_else(|| bad("pane.focus", "pane", "missing pane"))?;
     let w = ctx.win_mut().ok_or_else(|| no_pane("pane.focus"))?;
     let i = w
         .tabs
         .iter()
         .position(|t| t.panes.iter().any(|p| p.id == id))
-        .ok_or_else(|| bad("pane.focus", "pane", "ese panel no está en esta ventana"))?;
+        .ok_or_else(|| bad("pane.focus", "pane", "that pane is not in this window"))?;
     w.active_tab = i;
     w.tabs[i].panes.focus(id);
     Ok(())
@@ -127,7 +127,7 @@ fn move_to_other_ok(q: &Query) -> bool {
 
 fn send(ctx: &mut Ctx, args: &ActionArgs, mv: bool) -> R {
     let id = if mv { "pane.move_to_other" } else { "pane.copy_to_other" };
-    let (paths, dest) = transfer(&ctx.query(args)).ok_or_else(|| bad(id, "pane", "no hay un panel de destino"))?;
+    let (paths, dest) = transfer(&ctx.query(args)).ok_or_else(|| bad(id, "pane", "there is no target pane"))?;
     send_job(ctx, if mv { JobSpec::Move { sources: paths, dest } } else { JobSpec::Copy { sources: paths, dest } });
     Ok(())
 }

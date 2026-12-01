@@ -27,6 +27,7 @@ pub use paths::OpenPaths;
 
 use nido_core::entry::Mime;
 use nido_core::event::{AppInfo, Event, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{AppId, ReplyId};
 use nido_core::{Command, EventSink, Service};
 use std::ffi::OsString;
@@ -68,7 +69,7 @@ impl Worker {
                 while let Ok((cmd, out)) = rx.recv() {
                     let r = catch_unwind(AssertUnwindSafe(|| process(&ctx, cmd, &out)));
                     if r.is_err() {
-                        notice(&out, NoticeLevel::Error, "open: error interno al procesar un comando".into());
+                        notice(&out, NoticeLevel::Error, tr("open: internal error while handling a command").into());
                     }
                 }
             })
@@ -148,7 +149,7 @@ impl Service for OpenService {
             None => false,
         };
         if !sent {
-            notice(out, NoticeLevel::Error, "open: no se pudo atender el comando (hilo caído)".into());
+            notice(out, NoticeLevel::Error, tr("open: could not handle the command (thread down)").into());
         }
     }
 
@@ -224,7 +225,11 @@ fn set_default_app(ctx: &Ctx, mime: &str, app: &AppId, out: &EventSink) {
     let mdb = ctx.mime();
     let adb = AppDb::load(&ctx.paths, mdb);
     let Some(entry) = adb.get(&app.0) else {
-        return notice(out, NoticeLevel::Error, format!("No se encontró la aplicación «{}»", app.0));
+        return notice(
+            out,
+            NoticeLevel::Error,
+            fill(tr("Application “{app}” not found"), &[("app", &app.0.to_string())]),
+        );
     };
     let mime = mdb.canonical(&mime.to_lowercase()).to_string();
     let declares = entry
@@ -232,10 +237,19 @@ fn set_default_app(ctx: &Ctx, mime: &str, app: &AppId, out: &EventSink) {
         .iter()
         .any(|m| mdb.canonical(m) == mime || m.strip_suffix('*').is_some_and(|p| mime.starts_with(p)));
     match apps::set_default_in(&ctx.paths.user_mimeapps(), &mime, entry, declares) {
-        Ok(()) => {
-            notice(out, NoticeLevel::Info, format!("{} es ahora la aplicación predeterminada para {mime}", entry.name))
-        }
-        Err(e) => notice(out, NoticeLevel::Error, format!("No se pudo guardar la aplicación predeterminada: {e}")),
+        Ok(()) => notice(
+            out,
+            NoticeLevel::Info,
+            fill(
+                tr("{app} is now the default application for {mime}"),
+                &[("app", &entry.name.to_string()), ("mime", &mime.to_string())],
+            ),
+        ),
+        Err(e) => notice(
+            out,
+            NoticeLevel::Error,
+            fill(tr("Could not save the default application: {e}"), &[("e", &e.to_string())]),
+        ),
     }
 }
 
@@ -248,7 +262,11 @@ fn open(ctx: &Ctx, paths: &[PathBuf], with: Option<AppId>, token: Option<&str>, 
     if let Some(id) = with {
         match adb.get(&id.0) {
             Some(app) => launch_app(ctx, app, paths, token, out),
-            None => notice(out, NoticeLevel::Error, format!("No se encontró la aplicación «{}»", id.0)),
+            None => notice(
+                out,
+                NoticeLevel::Error,
+                fill(tr("Application “{app}” not found"), &[("app", &id.0.to_string())]),
+            ),
         }
         return;
     }
@@ -257,7 +275,14 @@ fn open(ctx: &Ctx, paths: &[PathBuf], with: Option<AppId>, token: Option<&str>, 
     for p in paths {
         // Se mira el contenido: abrir es el caso en que hay que estar seguro.
         let Some(m) = mdb.mime_for_path(p, true) else {
-            notice(out, NoticeLevel::Error, format!("No se puede abrir {}: no existe o no se puede leer", p.display()));
+            notice(
+                out,
+                NoticeLevel::Error,
+                fill(
+                    tr("Cannot open {path}: it does not exist or cannot be read"),
+                    &[("path", &p.display().to_string())],
+                ),
+            );
             continue;
         };
         match adb.default_for(&m, mdb) {
@@ -265,9 +290,14 @@ fn open(ctx: &Ctx, paths: &[PathBuf], with: Option<AppId>, token: Option<&str>, 
                 Some((_, v)) => v.push(p.clone()),
                 None => groups.push((app, vec![p.clone()])),
             },
-            None => {
-                notice(out, NoticeLevel::Warning, format!("No hay ninguna aplicación para abrir {} ({m})", p.display()))
-            }
+            None => notice(
+                out,
+                NoticeLevel::Warning,
+                fill(
+                    tr("No application can open {path} ({mime})"),
+                    &[("path", &p.display().to_string()), ("mime", &m.to_string())],
+                ),
+            ),
         }
     }
     for (app, files) in groups {
@@ -322,7 +352,11 @@ fn launch_app(ctx: &Ctx, app: &DesktopEntry, files: &[PathBuf], token: Option<&s
         let l = exec::Launch { argv: &argv, cwd: cwd.as_deref(), token, capture: false };
         match exec::launch(&l) {
             Ok(child) => exec::reap(child),
-            Err(e) => notice(out, NoticeLevel::Error, format!("No se pudo lanzar {}: {e}", app.name)),
+            Err(e) => notice(
+                out,
+                NoticeLevel::Error,
+                fill(tr("Could not launch {app}: {e}"), &[("app", &app.name.to_string()), ("e", &e.to_string())]),
+            ),
         }
     }
 }
@@ -332,7 +366,7 @@ fn open_terminal(ctx: &Ctx, dir: &Path, token: Option<&str>, out: &EventSink) {
         return notice(
             out,
             NoticeLevel::Error,
-            format!("No se puede abrir una terminal: {} no es una carpeta", dir.display()),
+            fill(tr("Cannot open a terminal: {path} is not a folder"), &[("path", &dir.display().to_string())]),
         );
     }
     let argv = terminal_argv(&ctx.terminal, dir);
@@ -342,7 +376,10 @@ fn open_terminal(ctx: &Ctx, dir: &Path, token: Option<&str>, out: &EventSink) {
         Err(e) => notice(
             out,
             NoticeLevel::Error,
-            format!("No se pudo abrir la terminal ({}): {e}", exec::display_prog(&argv)),
+            fill(
+                tr("Could not open the terminal ({prog}): {e}"),
+                &[("prog", &exec::display_prog(&argv).to_string()), ("e", &e.to_string())],
+            ),
         ),
     }
 }
@@ -353,13 +390,18 @@ fn spawn(argv: &[String], cwd: Option<&Path>, reply: Option<ReplyId>, token: Opt
         None => notice(out, NoticeLevel::Error, msg),
     };
     if argv.is_empty() {
-        return done_err("spawn: comando vacío".into());
+        return done_err(tr("spawn: empty command").into());
     }
     let argv: Vec<OsString> = argv.iter().map(OsString::from).collect();
     let l = exec::Launch { argv: &argv, cwd, token, capture: reply.is_some() };
     let child = match exec::launch(&l) {
         Ok(c) => c,
-        Err(e) => return done_err(format!("No se pudo ejecutar {}: {e}", exec::display_prog(&argv))),
+        Err(e) => {
+            return done_err(fill(
+                tr("Could not run {prog}: {e}"),
+                &[("prog", &exec::display_prog(&argv).to_string()), ("e", &e.to_string())],
+            ));
+        }
     };
     let Some(reply) = reply else { return exec::reap(child) };
     // La salida se espera en un hilo aparte para no frenar al resto de los comandos.

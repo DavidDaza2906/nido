@@ -667,7 +667,7 @@ fn lista_monta_y_desmonta() {
     let root = by_label(&d, "root").id;
     r.send(Command::Unmount(root));
     let n = r.wait("rechazo de desmontar /", |e| matches!(e, Event::Notice { level: NoticeLevel::Error, .. }));
-    assert!(matches!(n, Event::Notice { text, .. } if text.contains("sistema")));
+    assert!(matches!(n, Event::Notice { text, .. } if text.contains("system")));
     r.send(Command::Eject(root));
     r.wait("rechazo de expulsar /", |e| matches!(e, Event::Notice { level: NoticeLevel::Error, .. }));
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
@@ -740,7 +740,7 @@ fn expulsar_desmonta_y_apaga() {
 
     r.send(Command::Eject(usb.id));
     let n = r.wait("aviso de retirar", |e| matches!(e, Event::Notice { level: NoticeLevel::Info, .. }));
-    assert!(matches!(n, Event::Notice { text, .. } if text.contains("FOTOS") && text.contains("retirar")));
+    assert!(matches!(n, Event::Notice { text, .. } if text.contains("FOTOS") && text.contains("removed")));
     let d = r.devices_where("sin el USB", |d| !d.iter().any(|x| x.label == "FOTOS"));
     assert_eq!(d.len(), 1, "solo queda root: {d:#?}");
     assert_eq!(fake.calls(), ["Mount sdb1", "Unmount sdb1", "PowerOff"]);
@@ -816,7 +816,7 @@ fn gvfs_lista_conecta_y_desmonta() {
     r.send(Command::Connect { url: "sftp://hang/".into() });
     let ev = r.wait("MountFailed", |e| matches!(e, Event::MountFailed { url: Some(u), .. } if u.contains("hang")));
     assert!(t.elapsed() < Duration::from_secs(8));
-    assert!(matches!(&ev, Event::MountFailed { err, .. } if err.contains("tiempo")), "{ev:?}");
+    assert!(matches!(&ev, Event::MountFailed { err, .. } if err.contains("timed out")), "{ev:?}");
 
     // Direcciones peligrosas o mal formadas: ni se ejecuta gio.
     for bad in ["admin:///etc", "file:///etc/passwd", "--help", "smb://a b/c", "nas"] {

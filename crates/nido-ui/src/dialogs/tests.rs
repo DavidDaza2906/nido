@@ -214,7 +214,7 @@ fn rename_no_acepta_nombres_malos_ni_repetidos() {
     for c in ["o", "t", "r", "a", ".", "p", "n", "g"] {
         send(&mut d, &mut kit, typed(c));
     }
-    assert!(d.live_state().error.as_deref().unwrap().contains("Ya existe"));
+    assert!(d.live_state().error.as_deref().unwrap().contains("already exists"));
     assert!(send(&mut d, &mut kit, plain("return")).actions.is_empty());
     send(&mut d, &mut kit, typed("/"));
     assert!(d.live_state().error.as_deref().unwrap().contains('/'));
@@ -241,7 +241,7 @@ fn tab_recorre_campo_y_botones() {
 fn un_clic_en_un_boton_lo_pulsa() {
     let (mut kit, mut d, ..) = rename_dialog(&["foto.png"], "foto.png");
     let b = full(&mut d, &mut kit);
-    // El primer botón es "Renombrar": cerca de la esquina de abajo a la derecha, no la última.
+    // El primer botón es "Rename": cerca de la esquina de abajo a la derecha, no la última.
     let (x, y) = (b.w - 140.0, b.h - 36.0);
     let _ = send(&mut d, &mut kit, moved(x, y, 10));
     let _ = send(&mut d, &mut kit, down(x, y, 20));
@@ -289,21 +289,21 @@ fn rename_many_rechaza_repetidos() {
     for c in "igual{ext}".chars() {
         send(&mut d, &mut kit, typed(&c.to_string()));
     }
-    assert!(d.live_state().error.as_deref().unwrap().contains("repetido"));
+    assert!(d.live_state().error.as_deref().unwrap().contains("repeated"));
     assert!(send(&mut d, &mut kit, plain("return")).actions.is_empty());
 }
 
 #[test]
 fn carpeta_y_archivo_nuevos_buscan_un_nombre_libre() {
-    let (mut kit, pane) = kit_with(&["Carpeta nueva/", "Archivo nuevo.txt"]);
+    let (mut kit, pane) = kit_with(&["New folder/", "New file.txt"]);
     let mut d = dialog_for(&mut kit, &Modal::NewFolder { pane });
-    assert_eq!(d.field_ref(0).unwrap().text(), "Carpeta nueva (2)");
+    assert_eq!(d.field_ref(0).unwrap().text(), "New folder (2)");
     let r = send(&mut d, &mut kit, plain("return"));
     let (id, args) = first_action(&r);
-    assert_eq!((id, args.str("name")), ("ops.mkdir", Some("Carpeta nueva (2)")));
+    assert_eq!((id, args.str("name")), ("ops.mkdir", Some("New folder (2)")));
     let d = dialog_for(&mut kit, &Modal::NewFile { pane });
-    assert_eq!(d.field_ref(0).unwrap().text(), "Archivo nuevo (2).txt");
-    assert_eq!(d.field_ref(0).unwrap().selected_text(), Some("Archivo nuevo (2)"));
+    assert_eq!(d.field_ref(0).unwrap().text(), "New file (2).txt");
+    assert_eq!(d.field_ref(0).unwrap().selected_text(), Some("New file (2)"));
 }
 
 // ---------------------------------------------------------------- conflicto
@@ -322,7 +322,7 @@ fn button_index(d: &Dialog, label: &str) -> usize {
 #[test]
 fn conflicto_responde_cada_opcion() {
     let (mut kit, _) = kit_with(&["foto.png"]);
-    for (label, answer) in [("Reemplazar", "replace"), ("Saltar", "skip"), ("Mantener ambos", "keep_both")] {
+    for (label, answer) in [("Replace", "replace"), ("Skip", "skip"), ("Keep both", "keep_both")] {
         let mut d = conflict_dialog(&mut kit, false);
         let i = button_index(&d, label);
         let r = d.press(i);
@@ -353,13 +353,13 @@ fn conflicto_aplicar_a_todos_viaja_con_la_respuesta() {
     send(&mut d, &mut kit, plain("tab"));
     send(&mut d, &mut kit, plain("space"));
     assert_eq!(d.values().checks, vec![true]);
-    let i = button_index(&d, "Reemplazar");
+    let i = button_index(&d, "Replace");
     let r = d.press(i);
     let args = first_action(&r).1;
     assert_eq!((args.str("answer"), args.bool("all")), (Some("replace"), Some(true)));
     // Desmarcada otra vez.
     send(&mut d, &mut kit, plain("space"));
-    let r = d.press(button_index(&d, "Saltar"));
+    let r = d.press(button_index(&d, "Skip"));
     assert_eq!(first_action(&r).1.bool("all"), Some(false));
 }
 
@@ -368,7 +368,7 @@ fn conflicto_renombrar_usa_el_nombre_del_campo() {
     let (mut kit, _) = kit_with(&["foto.png"]);
     let mut d = conflict_dialog(&mut kit, false);
     assert_eq!(d.field_ref(0).unwrap().text(), "foto (2).png", "sugiere un nombre libre");
-    let r = d.press(button_index(&d, "Renombrar"));
+    let r = d.press(button_index(&d, "Rename"));
     let args = first_action(&r).1;
     assert_eq!((args.str("answer"), args.str("name")), (Some("rename"), Some("foto (2).png")));
     // El mismo nombre que ya existe no vale: el botón queda sin efecto.
@@ -377,16 +377,16 @@ fn conflicto_renombrar_usa_el_nombre_del_campo() {
         send(&mut d, &mut kit, typed(&c.to_string()));
     }
     assert!(d.live_state().error.is_some());
-    assert!(d.press(button_index(&d, "Renombrar")).actions.is_empty());
+    assert!(d.press(button_index(&d, "Rename")).actions.is_empty());
 }
 
 #[test]
 fn conflicto_de_carpetas_ofrece_fusionar_y_escape_cancela() {
     let (mut kit, _) = kit_with(&[]);
     let d = conflict_dialog(&mut kit, false);
-    assert!(!d.button_labels().contains(&"Fusionar"));
+    assert!(!d.button_labels().contains(&"Merge"));
     let mut d = conflict_dialog(&mut kit, true);
-    let r = d.press(button_index(&d, "Fusionar"));
+    let r = d.press(button_index(&d, "Merge"));
     assert_eq!(first_action(&r).1.str("answer"), Some("merge"));
     // Escape es `win.escape`, que responde Cancel al servicio.
     let r = send(&mut d, &mut kit, plain("escape"));
@@ -425,7 +425,7 @@ fn drop_ask_mover_copiar_enlazar_cancelar() {
     let (mut kit, pane) = kit_with(&[]);
     let paths: Vec<PathBuf> = vec!["/x/a".into(), "/x/b".into()];
     let m = Modal::DropAsk { pane, dest: "/p/d".into(), paths: paths.clone() };
-    for (label, action) in [("Mover", "move"), ("Copiar", "copy"), ("Enlazar", "link")] {
+    for (label, action) in [("Move", "move"), ("Copy", "copy"), ("Create link", "link")] {
         let mut d = dialog_for(&mut kit, &m);
         let r = d.press(button_index(&d, label));
         let (id, args) = first_action(&r);
@@ -435,7 +435,7 @@ fn drop_ask_mover_copiar_enlazar_cancelar() {
         assert_eq!(args.paths("paths"), paths);
     }
     let mut d = dialog_for(&mut kit, &m);
-    assert_eq!(d.button_labels(), ["Mover", "Copiar", "Enlazar", "Cancelar"]);
+    assert_eq!(d.button_labels(), ["Move", "Copy", "Create link", "Cancel"]);
     let r = send(&mut d, &mut kit, plain("escape"));
     assert_eq!(first_action(&r).0, "win.escape");
     snapshot(&mut d, &mut kit, "dropask");
@@ -458,7 +458,7 @@ fn comprimir_arma_dest_con_nombre_y_formato() {
     send(&mut d, &mut kit, plain("right"));
     send(&mut d, &mut kit, plain("right"));
     assert_eq!(d.values().choice, 2);
-    assert_eq!(d.live_state().note.as_deref(), Some("Se creará «informe.tar.gz»"));
+    assert_eq!(d.live_state().note.as_deref(), Some("“informe.tar.gz” will be created"));
     let r = send(&mut d, &mut kit, plain("return"));
     assert_eq!(first_action(&r).1.path("dest"), Some("/p/informe.tar.gz".into()));
     // Un nombre que ya existe no se acepta.
@@ -466,7 +466,7 @@ fn comprimir_arma_dest_con_nombre_y_formato() {
     let mut d = dialog_for(&mut kit, &Modal::Compress { pane, paths: vec!["/p/informe.docx".into()] });
     assert!(d.live_state().error.is_none(), "se calcula al medir");
     size_of(&mut d, &mut kit);
-    assert!(d.live_state().error.as_deref().unwrap().contains("Ya existe"));
+    assert!(d.live_state().error.as_deref().unwrap().contains("already exists"));
     assert!(send(&mut d, &mut kit, plain("return")).actions.is_empty());
     snapshot(&mut d, &mut kit, "compress");
 }
@@ -486,7 +486,7 @@ fn conectar_valida_la_direccion() {
     for c in "servidor".chars() {
         send(&mut d, &mut kit, typed(&c.to_string()));
     }
-    assert!(d.live_state().error.as_deref().unwrap().contains("esquema"));
+    assert!(d.live_state().error.as_deref().unwrap().contains("scheme"));
     snapshot(&mut d, &mut kit, "connect");
 }
 
@@ -548,9 +548,9 @@ fn propiedades_de_un_archivo_y_de_una_carpeta() {
     let m = Modal::Properties { paths: vec!["/p/foto.png".into()], reply: ReplyId(1) };
     let mut d = dialog_for(&mut kit, &m);
     size_of(&mut d, &mut kit);
-    assert_eq!(d.button_labels(), ["Abrir con…", "Cerrar"]);
+    assert_eq!(d.button_labels(), ["Open with…", "Close"]);
     snapshot(&mut d, &mut kit, "properties");
-    // Una carpeta: primero "Calculando…", después el tamaño de `Event::DirSize`.
+    // Una carpeta: primero "Calculating…", después el tamaño de `Event::DirSize`.
     let m = Modal::Properties { paths: vec!["/p/docs".into()], reply: ReplyId(2) };
     let mut d = dialog_for(&mut kit, &m);
     size_of(&mut d, &mut kit);
@@ -624,13 +624,13 @@ impl ActionQuery for Acts {
     }
     fn list(&self) -> Vec<ActionInfo> {
         [
-            ("nav.up", "Subir una carpeta"),
-            ("nav.back", "Atrás"),
-            ("ops.copy", "Copiar"),
-            ("ops.rename", "Renombrar"),
-            ("view.toggle_hidden", "Mostrar archivos ocultos"),
-            ("win.help", "Ayuda de atajos"),
-            ("ops.sin_atajo", "Sin atajo"),
+            ("nav.up", "Go up one folder"),
+            ("nav.back", "Back"),
+            ("ops.copy", "Copy"),
+            ("ops.rename", "Rename"),
+            ("view.toggle_hidden", "Show hidden files"),
+            ("win.help", "Help and shortcuts"),
+            ("ops.sin_atajo", "No shortcut"),
         ]
         .map(|(id, title)| ActionInfo { id: ActionId::owned(id), title: title.into(), icon: None, in_palette: true })
         .into()
@@ -671,7 +671,7 @@ fn ayuda_agrupa_los_atajos_del_keymap() {
     let s = d.layout(Constraints::loose(Size::new(900.0, 900.0)), &mut cx);
     assert!(s.h > 200.0 && s.h < 700.0, "la ayuda tiene scroll: {s:?}");
     let blocks = format!("{:?}", d.button_labels());
-    assert!(blocks.contains("Cerrar"));
+    assert!(blocks.contains("Close"));
     let (w, h) = (s.w + 48.0, s.h + 48.0);
     let mut c = Canvas::new(Backend::Vello, (w * 2.0) as u32, (h * 2.0) as u32, 2.0);
     c.begin(&[]);
@@ -709,14 +709,14 @@ fn job(id: u64, kind: JobKind, done: u64, total: Option<u64>, cur: &str, speed: 
 fn textos_del_panel_de_trabajos() {
     let j = job(1, JobKind::Copy, 450, Some(1000), "/a/b.iso", Some(100));
     assert_eq!(fraction(&j), Some(0.45));
-    assert_eq!(title(&j), "Copiando · 3 de 12");
-    assert_eq!(stats(&j), "45 % · 100 B/s · faltan 5 s");
+    assert_eq!(title(&j), "Copying · 3 of 12");
+    assert_eq!(stats(&j), "45 % · 100 B/s · 5 s left");
     let mut w = job(2, JobKind::Move, 0, None, "x", None);
     w.total_items = None;
-    assert_eq!(title(&w), "Moviendo");
-    assert_eq!(stats(&w), "Calculando…");
+    assert_eq!(title(&w), "Moving");
+    assert_eq!(stats(&w), "Calculating…");
     w.waiting = true;
-    assert_eq!(stats(&w), "Esperando tu respuesta");
+    assert_eq!(stats(&w), "Waiting for your answer");
 }
 
 #[test]
@@ -845,7 +845,7 @@ fn paleta_filtra_y_ejecuta() {
         d.event(&typed(c), b, &mut cx);
     }
     d.refresh(&cx);
-    // Solo "Renombrar"; Intro lo ejecuta después de cerrar la paleta.
+    // Solo "Rename"; Intro lo ejecuta después de cerrar la paleta.
     let r = d.event(&plain("return"), b, &mut cx);
     assert_eq!(r.actions.len(), 2, "{:?}", r.actions);
     assert_eq!(r.actions[0].0.as_str(), "win.escape");
@@ -901,7 +901,7 @@ fn boveda_nueva_pide_nombre_y_dos_contrasenas_iguales() {
     let r = send(&mut d, &mut kit, plain("return"));
     let (id, args) = first_action(&r);
     assert_eq!(id, "vault.create");
-    assert_eq!(args.str("name"), Some("Bóveda"));
+    assert_eq!(args.str("name"), Some("Vault"));
     assert_eq!(args.str("passphrase"), Some("clave-larga"));
 
     let m = Modal::VaultPassword {

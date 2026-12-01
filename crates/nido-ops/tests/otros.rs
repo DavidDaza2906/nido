@@ -51,7 +51,7 @@ fn renombrar_y_deshacer() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(label, "Deshacer: renombrar «nuevo.txt»");
+    assert_eq!(label, "Undo rename “nuevo.txt”");
     h.undo(job);
     assert_eq!(tree(d.path()), ["viejo.txt"]);
 }

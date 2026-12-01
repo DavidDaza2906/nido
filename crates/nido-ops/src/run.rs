@@ -9,6 +9,7 @@ use crate::names;
 use crate::{Ctl, OpsConfig, Work};
 use nido_core::command::{ConflictAnswer, JobSpec};
 use nido_core::event::{Conflict, Event, JobResult};
+use nido_core::i18n::{fill, tr};
 use nido_core::state::JobView;
 use nido_core::{Entry, EntryId, EntryKind, EventSink, FsError};
 use std::collections::HashSet;
@@ -216,7 +217,7 @@ impl<'a> Run<'a> {
             JobSpec::Download { url, dest } => self.download(&url, &dest),
             JobSpec::WriteData { bytes, name, dest } => self.write_data(&bytes, &name, &dest),
             JobSpec::Trash { .. } | JobSpec::Restore { .. } | JobSpec::DeleteFromTrash { .. } | JobSpec::EmptyTrash => {
-                Err(other(Path::new(""), "la papelera la atiende nido-trash"))
+                Err(other(Path::new(""), tr("the trash is handled by nido-trash")))
             }
         }
     }
@@ -516,7 +517,10 @@ impl<'a> Run<'a> {
             self.add_item();
             Ok(())
         } else {
-            Err(other(src, format!("{}: no se copian sockets, FIFOs ni dispositivos", src.display())))
+            Err(other(
+                src,
+                fill(tr("{path}: sockets, FIFOs and devices are not copied"), &[("path", &src.display().to_string())]),
+            ))
         }
     }
 
@@ -836,7 +840,10 @@ impl<'a> Run<'a> {
                 match self.remove_created(&p, m.is_dir()) {
                     Ok(()) => {}
                     Err(e) if m.is_dir() && e.raw_os_error() == Some(libc::ENOTEMPTY) => {
-                        return Err(other(&p, format!("{}: tiene archivos nuevos, se deja", p.display())));
+                        return Err(other(
+                            &p,
+                            fill(tr("{path}: it has new files, left in place"), &[("path", &p.display().to_string())]),
+                        ));
                     }
                     Err(e) => return Err(io_fail(&e, &p)),
                 }
@@ -1066,10 +1073,9 @@ impl<'a> Run<'a> {
                     match moved {
                         Ok(free) => self.failed.push((
                             orig.clone(),
-                            FsError::Other(format!(
-                                "{}: su nombre ya estaba ocupado, quedó como {}",
-                                orig.display(),
-                                free.display()
+                            FsError::Other(fill(
+                                tr("{path}: its name was already taken, it was kept as {new}"),
+                                &[("path", &orig.display().to_string()), ("new", &free.display().to_string())],
                             )),
                         )),
                         Err(e) => {
@@ -1140,7 +1146,10 @@ impl<'a> Run<'a> {
             Some(t) => {
                 let tm = fs::metadata(t).map_err(|e| io_fail(&e, t))?;
                 if !tm.is_file() {
-                    return Err(other(t, format!("{}: la plantilla no es un archivo", t.display())));
+                    return Err(other(
+                        t,
+                        fill(tr("{path}: the template is not a file"), &[("path", &t.display().to_string())]),
+                    ));
                 }
                 if fs::symlink_metadata(path).is_ok() {
                     return Err(Fail::Err(path.into(), FsError::AlreadyExists(path.into())));
@@ -1346,7 +1355,7 @@ pub(crate) fn pin_dir(p: &Path) -> io::Result<Pinned> {
         .open(p)?;
     let root = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
     if !root.exists() {
-        return Err(io::Error::other("sin /proc: no se puede recorrer la carpeta con seguridad"));
+        return Err(io::Error::other(tr("no /proc: the folder cannot be walked safely")));
     }
     Ok(Pinned { _dir: dir, root })
 }
@@ -1357,7 +1366,7 @@ fn chmod_nofollow(p: &Path, seen: &Metadata, mode: u32) -> io::Result<()> {
     let f = OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)?;
     let now = f.metadata()?;
     if now.file_type().is_symlink() || now.ino() != seen.ino() || now.dev() != seen.dev() {
-        return Err(io::Error::other("cambió mientras se trabajaba: no se tocan sus permisos"));
+        return Err(io::Error::other(tr("it changed while being worked on: its permissions are left alone")));
     }
     fs::set_permissions(format!("/proc/self/fd/{}", f.as_raw_fd()), Permissions::from_mode(mode))
 }
@@ -1371,7 +1380,7 @@ pub(crate) fn open_regular(p: &Path) -> io::Result<File> {
     let f =
         OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)?;
     if !f.metadata()?.is_file() {
-        return Err(io::Error::other("no es un archivo regular (FIFO, socket o dispositivo)"));
+        return Err(io::Error::other(tr("not a regular file (FIFO, socket or device)")));
     }
     Ok(f)
 }

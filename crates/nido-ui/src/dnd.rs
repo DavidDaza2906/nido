@@ -19,6 +19,7 @@ use nido_core::action::{ActionArgs, ActionId};
 use nido_core::command::JobSpec;
 use nido_core::config::DragDefault;
 use nido_core::config::General;
+use nido_core::i18n::tr;
 use nido_core::ids::{EntryId, PaneId, WindowId};
 use nido_core::input::{DndAction, HitTarget, Mods};
 use nido_core::location::Location;
@@ -272,7 +273,7 @@ pub fn data_name(mime: &str) -> String {
         s if !s.is_empty() && s.len() <= 8 && s.chars().all(|c| c.is_ascii_alphanumeric()) => s,
         _ => "bin",
     };
-    format!("Imagen soltada.{ext}")
+    format!("{}.{ext}", tr("Dropped image"))
 }
 
 fn action_name(a: DndAction) -> &'static str {
@@ -630,7 +631,7 @@ mod tests {
         let bytes: Arc<[u8]> = Arc::from(&b"\x89PNG"[..]);
         let data = ("image/png".to_string(), bytes.clone());
         let plan = plan_drop(&t, &[], &[], Some(&data), DndAction::Copy).unwrap();
-        assert_eq!(plan.jobs, vec![JobSpec::WriteData { bytes, name: "Imagen soltada.png".into(), dest: p("/p") }]);
+        assert_eq!(plan.jobs, vec![JobSpec::WriteData { bytes, name: "Dropped image.png".into(), dest: p("/p") }]);
         // Con archivos o URLs, los datos sobran.
         let plan = plan_drop(&t, &[p("/q/x")], &[], Some(&data), DndAction::Copy).unwrap();
         assert!(plan.jobs.is_empty() && plan.actions.len() == 1);
@@ -639,9 +640,9 @@ mod tests {
         let vacio = ("image/png".to_string(), Arc::<[u8]>::from(&b""[..]));
         assert_eq!(plan_drop(&t, &[], &[], Some(&vacio), DndAction::Copy), Err(Reject::Empty));
         // Nombres según el MIME.
-        assert_eq!(data_name("image/jpeg"), "Imagen soltada.jpg");
-        assert_eq!(data_name("image/svg+xml"), "Imagen soltada.svg");
-        assert_eq!(data_name("image/../../x"), "Imagen soltada.bin");
-        assert_eq!(data_name("raro"), "Imagen soltada.bin");
+        assert_eq!(data_name("image/jpeg"), "Dropped image.jpg");
+        assert_eq!(data_name("image/svg+xml"), "Dropped image.svg");
+        assert_eq!(data_name("image/../../x"), "Dropped image.bin");
+        assert_eq!(data_name("raro"), "Dropped image.bin");
     }
 }

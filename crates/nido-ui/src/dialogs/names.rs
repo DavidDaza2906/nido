@@ -1,6 +1,8 @@
 //! Utilidades de nombres para los diálogos: dónde termina el nombre y empieza la extensión,
 //! nombres válidos y libres, y el patrón de "renombrar varios".
 
+use nido_core::i18n::{fill, tr};
+
 /// Extensiones de compresión que, detrás de `.tar`, cuentan como una sola (`copia.tar.gz`).
 const COMPRESSED: [&str; 7] = ["gz", "xz", "bz2", "zst", "lz", "lz4", "z"];
 
@@ -40,13 +42,13 @@ pub fn stem_len(name: &str, is_dir: bool) -> usize {
 /// Por qué un nombre no se puede usar, si no se puede.
 pub fn name_problem(name: &str) -> Option<&'static str> {
     if name.is_empty() {
-        Some("El nombre no puede estar vacío")
+        Some(tr("The name can't be empty"))
     } else if name == "." || name == ".." {
-        Some("El nombre no puede ser . ni ..")
+        Some(tr("The name can't be . or .."))
     } else if name.contains('/') || name.contains('\0') {
-        Some("El nombre no puede contener /")
+        Some(tr("The name can't contain /"))
     } else if name.len() > 255 {
-        Some("El nombre es demasiado largo (máximo 255 bytes)")
+        Some(tr("The name is too long (255 bytes maximum)"))
     } else {
         None
     }
@@ -63,7 +65,7 @@ pub fn unique_name(base: &str, is_dir: bool, taken: impl Fn(&str) -> bool) -> St
     (2..10_000)
         .map(|n| format!("{stem} ({n}){ext}"))
         .find(|c| !taken(c))
-        .unwrap_or_else(|| format!("{stem} (copia){ext}"))
+        .unwrap_or_else(|| fill(tr("{stem} (copy){ext}"), &[("stem", stem), ("ext", ext)]))
 }
 
 /// Aplica el patrón de "renombrar varios" a un nombre.
@@ -150,5 +152,5 @@ pub fn simple_pattern(p: &str) -> String {
 
 /// `1 elemento` / `3 elementos`.
 pub fn count_label(n: usize) -> String {
-    if n == 1 { "1 elemento".into() } else { format!("{n} elementos") }
+    if n == 1 { tr("1 item").into() } else { fill(tr("{n} items"), &[("n", &n.to_string())]) }
 }

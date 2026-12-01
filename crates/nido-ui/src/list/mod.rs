@@ -24,6 +24,7 @@ use crate::{Constraints, Cx, PlatformRequest, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId};
 use nido_core::entry::{Entry, EntryKind};
 use nido_core::geom::{Point, Rect, Size};
+use nido_core::i18n::tr;
 use nido_core::ids::{ColumnId, EntryId, PaneId};
 use nido_core::image::SharedImage;
 use nido_core::input::{Button, HitTarget, Mods, PointerKind, UiEvent};
@@ -83,11 +84,11 @@ impl ColKind {
 
     fn title(self) -> &'static str {
         match self {
-            ColKind::Name => "Nombre",
-            ColKind::Size => "Tamaño",
-            ColKind::Mtime => "Modificado",
-            ColKind::Kind => "Tipo",
-            ColKind::Perms => "Permisos",
+            ColKind::Name => tr("Name"),
+            ColKind::Size => tr("Size"),
+            ColKind::Mtime => tr("Modified"),
+            ColKind::Kind => tr("Kind"),
+            ColKind::Perms => tr("Permissions"),
             ColKind::Plugin => "",
         }
     }
@@ -170,15 +171,15 @@ struct OrderKey {
 pub fn status_message(pane: &Pane) -> String {
     use nido_core::error::FsError;
     match &pane.listing.status {
-        ListStatus::Loading => "Cargando…".to_string(),
-        ListStatus::Error(FsError::NotFound(p)) => format!("Carpeta no encontrada\n{}", p.display()),
+        ListStatus::Loading => tr("Loading…").to_string(),
+        ListStatus::Error(FsError::NotFound(p)) => format!("{}\n{}", tr("Folder not found"), p.display()),
         ListStatus::Error(FsError::PermissionDenied(p)) => {
-            format!("No tienes permiso para abrir esta carpeta\n{}", p.display())
+            format!("{}\n{}", tr("You don't have permission to open this folder"), p.display())
         }
-        ListStatus::Error(FsError::NotADirectory(p)) => format!("No es una carpeta\n{}", p.display()),
-        ListStatus::Error(e) => format!("No se pudo abrir la carpeta\n{e}"),
-        ListStatus::Ready if pane.listing.entries.is_empty() => "Carpeta vacía".to_string(),
-        ListStatus::Ready => "Nada coincide con el filtro".to_string(),
+        ListStatus::Error(FsError::NotADirectory(p)) => format!("{}\n{}", tr("Not a folder"), p.display()),
+        ListStatus::Error(e) => format!("{}\n{e}", tr("Couldn't open the folder")),
+        ListStatus::Ready if pane.listing.entries.is_empty() => tr("Empty folder").to_string(),
+        ListStatus::Ready => tr("Nothing matches the filter").to_string(),
     }
 }
 

@@ -9,11 +9,9 @@ use nido_core::state::{ListStatus, Modal, PickMode, PickResult};
 use std::path::PathBuf;
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act_if("pick.accept", "Aceptar", "dialog-ok", accept, open_ok));
-    r.replace(act_if("pick.cancel", "Cancelar", "dialog-cancel", cancel, open_ok));
-    r.replace(
-        act_if("pick.filter", "Cambiar el filtro de tipos", "view-filter", filter, filter_ok).hidden_from_palette(),
-    );
+    r.replace(act_if("pick.accept", "OK", "dialog-ok", accept, open_ok));
+    r.replace(act_if("pick.cancel", "Cancel", "dialog-cancel", cancel, open_ok));
+    r.replace(act_if("pick.filter", "Change file type filter", "view-filter", filter, filter_ok).hidden_from_palette());
 }
 
 /// Esta ventana es un diálogo de archivos que todavía espera una respuesta.
@@ -53,11 +51,9 @@ enum Plan {
 pub(crate) fn accept(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let (mode, multiple, filter, suggested) = {
         let w = ctx.win().ok_or_else(|| no_pane("pick.accept"))?;
-        let pk = w
-            .pick
-            .as_ref()
-            .filter(|p| p.done.is_none())
-            .ok_or_else(|| nido_core::ActionError::Failed("esta ventana no es un diálogo de archivos".into()))?;
+        let pk = w.pick.as_ref().filter(|p| p.done.is_none()).ok_or_else(|| {
+            nido_core::ActionError::Failed(nido_core::i18n::tr("this window is not a file dialog").into())
+        })?;
         (pk.mode, pk.multiple, pk.current_filter, pk.name.clone())
     };
     let confirmed = args.bool("confirmed").unwrap_or(false);
@@ -102,7 +98,7 @@ pub(crate) fn accept(ctx: &mut Ctx, args: &ActionArgs) -> R {
                 // Lo escrito manda: si aquí no hay carpeta local donde ponerlo, no se cae al
                 // archivo del cursor (se guardaría encima de otro).
                 if typed.is_some() && typed_path.is_none() {
-                    return Err(bad("pick.accept", "name", "aquí no se puede guardar"));
+                    return Err(bad("pick.accept", "name", "cannot save here"));
                 }
                 // Solo se sabe si existe cuando está en la carpeta del panel y el listado ya
                 // terminó; si no se sabe, se pregunta igual (mejor una pregunta de más que
@@ -122,7 +118,7 @@ pub(crate) fn accept(ctx: &mut Ctx, args: &ActionArgs) -> R {
                     },
                 };
                 match target {
-                    None => return Err(bad("pick.accept", "name", "falta el nombre del archivo")),
+                    None => return Err(bad("pick.accept", "name", "missing file name")),
                     Some(path) if is_dir(&path) => Plan::Enter(path),
                     Some(path) if !confirmed && (exists(&path) || !known(&path)) => Plan::Overwrite(path),
                     Some(path) => Plan::Accept(vec![path]),
@@ -181,11 +177,11 @@ fn filter(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let i = args
         .int("index")
         .and_then(|i| usize::try_from(i).ok())
-        .ok_or_else(|| bad("pick.filter", "index", "falta el índice"))?;
+        .ok_or_else(|| bad("pick.filter", "index", "missing index"))?;
     let w = ctx.win_mut().ok_or_else(|| no_pane("pick.filter"))?;
-    let pk = w.pick.as_mut().ok_or_else(|| bad("pick.filter", "index", "esta ventana no es un diálogo de archivos"))?;
+    let pk = w.pick.as_mut().ok_or_else(|| bad("pick.filter", "index", "this window is not a file dialog"))?;
     let globs =
-        pk.filters.get(i).map(|(_, g)| g.clone()).ok_or_else(|| bad("pick.filter", "index", "no hay ese filtro"))?;
+        pk.filters.get(i).map(|(_, g)| g.clone()).ok_or_else(|| bad("pick.filter", "index", "no such filter"))?;
     pk.current_filter = i;
     for t in &mut w.tabs {
         for p in t.panes.iter_mut() {
@@ -208,7 +204,7 @@ mod tests {
             mode,
             multiple,
             title: "t".into(),
-            accept: "Abrir".into(),
+            accept: "Open".into(),
             filters: vec![
                 ("Imágenes".into(), vec!["*.png".into(), "image/*".into()]),
                 ("Todo".into(), vec!["*".into()]),

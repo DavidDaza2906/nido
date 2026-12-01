@@ -192,13 +192,13 @@ fn path_from_value(v: &toml::Value) -> Option<PathBuf> {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ActionError {
-    #[error("acción desconocida: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("unknown action: {id}"), &[("id", &.0.to_string())]))]
     Unknown(ActionId),
-    #[error("acción no disponible ahora: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("action not available right now: {id}"), &[("id", &.0.to_string())]))]
     Disabled(ActionId),
-    #[error("argumento {arg} no válido para {action}: {why}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("invalid argument {arg} for {action}: {why}"), &[("arg", arg), ("action", &.action.to_string()), ("why", why)]))]
     BadArgs { action: ActionId, arg: String, why: String },
-    #[error("ya hay una acción registrada con el id {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("an action with id {id} is already registered"), &[("id", &.0.to_string())]))]
     Duplicate(ActionId),
     #[error("{0}")]
     Failed(String),
@@ -579,7 +579,7 @@ mod tests {
     fn registrar_y_despachar() {
         let mut r = Registry::new();
         r.register(FnAction::new("view.toggle_hidden", "Mostrar ocultos", |ctx, args| {
-            let p = ctx.target_pane_mut(args).ok_or(ActionError::Failed("sin panel".into()))?;
+            let p = ctx.target_pane_mut(args).ok_or(ActionError::Failed(crate::i18n::tr("no pane").into()))?;
             p.filter.show_hidden = !p.filter.show_hidden;
             Ok(())
         }))

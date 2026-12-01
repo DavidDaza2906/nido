@@ -42,6 +42,7 @@ pub use click::{ClickCounter, DOUBLE_CLICK_DIST, DOUBLE_CLICK_MS};
 use calloop::timer::{TimeoutAction, Timer};
 use calloop_wayland_source::WaylandSource;
 use nido_core::geom::{Rect, Size};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{SurfaceId, WindowId};
 use nido_core::image::SharedImage;
 use nido_core::input::{DndAction, UiEvent};
@@ -197,9 +198,10 @@ impl Platform {
         handle: &calloop_handle::LoopHandle<'static, D>,
         on_event: impl FnMut(WlEvent, &mut D) + 'static,
     ) -> Result<Platform, String> {
-        let conn = Connection::connect_to_env().map_err(|e| format!("no hay compositor Wayland: {e}"))?;
+        let conn = Connection::connect_to_env()
+            .map_err(|e| fill(tr("no Wayland compositor: {e}"), &[("e", &e.to_string())]))?;
         let (globals, mut queue) = registry_queue_init::<WlState>(&conn)
-            .map_err(|e| format!("no se pudo leer el registro de Wayland: {e}"))?;
+            .map_err(|e| fill(tr("couldn't read the Wayland registry: {e}"), &[("e", &e.to_string())]))?;
         let qh = queue.handle();
         let (tx, rx) = calloop::channel::channel::<Internal>();
         let mut state = WlState::new(conn.clone(), globals, qh, tx)?;
@@ -229,7 +231,9 @@ impl Platform {
                 drain(&st1, &sink1, d);
                 Ok(r.unwrap_or(0))
             })
-            .map_err(|e| format!("no se pudo registrar Wayland en el bucle: {}", e.error))?;
+            .map_err(|e| {
+                fill(tr("couldn't register Wayland in the event loop: {e}"), &[("e", &e.error.to_string())])
+            })?;
         source_token.set(Some(t));
         tokens.push(t);
 
@@ -241,14 +245,14 @@ impl Platform {
                     drain(&st2, &sink2, d);
                 }
             })
-            .map_err(|e| format!("no se pudo registrar el canal interno: {}", e.error))?;
+            .map_err(|e| fill(tr("couldn't register the internal channel: {e}"), &[("e", &e.error.to_string())]))?;
         tokens.push(t);
 
         let (ping, ping_src) = calloop::ping::make_ping().map_err(|e| format!("calloop ping: {e}"))?;
         let (st3, sink3) = (st.clone(), sink);
         let t = handle
             .insert_source(ping_src, move |_, _, d| drain(&st3, &sink3, d))
-            .map_err(|e| format!("no se pudo registrar el aviso interno: {}", e.error))?;
+            .map_err(|e| fill(tr("couldn't register the internal wakeup: {e}"), &[("e", &e.error.to_string())]))?;
         tokens.push(t);
 
         Ok(Platform { st, ping, lp: lp_dyn, tokens })

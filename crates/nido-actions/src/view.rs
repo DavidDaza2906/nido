@@ -11,26 +11,25 @@ use nido_core::state::{GRID_ICON_MAX, GRID_ICON_MIN, ViewMode};
 const ZOOM_MAX: u8 = 4;
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act("view.grid", "Vista de iconos", "view-list-icons", grid));
-    r.replace(act("view.list", "Vista de lista", "view-list-details", list));
-    r.replace(act("view.toggle_mode", "Cambiar entre iconos y lista", "view-list-icons", toggle_mode));
-    r.replace(act_if("view.zoom_in", "Acercar", "zoom-in", zoom_in, zoom_in_ok));
-    r.replace(act_if("view.zoom_out", "Alejar", "zoom-out", zoom_out, zoom_out_ok));
-    r.replace(act_if("view.zoom_reset", "Zoom normal", "zoom-original", zoom_reset, grid_ok));
-    r.replace(act_if("view.set_icon_size", "Tamaño de los iconos", "", set_icon_size, grid_ok).hidden_from_palette());
-    r.replace(act("view.toggle_hidden", "Mostrar archivos ocultos", "view-hidden", toggle_hidden));
-    r.replace(act_if("view.sort", "Ordenar por…", "view-sort", sort, sort_ok).hidden_from_palette());
-    r.replace(act("view.sort_desc", "Orden descendente", "view-sort-descending", sort_desc));
-    r.replace(act("view.toggle_folders_first", "Carpetas primero", "folder", folders_first));
-    r.replace(act("view.toggle_sidebar", "Barra lateral", "view-sidetree", toggle_sidebar));
-    r.replace(act("view.toggle_preview", "Panel de vista previa", "view-preview", toggle_preview));
-    r.replace(act("view.filter", "Filtrar por nombre", "view-filter", filter).hidden_from_palette());
-    r.replace(act("view.folder_color", "Color de las carpetas", "", folder_color).hidden_from_palette());
-    r.replace(act("view.scroll", "Desplazar", "", scroll).hidden_from_palette());
-    r.replace(act("view.column_width", "Ancho de columna", "", column_width).hidden_from_palette());
+    r.replace(act("view.grid", "Icon view", "view-list-icons", grid));
+    r.replace(act("view.list", "List view", "view-list-details", list));
+    r.replace(act("view.toggle_mode", "Switch between icons and list", "view-list-icons", toggle_mode));
+    r.replace(act_if("view.zoom_in", "Zoom in", "zoom-in", zoom_in, zoom_in_ok));
+    r.replace(act_if("view.zoom_out", "Zoom out", "zoom-out", zoom_out, zoom_out_ok));
+    r.replace(act_if("view.zoom_reset", "Reset zoom", "zoom-original", zoom_reset, grid_ok));
+    r.replace(act_if("view.set_icon_size", "Icon size", "", set_icon_size, grid_ok).hidden_from_palette());
+    r.replace(act("view.toggle_hidden", "Show hidden files", "view-hidden", toggle_hidden));
+    r.replace(act_if("view.sort", "Sort by…", "view-sort", sort, sort_ok).hidden_from_palette());
+    r.replace(act("view.sort_desc", "Descending order", "view-sort-descending", sort_desc));
+    r.replace(act("view.toggle_folders_first", "Folders first", "folder", folders_first));
+    r.replace(act("view.toggle_sidebar", "Sidebar", "view-sidetree", toggle_sidebar));
+    r.replace(act("view.toggle_preview", "Preview pane", "view-preview", toggle_preview));
+    r.replace(act("view.filter", "Filter by name", "view-filter", filter).hidden_from_palette());
+    r.replace(act("view.folder_color", "Folder color", "", folder_color).hidden_from_palette());
+    r.replace(act("view.scroll", "Scroll", "", scroll).hidden_from_palette());
+    r.replace(act("view.column_width", "Column width", "", column_width).hidden_from_palette());
     r.replace(
-        act_if("view.toggle_column", "Mostrar u ocultar la columna", "", toggle_column, toggle_column_ok)
-            .hidden_from_palette(),
+        act_if("view.toggle_column", "Show or hide column", "", toggle_column, toggle_column_ok).hidden_from_palette(),
     );
 }
 
@@ -135,7 +134,7 @@ fn set_icon_size(ctx: &mut Ctx, args: &ActionArgs) -> R {
         .float("size")
         .or_else(|| args.int("size").map(|i| i as f64))
         .filter(|s| s.is_finite())
-        .ok_or_else(|| bad("view.set_icon_size", "size", "falta el tamaño"))? as f32;
+        .ok_or_else(|| bad("view.set_icon_size", "size", "missing size"))? as f32;
     let level = args.int("zoom").and_then(|z| u8::try_from(z).ok());
     set_zoom(ctx, args, "view.set_icon_size", |z, _| (level.unwrap_or(z), Some(size)))
 }
@@ -180,7 +179,7 @@ fn sort_ok(q: &Query) -> bool {
 /// Si ya se ordenaba por esa clave invierte el sentido (clic en el encabezado de la columna);
 /// `desc` lo fija explícitamente.
 fn sort(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let k = sort_arg(args).ok_or_else(|| bad("view.sort", "key", "falta la clave (o es la de permisos)"))?;
+    let k = sort_arg(args).ok_or_else(|| bad("view.sort", "key", "missing key (or it is the permissions one)"))?;
     let key = parse_key(k);
     let p = pane(ctx, args, "view.sort")?;
     p.sort.desc = match args.bool("desc") {
@@ -222,20 +221,20 @@ fn folder_color(ctx: &mut Ctx, args: &ActionArgs) -> R {
         || c == "accent"
         || (c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit()));
     if !ok {
-        return Err(bad("view.folder_color", "color", "debe ser \"#rrggbb\", \"accent\" o vacío"));
+        return Err(bad("view.folder_color", "color", "must be \"#rrggbb\", \"accent\" or empty"));
     }
     ctx.state.folder_color = (!c.is_empty()).then(|| c.to_string());
     Ok(())
 }
 
 fn filter(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let text = args.str("text").ok_or_else(|| bad("view.filter", "text", "falta el texto"))?.to_string();
+    let text = args.str("text").ok_or_else(|| bad("view.filter", "text", "missing text"))?.to_string();
     pane(ctx, args, "view.filter")?.filter.pattern = text;
     Ok(())
 }
 
 fn scroll(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let dy = args.float("dy").filter(|d| d.is_finite()).ok_or_else(|| bad("view.scroll", "dy", "falta dy"))? as f32;
+    let dy = args.float("dy").filter(|d| d.is_finite()).ok_or_else(|| bad("view.scroll", "dy", "missing dy"))? as f32;
     let p = pane(ctx, args, "view.scroll")?;
     p.scroll = (p.scroll + dy).max(0.0);
     Ok(())
@@ -244,19 +243,19 @@ fn scroll(ctx: &mut Ctx, args: &ActionArgs) -> R {
 /// Cambia el ancho de una columna de la vista de lista del panel (RFC 0002). `width = 0`
 /// la deja flexible. Persistirla en `layout.toml` es cosa del binario.
 fn column_width(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let col = args.str("column").ok_or_else(|| bad("view.column_width", "column", "falta column"))?.to_string();
+    let col = args.str("column").ok_or_else(|| bad("view.column_width", "column", "missing column"))?.to_string();
     let width = args
         .float("width")
         .filter(|w| w.is_finite() && *w >= 0.0)
-        .ok_or_else(|| bad("view.column_width", "width", "falta width (≥ 0)"))? as f32;
+        .ok_or_else(|| bad("view.column_width", "width", "missing width (≥ 0)"))? as f32;
     let p = pane(ctx, args, "view.column_width")?;
     let ViewMode::List { columns } = &mut p.view else {
-        return Err(bad("view.column_width", "pane", "el panel no está en modo lista"));
+        return Err(bad("view.column_width", "pane", "the pane is not in list mode"));
     };
     let c = columns
         .iter_mut()
         .find(|c| c.id.0 == col)
-        .ok_or_else(|| bad("view.column_width", "column", "esa columna no está en la vista"))?;
+        .ok_or_else(|| bad("view.column_width", "column", "that column is not in the view"))?;
     c.width = width;
     Ok(())
 }
@@ -285,17 +284,17 @@ fn toggle_column_ok(q: &Query) -> bool {
 /// Agrega o quita una columna de la vista de lista del panel (RFC 0010). «Nombre» no se quita.
 /// Al agregarla queda en el orden de `layout.list_columns` (las desconocidas, al final).
 fn toggle_column(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let col = args.str("column").ok_or_else(|| bad("view.toggle_column", "column", "falta column"))?.to_string();
+    let col = args.str("column").ok_or_else(|| bad("view.toggle_column", "column", "missing column"))?.to_string();
     if col == "name" {
-        return Err(bad("view.toggle_column", "column", "la columna de nombre no se quita"));
+        return Err(bad("view.toggle_column", "column", "the name column cannot be removed"));
     }
     if !known_column(&col) {
-        return Err(bad("view.toggle_column", "column", "columna desconocida"));
+        return Err(bad("view.toggle_column", "column", "unknown column"));
     }
     let layout = ctx.state.layout.list_columns.clone();
     let p = pane(ctx, args, "view.toggle_column")?;
     let ViewMode::List { columns } = &mut p.view else {
-        return Err(bad("view.toggle_column", "pane", "el panel no está en modo lista"));
+        return Err(bad("view.toggle_column", "pane", "the pane is not in list mode"));
     };
     if let Some(i) = columns.iter().position(|c| c.id.0 == col) {
         columns.remove(i);

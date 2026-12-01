@@ -67,7 +67,7 @@ fn preview_md_solo_para_markdown_y_corta_lo_grande() {
     let c = h.host.preview(ReplyId(3), &md, "Text/Markdown", 400, 300);
     let dt = t0.elapsed();
     let Some(PreviewContent::Text { text, .. }) = c else { panic!("{c:?}") };
-    assert!(text.ends_with("(se muestran los primeros 64 KiB)"));
+    assert!(text.ends_with("(showing the first 64 KiB)"));
     assert!(text.len() < 70 * 1024);
     eprintln!("preview-md de 64 KiB: {dt:?}");
     assert!(dt < Duration::from_millis(200), "cabe en el límite por llamada: {dt:?}");
@@ -102,7 +102,7 @@ fn fondo_menu_solo_para_imagenes() {
     assert_eq!(items.len(), 1);
     let it = &items[0];
     assert_eq!(it.context, MenuContext::File);
-    assert_eq!(it.item.label.as_deref(), Some("Poner como fondo"));
+    assert_eq!(it.item.label.as_deref(), Some("Set as wallpaper"));
     let when = it.item.when.as_ref().expect("con condición");
     assert_eq!(when.mime, ["image/*"]);
     assert_eq!(when.count.as_deref(), Some("1"));
@@ -113,7 +113,7 @@ fn fondo_menu_solo_para_imagenes() {
 
     // La acción, registrada en el Registry real, con `enabled` según la selección.
     let id = ActionId::new("plugin:fondo.poner");
-    assert_eq!(h.registry.info(&id).map(|i| i.title), Some("Poner como fondo".into()));
+    assert_eq!(h.registry.info(&id).map(|i| i.title), Some("Set as wallpaper".into()));
     let args = ActionArgs::new();
     let st = state_with(tmp.path(), vec![entry(1, &img, Some("image/png")), entry(2, &txt, Some("text/plain"))], &[1]);
     assert!(h.registry.is_enabled(&id, &Query { state: &st, window: window(&st), args: &args }));
@@ -148,14 +148,14 @@ fn fondo_lanza_el_comando_sin_shell_y_avisa_al_terminar() {
     let done = Event::SpawnDone { reply, status: Some(0), stdout: String::new(), stderr: String::new() };
     assert!(h.host.on_event(&done), "el SpawnDone es del host");
     let n = h.notices();
-    assert_eq!(n, [(NoticeLevel::Info, "Fondo cambiado: paisaje con espacios.jpg".to_string())]);
+    assert_eq!(n, [(NoticeLevel::Info, "Wallpaper changed: paisaje con espacios.jpg".to_string())]);
     assert!(!h.host.on_event(&done), "ya se consumió");
 
     // Termina mal.
     h.dispatch(&mut st, "plugin:fondo.poner", ActionArgs::new()).unwrap();
     let Command::Spawn { reply: Some(reply), .. } = h.take_cmds().remove(0) else { panic!() };
     h.host.on_event(&Event::SpawnDone { reply, status: Some(1), stdout: String::new(), stderr: "sin demonio".into() });
-    assert_eq!(h.notices(), [(NoticeLevel::Error, "No se pudo cambiar el fondo: sin demonio".to_string())]);
+    assert_eq!(h.notices(), [(NoticeLevel::Error, "Could not change the wallpaper: sin demonio".to_string())]);
     assert!(h.info("fondo").enabled);
 }
 
@@ -176,7 +176,7 @@ fn lineas_cuenta_y_usa_la_cache() {
 
     let cols = h.host.columns();
     let col = cols.iter().find(|c| c.id.0 == "plugin:lineas.lineas").expect("columna registrada");
-    assert_eq!(col.title, "Líneas");
+    assert_eq!(col.title, "Lines");
     assert_eq!(col.width, 70.0);
     let id = ColumnId("plugin:lineas.lineas".into());
 

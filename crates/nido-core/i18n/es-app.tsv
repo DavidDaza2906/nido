@@ -1,0 +1,235 @@
+# nido (crates/nido, nido-actions, nido-config, defaults): inglés<TAB>español
+Open with default application	Abrir con la aplicación predeterminada
+Open with other application…	Abrir con otra aplicación…
+Open terminal here	Abrir una terminal aquí
+Properties	Propiedades
+Select all	Seleccionar todo
+Select none	Quitar la selección
+Invert selection	Invertir la selección
+Toggle selection	Alternar selección
+Select up to here	Seleccionar hasta aquí
+Select rectangle	Seleccionar rectángulo
+Next	Siguiente
+Previous	Anterior
+Left	Izquierda
+Right	Derecha
+Page down	Página abajo
+Page up	Página arriba
+First	Primero
+Last	Último
+Extend selection down	Extender selección abajo
+Extend selection up	Extender selección arriba
+Jump by name	Saltar por nombre
+Change file type filter	Cambiar el filtro de tipos
+Mount	Montar
+Unmount	Desmontar
+Eject	Expulsar
+Up one folder	Subir una carpeta
+Back	Atrás
+Forward	Adelante
+Go to…	Ir a…
+Open in new tab	Abrir en pestaña nueva
+Open in new window	Abrir en ventana nueva
+Refresh	Actualizar
+Edit path	Editar la ruta
+Go to place	Ir a un lugar
+Collapse or expand section	Plegar o desplegar la sección
+Move place	Mover el lugar
+Hide place	Ocultar el lugar
+Show hidden places	Mostrar lugares ocultos
+Set name	Poner nombre
+New encrypted vault…	Bóveda cifrada nueva…
+Create vault	Crear la bóveda
+Open vault	Abrir la bóveda
+Close vault	Cerrar la bóveda
+Icon view	Vista de iconos
+List view	Vista de lista
+Switch between icons and list	Cambiar entre iconos y lista
+Zoom in	Acercar
+Zoom out	Alejar
+Reset zoom	Zoom normal
+Icon size	Tamaño de los iconos
+Show hidden files	Mostrar archivos ocultos
+Sort by…	Ordenar por…
+Descending order	Orden descendente
+Folders first	Carpetas primero
+Sidebar	Barra lateral
+Preview pane	Panel de vista previa
+Filter by name	Filtrar por nombre
+Folder color	Color de las carpetas
+Scroll	Desplazar
+Column width	Ancho de columna
+Show or hide column	Mostrar u ocultar la columna
+New tab	Pestaña nueva
+Close tab	Cerrar la pestaña
+Next tab	Pestaña siguiente
+Previous tab	Pestaña anterior
+Reopen closed tab	Reabrir la pestaña cerrada
+Go to tab…	Ir a la pestaña…
+Move tab left	Mover la pestaña a la izquierda
+Move tab right	Mover la pestaña a la derecha
+Move tab to position	Mover la pestaña a una posición
+Move tab to pane	Llevar la pestaña a un panel
+Cut	Cortar
+Paste	Pegar
+Paste as link	Pegar como enlace
+Copy path	Copiar la ruta
+Hide	Ocultar
+Unhide	Dejar de ocultar
+Duplicate	Duplicar
+Undo	Deshacer
+Extract here	Extraer aquí
+Restore	Restaurar
+Answer conflict	Responder al conflicto
+New window	Ventana nueva
+Close window	Cerrar la ventana
+Context menu	Menú contextual
+Close / cancel	Cerrar / cancelar
+Reload configuration	Recargar la configuración
+Help and shortcuts	Ayuda y atajos
+Focus pane	Enfocar el panel
+Split view	Vista dividida
+Switch pane	Cambiar de panel
+Copy to other pane	Copiar al otro panel
+Move to other pane	Mover al otro panel
+Swap panes	Intercambiar los paneles
+Pane ratio	Proporción de los paneles
+there is no local folder here	aquí no hay una carpeta local
+nothing can be created here	aquí no se puede crear nada
+cannot save here	aquí no se puede guardar
+cannot paste here	aquí no se puede pegar
+cannot drop here	aquí no se puede soltar
+unknown column	columna desconocida
+with `name`, exactly one entry must be given	con `name` hay que indicar una sola entrada
+there must be one name per entry	debe haber un nombre por cada entrada
+must be copy, move, link or ask	debe ser copy, move, link o ask
+must have the form scheme://server/path	debe tener la forma esquema://servidor/ruta
+the pane is not in list mode	el panel no está en modo lista
+that column is not in the view	esa columna no está en la vista
+that entry is not in the listing	esa entrada no está en el listado
+that tab does not exist	esa pestaña no existe
+that place does not exist	ese lugar no existe
+that pane is not in this window	ese panel no está en esta ventana
+that job can no longer be undone	ese trabajo ya no se puede deshacer
+this window is not a file dialog	esta ventana no es un diálogo de archivos
+missing column	falta column
+missing dy	falta dy
+missing device	falta el dispositivo
+missing job id	falta el id del trabajo
+missing index	falta el índice
+missing place or server	falta el lugar o el servidor
+missing name	falta el nombre
+missing file name	falta el nombre del archivo
+missing new name	falta el nombre nuevo
+missing pane	falta el panel
+missing pane or side	falta el panel o el lado
+missing size	falta el tamaño
+missing text	falta el texto
+missing key (or it is the permissions one)	falta la clave (o es la de permisos)
+missing password	falta la contraseña
+missing entry	falta la entrada
+missing tab	falta la pestaña
+missing position (≥ 0)	falta la posición (≥ 0)
+missing path	falta la ruta
+missing ratio (0.1…0.9)	falta ratio (0.1…0.9)
+missing width (≥ 0)	falta width (≥ 0)
+unknown format	formato desconocido
+invalid id	id no válido
+the name column cannot be removed	la columna de nombre no se quita
+the password cannot be empty or contain line breaks	la contraseña no puede estar vacía ni tener saltos de línea
+the active tab is already visible	la pestaña activa ya está a la vista
+the tab has no split view	la pestaña no tiene vista dividida
+the path must be absolute	la ruta debe ser absoluta
+neither a place nor a server	ni un lugar ni un servidor
+no such tab	no hay esa pestaña
+no such filter	no hay ese filtro
+no such place	no hay ese lugar
+there is no target pane	no hay un panel de destino
+unknown where to create the archive	no se sabe dónde crear el archivo
+places, devices or network	places, devices o network
+unknown answer	respuesta desconocida
+search only works inside a local folder	solo se busca dentro de una carpeta local
+restore only works from the Trash	solo se restaura desde la papelera
+a place needs a name	un lugar necesita un nombre
+the name is empty	el nombre está vacío
+the name cannot be . or ..	el nombre no puede ser . ni ..
+the name cannot contain / or NUL	el nombre no puede contener / ni NUL
+the HOME variable is not set	la variable HOME no está definida
+there is nothing to undo	no hay nada que deshacer
+Cannot drop an item onto or into itself	No se puede soltar algo sobre sí mismo ni dentro de sí mismo
+{id}: there is no target pane	{id}: no hay un panel de destino
+Pasted image.{ext}	Imagen pegada.{ext}
+must be "#rrggbb", "accent" or empty	debe ser "#rrggbb", "accent" o vacío
+Other application…	Otra aplicación…
+Rename…	Renombrar…
+Compress…	Comprimir…
+Paste into	Pegar dentro
+New	Nuevo
+Empty file	Archivo vacío
+Encrypted vault…	Bóveda cifrada…
+Sort by	Ordenar por
+Date	Fecha
+Descending	Descendente
+Sort by this column	Ordenar por esta columna
+Columns	Columnas
+Desktop	Escritorio
+Documents	Documentos
+Downloads	Descargas
+Pictures	Imágenes
+Music	Música
+Videos	Videos
+the file is not valid UTF-8	el archivo no es UTF-8 válido
+could not read: {e}	no se pudo leer: {e}
+zoom must be between 0 and 4 (it is {v})	zoom debe estar entre 0 y 4 (es {v})
+terminal needs at least the program	terminal necesita al menos el programa
+{name} must be a number of at least 100 (it is {v})	{name} debe ser un número de al menos 100 (es {v})
+call_timeout_ms must be greater than 0	call_timeout_ms debe ser mayor que 0
+a place has an empty label	un lugar tiene la etiqueta vacía
+the place "{label}" has an empty path	el lugar "{label}" tiene la ruta vacía
+{name} must be greater than 0	{name} debe ser mayor que 0
+grid_icon must have 5 numbers greater than 0	grid_icon debe tener 5 números mayores que 0
+list_columns needs at least one column	list_columns necesita al menos una columna
+unknown column: {id} (built-in: {list}; or plugin:<plugin>.<column>)	columna desconocida: {id} (integradas: {list}; o plugin:<plugin>.<columna>)
+duplicate column: {id}	columna repetida: {id}
+the width of {id} cannot be negative	el ancho de {id} no puede ser negativo
+unknown action in the toolbar: {a}	acción desconocida en la barra de herramientas: {a}
+an entry in {list} has no action, separator, submenu or special	una entrada de {list} no tiene action, separator, submenu ni special
+an entry in {list} mixes action, separator, submenu or special: it can only have one	una entrada de {list} mezcla action, separator, submenu o special: solo puede tener uno
+unknown action in the {list} menu: {a}	acción desconocida en el menú {list}: {a}
+unknown special: {s} (valid: {list})	special desconocido: {s} (válidos: {list})
+when.count must be "1", "many" or "any" (it is "{c}")	when.count debe ser "1", "many" o "any" (es "{c}")
+unknown action: {a} (see `nido actions`)	acción desconocida: {a} (mira `nido actions`)
+shortcut {k}: {e}	atajo {k}: {e}
+duplicate shortcut: {k} is already bound in the {when} context	atajo repetido: {k} ya está asignado en el contexto {when}
+the shortcut for {a} has no keys	el atajo de {a} no tiene teclas
+# {name}: copy of the defaults, all commented out (created by `nido config init`).\n# Uncomment and change only what you want; everything else keeps its default.\n\n	# {name}: copia de los valores por defecto, todo comentado (creada por `nido config init`).\n# Descomenta y cambia solo lo que quieras; lo demás toma el valor por defecto.\n\n
+usage: nido [FOLDER…] | --pick open|save|dir | --portal | shot | actions | defaults <file> | config init | --version	uso: nido [CARPETA…] | --pick open|save|dir | --portal | shot | actions | defaults <archivo> | config init | --version
+usage: nido defaults config|keymap|menus|layout|theme	uso: nido defaults config|keymap|menus|layout|theme
+usage: nido config init	uso: nido config init
+{dir}: all files already exist, nothing was changed	{dir}: ya estaban todos los archivos, no se tocó nada
+wrote {file}	escrito {file}
+missing value for {flag}	falta el valor de {flag}
+invalid action: {a}	acción inválida: {a}
+--size expects WIDTHxHEIGHT	--size espera ANCHOxALTO
+unknown option for shot: {other}	opción desconocida para shot: {other}
+usage: nido shot (--state F.toml | --dir FOLDER) -o X.png [--size WxH] [--scale S]	uso: nido shot (--state F.toml | --dir CARPETA) -o X.png [--size WxH] [--scale S]
+size or scale out of range	tamaño o escala fuera de rango
+unknown --pick mode: {m} (open|save|dir)	modo de --pick desconocido: {m} (open|save|dir)
+unknown option: {a}	opción desconocida: {a}
+could not start the portal: {e}	no se pudo iniciar el portal: {e}
+could not serialize the state: {e}	no se pudo serializar el estado: {e}
+invalid fixture: {e}	fixture inválido: {e}
+the state has no windows	el estado no tiene ventanas
+nothing was painted	no se pintó nada
+# Written by nido when the order changes; safe to delete.	# Lo escribe nido al cambiar el orden; se puede borrar.
+\n# Sidebar places (written by nido when one was hidden).\n	\n# Lugares de la barra lateral (los escribió nido al ocultar uno).\n
+the sidebar was not saved: {path}: {e}	no se guardó la barra lateral: {path}: {e}
+the sidebar was not saved: edit it by hand in {path}	no se guardó la barra lateral: edítala a mano en {path}
+the sidebar was not saved: could not create the thread	no se guardó la barra lateral: no se pudo crear el hilo
+Could not read the image.	No se pudo leer la imagen.
+unknown	desconocido
+{size} ({n} bytes)	{size} ({n} bytes)
+Accessed	Accedido
+… (showing the first {shown} of {total})\n	… (se muestran los primeros {shown} de {total})\n
+it is no longer a file	ya no es un archivo
+Could not open the window: {e}	No se pudo abrir la ventana: {e}

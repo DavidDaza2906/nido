@@ -37,6 +37,7 @@ use cache::Origen;
 use cola::{Cola, Trabajo};
 use generar::Fallo;
 use nido_core::event::{Event, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::image::Rgba;
 use nido_core::{Command, EventSink, Service};
 use std::path::{Path, PathBuf};
@@ -147,7 +148,7 @@ impl ThumbsService {
             if let Err(e) = r {
                 out.send(Event::Notice {
                     level: NoticeLevel::Error,
-                    text: format!("thumbs: no se pudo crear un hilo: {e}"),
+                    text: fill(tr("thumbs: could not create a thread: {e}"), &[("e", &e.to_string())]),
                 });
             }
         }
@@ -266,7 +267,7 @@ fn runtime_dir() -> Option<PathBuf> {
 
 fn a_rgba(img: image::RgbaImage) -> Result<Rgba, Fallo> {
     let (w, h) = (img.width(), img.height());
-    Rgba::new(w, h, img.into_raw()).ok_or_else(|| Fallo::Permanente("imagen inconsistente".into()))
+    Rgba::new(w, h, img.into_raw()).ok_or_else(|| Fallo::Permanente(tr("inconsistent image").into()))
 }
 
 /// Resuelve una miniatura: caché de otros → fallo registrado → generar y guardar.
@@ -274,7 +275,7 @@ fn procesar(t: &Trabajo, c: &Compartido, cfg: &Config) -> Result<Rgba, Fallo> {
     let ruta: &Path = &t.ruta;
     let meta = std::fs::metadata(ruta).map_err(|e| Fallo::Temporal(e.to_string()))?;
     if !meta.is_file() {
-        return Err(Fallo::Permanente("no es un archivo".into()));
+        return Err(Fallo::Permanente(tr("not a file").into()));
     }
     let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let origen = Origen { mtime, tamano: meta.len() };
@@ -285,7 +286,7 @@ fn procesar(t: &Trabajo, c: &Compartido, cfg: &Config) -> Result<Rgba, Fallo> {
             return a_rgba(generar::ajustar(img, tier.px()));
         }
         if cache::falla_registrada(raiz, ruta, origen) {
-            return Err(Fallo::Permanente("fallo registrado".into()));
+            return Err(Fallo::Permanente(tr("failure on record").into()));
         }
     }
 
@@ -299,13 +300,13 @@ fn procesar(t: &Trabajo, c: &Compartido, cfg: &Config) -> Result<Rgba, Fallo> {
     let generada = match generar::mime_de_video(ruta) {
         Some(mime) => {
             let Some(prog) = &cfg.ffmpeg else {
-                return Err(Fallo::Temporal("ffmpegthumbnailer no está instalado".into()));
+                return Err(Fallo::Temporal(tr("ffmpegthumbnailer is not installed").into()));
             };
             // El temporal va en un directorio 0700 propio (la raíz de la caché), no en `/tmp`:
             // un nombre predecible en un directorio compartido permitiría a otro usuario
             // plantar un enlace simbólico que `ffmpegthumbnailer` sobrescribiría.
             let Some(dir) = cfg.raiz.clone().or_else(runtime_dir) else {
-                return Err(Fallo::Temporal("sin directorio privado para el temporal".into()));
+                return Err(Fallo::Temporal(tr("no private directory for the temporary file").into()));
             };
             if let Err(e) = cache::crear_dir(&dir) {
                 return Err(Fallo::Temporal(e.to_string()));
@@ -314,7 +315,10 @@ fn procesar(t: &Trabajo, c: &Compartido, cfg: &Config) -> Result<Rgba, Fallo> {
             generar::video(ruta, mime, tier.px(), prog, &tmp, &cancelado)
         }
         None if meta.len() > cfg.max_bytes => {
-            return Err(Fallo::Temporal(format!("{} bytes: más que el máximo", meta.len())));
+            return Err(Fallo::Temporal(fill(
+                tr("{n} bytes: more than the maximum"),
+                &[("n", &meta.len().to_string())],
+            )));
         }
         None => generar::imagen(ruta, tier.px()),
     };

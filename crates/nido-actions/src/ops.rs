@@ -13,32 +13,28 @@ use nido_core::state::{ClipMode, Modal, Pane};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act_if("ops.copy", "Copiar", "edit-copy", copy, has_items_ok));
-    r.replace(act_if("ops.cut", "Cortar", "edit-cut", cut, cut_ok));
-    r.replace(act_if("ops.paste", "Pegar", "edit-paste", paste, paste_ok));
-    r.replace(act_if("ops.paste_link", "Pegar como enlace", "insert-link", paste_link, paste_link_ok));
-    r.replace(act_if("ops.copy_path", "Copiar la ruta", "edit-copy", copy_path, copy_path_ok));
-    r.replace(act_if("ops.trash", "Mover a la papelera", "user-trash", trash, trash_ok));
-    r.replace(act_if("ops.delete", "Borrar para siempre", "edit-delete", delete, trash_ok));
-    r.replace(act_if("ops.rename", "Renombrar", "edit-rename", rename, write_items_ok));
-    r.replace(act_if("ops.rename_many", "Renombrar varios", "edit-rename", rename_many, write_items_ok));
-    r.replace(act_if("ops.mkdir", "Carpeta nueva", "folder-new", mkdir, writable_ok));
-    r.replace(act_if("ops.touch", "Archivo nuevo", "document-new", touch, writable_ok));
-    r.replace(act_if("ops.hide", "Ocultar", "view-hidden", hide, hide_ok));
-    r.replace(act_if("ops.unhide", "Dejar de ocultar", "view-visible", unhide, unhide_ok));
-    r.replace(act_if("ops.duplicate", "Duplicar", "edit-copy", duplicate, duplicate_ok));
-    r.replace(act_if("ops.undo", "Deshacer", "edit-undo", undo, undo_ok));
-    r.replace(act_if("ops.extract", "Extraer aquí", "archive-extract", extract, extract_ok));
-    r.replace(act_if("ops.compress", "Comprimir", "archive-insert", compress, compress_ok));
-    r.replace(act_if("ops.restore", "Restaurar", "document-revert", restore, restore_ok));
-    r.replace(act_if("ops.empty_trash", "Vaciar la papelera", "trash-empty", empty_trash, empty_trash_ok));
-    r.replace(act_if("ops.drop", "Soltar aquí", "", drop_items, drop_ok).hidden_from_palette());
-    r.replace(
-        act_if("ops.answer_conflict", "Responder al conflicto", "", answer_conflict, job_arg_ok).hidden_from_palette(),
-    );
-    r.replace(
-        act_if("ops.cancel_job", "Cancelar trabajo", "process-stop", cancel_job, job_arg_ok).hidden_from_palette(),
-    );
+    r.replace(act_if("ops.copy", "Copy", "edit-copy", copy, has_items_ok));
+    r.replace(act_if("ops.cut", "Cut", "edit-cut", cut, cut_ok));
+    r.replace(act_if("ops.paste", "Paste", "edit-paste", paste, paste_ok));
+    r.replace(act_if("ops.paste_link", "Paste as link", "insert-link", paste_link, paste_link_ok));
+    r.replace(act_if("ops.copy_path", "Copy path", "edit-copy", copy_path, copy_path_ok));
+    r.replace(act_if("ops.trash", "Move to Trash", "user-trash", trash, trash_ok));
+    r.replace(act_if("ops.delete", "Delete permanently", "edit-delete", delete, trash_ok));
+    r.replace(act_if("ops.rename", "Rename", "edit-rename", rename, write_items_ok));
+    r.replace(act_if("ops.rename_many", "Rename multiple", "edit-rename", rename_many, write_items_ok));
+    r.replace(act_if("ops.mkdir", "New folder", "folder-new", mkdir, writable_ok));
+    r.replace(act_if("ops.touch", "New file", "document-new", touch, writable_ok));
+    r.replace(act_if("ops.hide", "Hide", "view-hidden", hide, hide_ok));
+    r.replace(act_if("ops.unhide", "Unhide", "view-visible", unhide, unhide_ok));
+    r.replace(act_if("ops.duplicate", "Duplicate", "edit-copy", duplicate, duplicate_ok));
+    r.replace(act_if("ops.undo", "Undo", "edit-undo", undo, undo_ok));
+    r.replace(act_if("ops.extract", "Extract here", "archive-extract", extract, extract_ok));
+    r.replace(act_if("ops.compress", "Compress", "archive-insert", compress, compress_ok));
+    r.replace(act_if("ops.restore", "Restore", "document-revert", restore, restore_ok));
+    r.replace(act_if("ops.empty_trash", "Empty Trash", "trash-empty", empty_trash, empty_trash_ok));
+    r.replace(act_if("ops.drop", "Drop here", "", drop_items, drop_ok).hidden_from_palette());
+    r.replace(act_if("ops.answer_conflict", "Answer conflict", "", answer_conflict, job_arg_ok).hidden_from_palette());
+    r.replace(act_if("ops.cancel_job", "Cancel job", "process-stop", cancel_job, job_arg_ok).hidden_from_palette());
 }
 
 // ---------------------------------------------------------------- condiciones
@@ -198,14 +194,21 @@ fn cut(ctx: &mut Ctx, args: &ActionArgs) -> R {
 fn paste(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let dest = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.paste"))?;
-        paste_dest(p, args).ok_or_else(|| bad("ops.paste", "path", "aquí no se puede pegar"))?
+        paste_dest(p, args).ok_or_else(|| bad("ops.paste", "path", "cannot paste here"))?
     };
     let sources = ctx.state.clipboard.paths.clone();
     if sources.is_empty() {
         // Una imagen copiada en otra app: se guarda como archivo (si el nombre está tomado,
         // el trabajo elige otro).
         if let Some((bytes, ext)) = ctx.state.clipboard.image.clone() {
-            send_job(ctx, JobSpec::WriteData { bytes, name: format!("Imagen pegada.{ext}"), dest });
+            send_job(
+                ctx,
+                JobSpec::WriteData {
+                    bytes,
+                    name: nido_core::i18n::fill(nido_core::i18n::tr("Pasted image.{ext}"), &[("ext", &ext)]),
+                    dest,
+                },
+            );
         }
         return Ok(());
     }
@@ -226,7 +229,7 @@ fn paste(ctx: &mut Ctx, args: &ActionArgs) -> R {
 fn paste_link(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let dest = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.paste_link"))?;
-        paste_dest(p, args).ok_or_else(|| bad("ops.paste_link", "path", "aquí no se puede pegar"))?
+        paste_dest(p, args).ok_or_else(|| bad("ops.paste_link", "path", "cannot paste here"))?
     };
     let sources = ctx.state.clipboard.paths.clone();
     if sources.is_empty() {
@@ -333,7 +336,7 @@ fn restore(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let paths = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.restore"))?;
         if !on_trash(p) {
-            return Err(bad("ops.restore", "pane", "solo se restaura desde la papelera"));
+            return Err(bad("ops.restore", "pane", "restore only works from the Trash"));
         }
         item_paths(p, args)
     };
@@ -368,7 +371,7 @@ fn here(
     let p = ctx.target_pane(args).ok_or_else(|| no_pane(id))?;
     match &p.location {
         Location::Local(d) => Ok((p.id, d.clone())),
-        _ => Err(bad(id, "pane", "aquí no se puede crear nada")),
+        _ => Err(bad(id, "pane", "nothing can be created here")),
     }
 }
 
@@ -419,7 +422,7 @@ fn rename(ctx: &mut Ctx, args: &ActionArgs) -> R {
             }
             Ok(())
         }
-        (Some(_), _) => Err(bad("ops.rename", "name", "con `name` hay que indicar una sola entrada")),
+        (Some(_), _) => Err(bad("ops.rename", "name", "with `name`, exactly one entry must be given")),
     }
 }
 
@@ -452,7 +455,7 @@ fn rename_many(ctx: &mut Ctx, args: &ActionArgs) -> R {
         return Ok(());
     }
     if names.len() != ents.len() {
-        return Err(bad("ops.rename_many", "names", "debe haber un nombre por cada entrada"));
+        return Err(bad("ops.rename_many", "names", "there must be one name per entry"));
     }
     for n in &names {
         valid_name(n).map_err(|why| bad("ops.rename_many", "names", why))?;
@@ -541,17 +544,15 @@ fn duplicate(ctx: &mut Ctx, args: &ActionArgs) -> R {
 // ---------------------------------------------------------------- deshacer, archivos comprimidos
 
 fn undo(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let job = match args.int("job") {
-        Some(j) => JobId(u64::try_from(j).map_err(|_| bad("ops.undo", "job", "id no válido"))?),
-        None => ctx
-            .state
-            .undo
-            .last()
-            .map(|u| u.job)
-            .ok_or_else(|| nido_core::ActionError::Failed("no hay nada que deshacer".into()))?,
-    };
+    let job =
+        match args.int("job") {
+            Some(j) => JobId(u64::try_from(j).map_err(|_| bad("ops.undo", "job", "invalid id"))?),
+            None => ctx.state.undo.last().map(|u| u.job).ok_or_else(|| {
+                nido_core::ActionError::Failed(nido_core::i18n::tr("there is nothing to undo").into())
+            })?,
+        };
     if !ctx.state.undo.iter().any(|u| u.job == job) {
-        return Err(bad("ops.undo", "job", "ese trabajo ya no se puede deshacer"));
+        return Err(bad("ops.undo", "job", "that job can no longer be undone"));
     }
     // Sale de la lista ya: dos ctrl+z seguidos no deshacen dos veces lo mismo. El servicio
     // confirma con `UndoDropped` (que aquí ya no encuentra nada).
@@ -608,14 +609,14 @@ fn compress(ctx: &mut Ctx, args: &ActionArgs) -> R {
         None => {
             let dir = dir
                 .or_else(|| sources[0].parent().map(Path::to_path_buf))
-                .ok_or_else(|| bad("ops.compress", "dest", "no se sabe dónde crear el archivo"))?;
+                .ok_or_else(|| bad("ops.compress", "dest", "unknown where to create the archive"))?;
             let fmt = args.str("format").unwrap_or("zip").trim_start_matches('.');
             if !matches!(fmt, "zip" | "7z" | "tar" | "tar.gz" | "tar.xz" | "tar.bz2" | "tar.zst") {
-                return Err(bad("ops.compress", "format", "formato desconocido"));
+                return Err(bad("ops.compress", "format", "unknown format"));
             }
             let stem = one_name
                 .or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()))
-                .unwrap_or_else(|| "archivo".into());
+                .unwrap_or_else(|| nido_core::i18n::tr("archive").into());
             dir.join(format!("{stem}.{fmt}"))
         }
     };
@@ -656,7 +657,7 @@ fn same_fs(st: &nido_core::State, a: &Path, b: &Path) -> bool {
 fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let (pane_id, dest) = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("ops.drop"))?;
-        (p.id, paste_dest(p, args).ok_or_else(|| bad("ops.drop", "dest", "aquí no se puede soltar"))?)
+        (p.id, paste_dest(p, args).ok_or_else(|| bad("ops.drop", "dest", "cannot drop here"))?)
     };
     let dest = args.path("dest").unwrap_or(dest);
     let mut files = args.paths("paths");
@@ -679,7 +680,7 @@ fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let before = files.len();
     files.retain(|p| !dest.starts_with(p));
     if files.len() != before {
-        ctx.state.notice(NoticeLevel::Warning, "No se puede soltar algo sobre sí mismo ni dentro de sí mismo");
+        ctx.state.notice(NoticeLevel::Warning, nido_core::i18n::tr("Cannot drop an item onto or into itself"));
     }
     for url in urls {
         send_job(ctx, JobSpec::Download { url, dest: dest.clone() });
@@ -727,7 +728,7 @@ fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
                 push_modal(w, Modal::DropAsk { pane: pane_id, dest, paths: files });
             }
         }
-        _ => return Err(bad("ops.drop", "action", "debe ser copy, move, link o ask")),
+        _ => return Err(bad("ops.drop", "action", "must be copy, move, link or ask")),
     }
     Ok(())
 }
@@ -735,10 +736,7 @@ fn drop_items(ctx: &mut Ctx, args: &ActionArgs) -> R {
 // ---------------------------------------------------------------- trabajos
 
 fn job_arg(args: &ActionArgs, id: &'static str) -> Result<JobId, nido_core::ActionError> {
-    args.int("job")
-        .and_then(|j| u64::try_from(j).ok())
-        .map(JobId)
-        .ok_or_else(|| bad(id, "job", "falta el id del trabajo"))
+    args.int("job").and_then(|j| u64::try_from(j).ok()).map(JobId).ok_or_else(|| bad(id, "job", "missing job id"))
 }
 
 /// `answer`: `replace`, `skip`, `rename` (con `name`), `keep_both`, `merge` o `cancel`. `all`:
@@ -753,10 +751,10 @@ fn answer_conflict(ctx: &mut Ctx, args: &ActionArgs) -> R {
         Some("cancel") => ConflictAnswer::Cancel,
         Some("rename") => {
             let n = name_arg(args, "name", "ops.answer_conflict")?
-                .ok_or_else(|| bad("ops.answer_conflict", "name", "falta el nombre nuevo"))?;
+                .ok_or_else(|| bad("ops.answer_conflict", "name", "missing new name"))?;
             ConflictAnswer::RenameTo(n)
         }
-        _ => return Err(bad("ops.answer_conflict", "answer", "respuesta desconocida")),
+        _ => return Err(bad("ops.answer_conflict", "answer", "unknown answer")),
     };
     for w in &mut ctx.state.windows {
         w.modals.retain(|m| !matches!(m, Modal::Conflict { job: j, .. } if *j == job));
@@ -866,7 +864,7 @@ mod tests {
         let cmds = f.take();
         assert_eq!(
             job_spec(&cmds[0]),
-            &JobSpec::WriteData { bytes, name: "Imagen pegada.png".into(), dest: "/p".into() }
+            &JobSpec::WriteData { bytes, name: "Pasted image.png".into(), dest: "/p".into() }
         );
         // Copiar otra cosa sin archivos la quita.
         f.s.apply(&nido_core::event::Event::ClipboardExternal { paths: vec![], cut: false });

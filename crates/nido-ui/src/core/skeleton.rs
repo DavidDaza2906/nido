@@ -29,6 +29,7 @@ use crate::{Constraints, Cx, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId, ActionQuery, Query};
 use nido_core::config::{Layout, PathbarPosition, ToolbarItem};
 use nido_core::geom::{Point, Rect, Size};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::EntryId;
 use nido_core::input::{Button, HitTarget, PointerKind, UiEvent};
 use nido_core::location::Location;
@@ -372,10 +373,12 @@ pub fn pane_in_slot(win: &Window, slot: PaneSlot) -> Option<&Pane> {
 pub fn location_label(l: &Location) -> String {
     match l {
         Location::Local(p) => p.to_string_lossy().into_owned(),
-        Location::Trash => "Papelera".into(),
-        Location::Device(d) => format!("Dispositivo {}", d.0),
+        Location::Trash => tr("Trash").into(),
+        Location::Device(d) => fill(tr("Device {id}"), &[("id", &d.0.to_string())]),
         Location::Remote(u) => u.clone(),
-        Location::Search { root, query } => format!("Buscar «{query}» en {}", root.to_string_lossy()),
+        Location::Search { root, query } => {
+            fill(tr("Search “{query}” in {dir}"), &[("query", query), ("dir", &root.to_string_lossy())])
+        }
     }
 }
 
@@ -420,7 +423,7 @@ impl Widget for Title {
         let txt = match &win.pane().location {
             Location::Search { root, query } => {
                 let dir = root.file_name().map_or_else(|| root.to_string_lossy(), |n| n.to_string_lossy());
-                format!("«{query}» en {dir}")
+                fill(tr("“{query}” in {dir}"), &[("query", query), ("dir", &dir)])
             }
             l => short_label(l),
         };
@@ -679,11 +682,11 @@ impl Placeholder {
 
     fn label(&self) -> &'static str {
         match self.kind {
-            PlaceholderKind::PathBar => "barra de ruta · W2-5",
-            PlaceholderKind::Tabs => "pestañas · W3-3",
-            PlaceholderKind::Sidebar => "barra lateral · W3-2",
-            PlaceholderKind::Pane(_) => "vista de lista (W2-2) / cuadrícula (W2-3)",
-            PlaceholderKind::Preview => "vista previa · W3-8",
+            PlaceholderKind::PathBar => tr("path bar · W2-5"),
+            PlaceholderKind::Tabs => tr("tabs · W3-3"),
+            PlaceholderKind::Sidebar => tr("sidebar · W3-2"),
+            PlaceholderKind::Pane(_) => tr("list view (W2-2) / grid (W2-3)"),
+            PlaceholderKind::Preview => tr("preview · W3-8"),
             PlaceholderKind::Status => "",
         }
     }
@@ -741,7 +744,7 @@ impl Widget for Placeholder {
             }
             PlaceholderKind::Sidebar => {
                 let title = text_style(theme.font.size_small, Weight::BOLD);
-                let l = cx.text.layout("Lugares", &title, Some(b.w - 24.0), s);
+                let l = cx.text.layout(tr("Places"), &title, Some(b.w - 24.0), s);
                 canvas.text(&l, Point::new(b.x + 12.0, b.y + 8.0), k.fg_dim);
                 let rh = theme.metrics.sidebar_row_height;
                 let here = win.pane().location.path().map(|p| p.to_path_buf());
@@ -775,12 +778,12 @@ impl Widget for Placeholder {
                 let focused = win.pane().id == pane.id;
                 // Encabezado: qué vista va aquí y cuántas entradas hay.
                 let mode = match pane.view {
-                    ViewMode::List { .. } => "lista",
-                    ViewMode::Grid { .. } => "cuadrícula",
+                    ViewMode::List { .. } => tr("list"),
+                    ViewMode::Grid { .. } => tr("grid"),
                 };
                 let status = match &pane.listing.status {
-                    ListStatus::Loading => "cargando…".to_string(),
-                    ListStatus::Ready => format!("{} entradas", pane.listing.entries.len()),
+                    ListStatus::Loading => tr("loading…").to_string(),
+                    ListStatus::Ready => fill(tr("{n} entries"), &[("n", &pane.listing.entries.len().to_string())]),
                     ListStatus::Error(e) => format!("error: {e}"),
                 };
                 let head = format!("{} · {mode} · {status}", self.label());
@@ -818,7 +821,7 @@ impl Widget for Placeholder {
                     );
                 }
                 if self.rows.is_empty() {
-                    let msg = "carpeta vacía";
+                    let msg = tr("empty folder");
                     let l = cx.text.layout(msg, &normal, Some(b.w), s);
                     canvas.text(&l, Point::new(b.x + (b.w - l.size.w) / 2.0, b.y + b.h / 2.0), k.fg_dim);
                 }
@@ -834,9 +837,9 @@ impl Widget for Placeholder {
                 let p = win.pane();
                 let n = p.listing.entries.len();
                 let sel = p.selection.ids.len();
-                let mut txt = format!("{n} elementos");
+                let mut txt = crate::dialogs::names::count_label(n);
                 if sel > 0 {
-                    txt.push_str(&format!(" · {sel} seleccionados"));
+                    txt.push_str(&format!(" · {}", fill(tr("{n} selected"), &[("n", &sel.to_string())])));
                 }
                 // Como la maqueta: el espacio libre del disco donde está la carpeta.
                 if let Location::Local(here) = &p.location
@@ -848,13 +851,21 @@ impl Widget for Placeholder {
                         .max_by_key(|d| d.mount.as_ref().map_or(0, |m| m.as_os_str().len()))
                         .and_then(|d| d.free)
                 {
-                    txt.push_str(&format!(" · {} libres", crate::list::format::size(free)));
+                    txt.push_str(&format!(
+                        " · {}",
+                        fill(tr("{size} free"), &[("size", &crate::list::format::size(free))])
+                    ));
                 }
                 let jobs = cx.state.jobs.len();
                 if cx.state.layout.pathbar_position == PathbarPosition::Bottom {
                     // Comparte la fila con la ruta: todo junto, pegado a la derecha.
                     if jobs > 0 {
-                        txt.push_str(&format!(" · {jobs} trabajos"));
+                        let j = if jobs == 1 {
+                            tr("1 job").to_string()
+                        } else {
+                            fill(tr("{n} jobs"), &[("n", &jobs.to_string())])
+                        };
+                        txt.push_str(&format!(" · {j}"));
                     }
                     let l = cx.text.layout(&txt, &small, Some(b.w - 12.0), s);
                     let c = if jobs > 0 { k.accent } else { k.fg_dim };
@@ -864,7 +875,11 @@ impl Widget for Placeholder {
                 let l = cx.text.layout(&txt, &small, Some(b.w - 24.0), s);
                 canvas.text(&l, Point::new(b.x + 12.0, b.y + (b.h - l.size.h) / 2.0), k.fg_dim);
                 if jobs > 0 {
-                    let t = format!("{jobs} trabajos en curso");
+                    let t = if jobs == 1 {
+                        tr("1 job running").to_string()
+                    } else {
+                        fill(tr("{n} jobs running"), &[("n", &jobs.to_string())])
+                    };
                     let l = cx.text.layout(&t, &small, Some(200.0), s);
                     canvas.text(&l, Point::new(b.right() - l.size.w - 12.0, b.y + (b.h - l.size.h) / 2.0), k.accent);
                 }

@@ -10,11 +10,11 @@ use nido_core::state::{Modal, Pane};
 use std::path::PathBuf;
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act_if("open.default", "Abrir con la aplicación predeterminada", "document-open", default, files_ok));
-    r.replace(act_if("open.with", "Abrir con…", "document-open", with, any_ok).hidden_from_palette());
-    r.replace(act_if("open.with_dialog", "Abrir con otra aplicación…", "document-open", with_dialog, any_ok));
-    r.replace(act_if("open.terminal", "Abrir una terminal aquí", "utilities-terminal", terminal, terminal_ok));
-    r.replace(act_if("open.properties", "Propiedades", "document-properties", properties, props_ok));
+    r.replace(act_if("open.default", "Open with default application", "document-open", default, files_ok));
+    r.replace(act_if("open.with", "Open with…", "document-open", with, any_ok).hidden_from_palette());
+    r.replace(act_if("open.with_dialog", "Open with other application…", "document-open", with_dialog, any_ok));
+    r.replace(act_if("open.terminal", "Open terminal here", "utilities-terminal", terminal, terminal_ok));
+    r.replace(act_if("open.properties", "Properties", "document-properties", properties, props_ok));
 }
 
 fn any_ok(q: &Query) -> bool {
@@ -121,7 +121,7 @@ fn terminal_ok(q: &Query) -> bool {
 fn terminal(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let dir = {
         let p = ctx.target_pane(args).ok_or_else(|| no_pane("open.terminal"))?;
-        terminal_dir(p, args).ok_or_else(|| bad("open.terminal", "path", "aquí no hay una carpeta local"))?
+        terminal_dir(p, args).ok_or_else(|| bad("open.terminal", "path", "there is no local folder here"))?
     };
     ctx.send(Command::OpenTerminal { dir, activation_token: None });
     Ok(())

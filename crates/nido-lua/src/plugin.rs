@@ -8,6 +8,7 @@ use nido_core::action::{ActionArgs, ActionId};
 use nido_core::command::{Command, CommandSink};
 use nido_core::config::{BindRaw, Config, InputContext, MenuItem, MenuWhen, OneOrMany};
 use nido_core::event::{Event, EventSink, NoticeLevel, PreviewContent};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{ColumnId, ReplyId, WindowId};
 use nido_core::input::{KeyChord, MouseChord};
 use nido_core::state::MenuContext;
@@ -129,7 +130,7 @@ pub fn describe(e: &mlua::Error) -> String {
         mlua::Error::CallbackError { cause, .. } => return describe(cause),
         mlua::Error::RuntimeError(s) => s.clone(),
         mlua::Error::SyntaxError { message, .. } => message.clone(),
-        mlua::Error::MemoryError(s) => format!("sin memoria: {s}"),
+        mlua::Error::MemoryError(s) => fill(tr("out of memory: {s}"), &[("s", &s.to_string())]),
         e => e.to_string(),
     };
     let s = s.split("\nstack traceback").next().unwrap_or("").trim().to_string();
@@ -146,7 +147,7 @@ impl Runtime {
             Err(e) => {
                 // Sin intérprete no hay nada que correr; un estado vacío para cumplir el tipo.
                 let rt = Runtime::empty(name, dir, env, data);
-                rt.fail(format!("no se pudo crear el intérprete: {}", describe(&e)));
+                rt.fail(fill(tr("could not create the interpreter: {e}"), &[("e", &describe(&e))]));
                 return rt;
             }
         };
@@ -163,23 +164,26 @@ impl Runtime {
             error: RefCell::new(None),
         };
         if let Err(e) = install_api(&rt.lua, &rt, env) {
-            rt.fail(format!("no se pudo preparar la API: {}", describe(&e)));
+            rt.fail(fill(tr("could not set up the API: {e}"), &[("e", &describe(&e))]));
             return rt;
         }
         let init = dir.join("init.lua");
         let src = match std::fs::read(&init) {
             Ok(s) => s,
             Err(e) => {
-                rt.fail(format!("no se pudo leer {}: {e}", init.display()));
+                rt.fail(fill(
+                    tr("could not read {path}: {e}"),
+                    &[("path", &init.display().to_string()), ("e", &e.to_string())],
+                ));
                 return rt;
             }
         };
         lock(&rt.data).loading = true;
         let chunk_name = format!("@{}", init.display());
         let ok = rt
-            .guarded("al cargar", |lua| {
+            .guarded(tr("while loading"), |lua| {
                 if src.first() == Some(&0x1b) {
-                    return Err(mlua::Error::runtime("init.lua no puede ser bytecode"));
+                    return Err(mlua::Error::runtime(tr("init.lua cannot be bytecode")));
                 }
                 lua.load(&src[..]).set_name(chunk_name).set_mode(mlua::chunk::ChunkMode::Text).exec()
             })
@@ -224,7 +228,10 @@ impl Runtime {
         self.enabled.set(false);
         self.out.send(Event::Notice {
             level: NoticeLevel::Warning,
-            text: format!("Plugin «{}» desactivado: {msg}", self.name),
+            text: fill(
+                tr("Plugin “{name}” disabled: {msg}"),
+                &[("name", &self.name.to_string()), ("msg", &msg.to_string())],
+            ),
         });
         *self.error.borrow_mut() = Some(msg);
     }
@@ -250,12 +257,18 @@ impl Runtime {
             // Pasó el tiempo aunque el error no llegó hasta aquí (lo convirtió en texto el host,
             // p. ej. al leer un preview): igual se desactiva.
             Ok(_) => {
-                self.fail(format!("{what}: pasó el límite de {} ms por llamada", self.timeout.as_millis()));
+                self.fail(fill(
+                    tr("{what}: exceeded the limit of {ms} ms per call"),
+                    &[("what", what), ("ms", &self.timeout.as_millis().to_string())],
+                ));
                 None
             }
             Err(e) => {
                 let msg = if timed_out {
-                    format!("{what}: pasó el límite de {} ms por llamada", self.timeout.as_millis())
+                    fill(
+                        tr("{what}: exceeded the limit of {ms} ms per call"),
+                        &[("what", what), ("ms", &self.timeout.as_millis().to_string())],
+                    )
                 } else {
                     format!("{what}: {}", describe(&e))
                 };
@@ -298,7 +311,7 @@ fn strings(v: &Value) -> mlua::Result<Vec<String>> {
         Value::Nil => vec![],
         Value::String(s) => vec![s.to_str()?.to_string()],
         Value::Table(t) => t.sequence_values::<String>().collect::<mlua::Result<_>>()?,
-        _ => return Err(mlua::Error::runtime("se esperaba un texto o una lista de textos")),
+        _ => return Err(mlua::Error::runtime(tr("expected a string or a list of strings"))),
     })
 }
 
@@ -311,7 +324,7 @@ fn menu_context(s: &str) -> mlua::Result<MenuContext> {
         "tab" => MenuContext::Tab,
         "trash" => MenuContext::Trash,
         "header" => MenuContext::Header,
-        _ => return Err(mlua::Error::runtime(format!("contexto de menú desconocido: {s:?}"))),
+        _ => return Err(mlua::Error::runtime(fill(tr("unknown menu context: {s}"), &[("s", &format!("{s:?}"))]))),
     })
 }
 
@@ -322,7 +335,7 @@ fn input_context(s: &str) -> mlua::Result<InputContext> {
         "dialog" => InputContext::Dialog,
         "menu" => InputContext::Menu,
         "pick" => InputContext::Pick,
-        _ => return Err(mlua::Error::runtime(format!("contexto de atajo desconocido: {s:?}"))),
+        _ => return Err(mlua::Error::runtime(fill(tr("unknown shortcut context: {s}"), &[("s", &format!("{s:?}"))]))),
     })
 }
 
@@ -338,7 +351,7 @@ fn require_loading(data: &Mutex<PluginData>, what: &str) -> mlua::Result<()> {
     if lock(data).loading {
         Ok(())
     } else {
-        Err(mlua::Error::runtime(format!("{what} solo se puede llamar mientras carga init.lua")))
+        Err(mlua::Error::runtime(fill(tr("{what} can only be called while init.lua is loading"), &[("what", what)])))
     }
 }
 
@@ -398,7 +411,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
             require_loading(&data, "nido.action.register")?;
             let id: String = spec.get("id")?;
             if id.is_empty() || id.contains(char::is_whitespace) {
-                return Err(mlua::Error::runtime(format!("id de acción no válido: {id:?}")));
+                return Err(mlua::Error::runtime(fill(tr("invalid action id: {id}"), &[("id", &format!("{id:?}"))])));
             }
             let title: Option<String> = spec.get("title")?;
             let a = ActionSpec {
@@ -434,7 +447,10 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
             if let Err(e) = valid {
                 out.send(Event::Notice {
                     level: NoticeLevel::Warning,
-                    text: format!("Plugin «{n}»: atajo {keys:?} no válido: {e}"),
+                    text: fill(
+                        tr("Plugin “{n}”: invalid shortcut {keys}: {e}"),
+                        &[("n", &n.to_string()), ("keys", &format!("{keys:?}")), ("e", &e.to_string())],
+                    ),
                 });
                 return Ok(false);
             }
@@ -493,7 +509,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
             require_loading(&data, "nido.preview.register")?;
             let mimes = strings(&spec.get::<Value>("mime")?)?;
             if mimes.is_empty() {
-                return Err(mlua::Error::runtime("nido.preview.register necesita `mime`"));
+                return Err(mlua::Error::runtime(tr("nido.preview.register needs `mime`")));
             }
             lock(&data).previews.push(PreviewSpec { mimes, render: spec.get("render")? });
             Ok(())
@@ -568,12 +584,15 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
                 None => vec![],
             };
             if argv.is_empty() {
-                return Err(mlua::Error::runtime("nido.cmd.run necesita `argv` con al menos el programa"));
+                return Err(mlua::Error::runtime(tr("nido.cmd.run needs `argv` with at least the program")));
             }
             let cwd = spec.get::<Option<mlua::LuaString>>("cwd")?.map(|s| lua_path(&s));
             let on_done: Option<Function> = spec.get("on_done")?;
             if lock(&data).spawns.len() >= MAX_SPAWNS {
-                return Err(mlua::Error::runtime(format!("nido.cmd.run: ya hay {MAX_SPAWNS} procesos en curso")));
+                return Err(mlua::Error::runtime(fill(
+                    tr("nido.cmd.run: {n} processes are already running"),
+                    &[("n", &MAX_SPAWNS.to_string())],
+                )));
             }
             let reply = ReplyId::fresh();
             let window = lock(&shared).window;
@@ -627,7 +646,10 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
 /// Si la cola de `nido.run` ya está llena.
 fn check_queue(s: &Shared) -> mlua::Result<()> {
     if s.queue.len() >= MAX_QUEUE {
-        return Err(mlua::Error::runtime(format!("nido.run: hay {MAX_QUEUE} acciones en cola sin despachar")));
+        return Err(mlua::Error::runtime(fill(
+            tr("nido.run: {n} actions are already queued"),
+            &[("n", &MAX_QUEUE.to_string())],
+        )));
     }
     Ok(())
 }

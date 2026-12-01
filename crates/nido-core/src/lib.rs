@@ -25,6 +25,7 @@ pub mod entry;
 pub mod error;
 pub mod event;
 pub mod geom;
+pub mod i18n;
 pub mod ids;
 pub mod image;
 pub mod input;

@@ -1168,7 +1168,17 @@ impl State {
                     JobResult::Failed(e) => self.notice(NoticeLevel::Error, e.to_string()),
                     JobResult::Partial { failed, .. } => {
                         let first = failed.first().map(|(p, e)| format!("{}: {e}", p.display())).unwrap_or_default();
-                        self.notice(NoticeLevel::Warning, format!("{} elementos fallaron. {first}", failed.len()));
+                        self.notice(
+                            NoticeLevel::Warning,
+                            crate::i18n::fill(
+                                if failed.len() == 1 {
+                                    crate::i18n::tr("1 item failed. {first}")
+                                } else {
+                                    crate::i18n::tr("{n} items failed. {first}")
+                                },
+                                &[("n", &failed.len().to_string()), ("first", &first)],
+                            ),
+                        );
                     }
                     JobResult::Done { .. } | JobResult::Cancelled => {}
                 }
@@ -1258,8 +1268,11 @@ impl State {
                     for m in &mut w.modals {
                         match m {
                             Modal::VaultPassword { cipher: c, error, .. } if c == cipher => {
-                                *error =
-                                    Some(if *wrong_password { "Contraseña incorrecta".into() } else { err.clone() });
+                                *error = Some(if *wrong_password {
+                                    crate::i18n::tr("Wrong password").into()
+                                } else {
+                                    err.clone()
+                                });
                                 shown = true;
                             }
                             Modal::VaultNew { cipher: c @ Some(_), error, .. } if c.as_ref() == Some(cipher) => {
@@ -1316,7 +1329,9 @@ impl State {
                 out.chrome = true;
             }
             Event::ConfigError { file, line, message } => {
-                let at = line.map(|l| format!(", línea {l}")).unwrap_or_default();
+                let at = line
+                    .map(|l| crate::i18n::fill(crate::i18n::tr(", line {l}"), &[("l", &l.to_string())]))
+                    .unwrap_or_default();
                 self.notice(NoticeLevel::Error, format!("{file:?}{at}: {message}"));
                 out.chrome = true;
             }

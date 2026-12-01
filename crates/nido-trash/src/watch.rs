@@ -5,6 +5,7 @@ use crate::dirs::{TrashConfig, TrashDir};
 use crate::scan::scan_all;
 use inotify::{Inotify, WatchMask};
 use nido_core::event::{Diff, Event, EventSink, NoticeLevel, keep_id};
+use nido_core::i18n::{fill, tr};
 use nido_core::{Entry, Location};
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -67,7 +68,7 @@ impl Watcher {
                 r2.open();
                 o.send(Event::Notice {
                     level: NoticeLevel::Warning,
-                    text: format!("trash: no se puede vigilar la papelera: {e}"),
+                    text: fill(tr("trash: cannot watch the trash: {e}"), &[("e", &e.to_string())]),
                 });
             }
         })?;
@@ -108,7 +109,7 @@ fn setup(cfg: &TrashConfig) -> std::io::Result<(Inotify, Vec<TrashDir>)> {
         }
     }
     if added == 0 {
-        return Err(std::io::Error::other("no se pudo vigilar ninguna papelera"));
+        return Err(std::io::Error::other(tr("could not watch any trash folder")));
     }
     Ok((ino, dirs))
 }

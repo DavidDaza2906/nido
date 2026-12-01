@@ -20,6 +20,7 @@ use highlight::{Class, Lang, MdLine, Span};
 use nido_core::entry::{Entry, EntryKind};
 use nido_core::event::PreviewContent;
 use nido_core::geom::{Point, Rect, Size};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::WindowId;
 use nido_core::input::{PointerKind, UiEvent};
 use nido_core::state::State;
@@ -67,7 +68,7 @@ fn grouped(n: u64) -> String {
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('.');
+            out.push(crate::list::format::thousands_sep());
         }
         out.push(c);
     }
@@ -90,27 +91,27 @@ pub fn details(state: &State, window: WindowId, image: Option<(u32, u32)>) -> Ve
     let Some(w) = state.window(window) else { return vec![] };
     let pane = w.pane();
     let Some(e) = current_entry(state, window) else { return vec![] };
-    let mut rows = vec![("Tipo".to_owned(), crate::list::kind_cell(e))];
+    let mut rows = vec![(tr("Kind").to_owned(), crate::list::kind_cell(e))];
     if !e.is_dir_like()
         && let Some(sz) = e.size
     {
         let exact = if sz >= 1024 { format!(" ({} bytes)", grouped(sz)) } else { String::new() };
-        rows.push(("Tamaño".into(), format!("{}{exact}", crate::sidebar::human_size(sz))));
+        rows.push((tr("Size").into(), format!("{}{exact}", crate::sidebar::human_size(sz))));
     }
     if let Some((w, h)) = image {
-        rows.push(("Resolución".into(), format!("{w} × {h} px")));
+        rows.push((tr("Resolution").into(), format!("{w} × {h} px")));
     }
     if let Some(t) = e.mtime {
-        rows.push(("Modificado".into(), format_time(t)));
+        rows.push((tr("Modified").into(), format_time(t)));
     }
     if let EntryKind::Symlink { target, .. } = &e.kind {
-        rows.push(("Enlace a".into(), target.display().to_string()));
+        rows.push((tr("Link to").into(), target.display().to_string()));
     }
     if e.mode != 0 {
-        rows.push(("Permisos".into(), perms(e.mode)));
+        rows.push((tr("Permissions").into(), perms(e.mode)));
     }
     if let Some(dir) = e.path.parent() {
-        rows.push(("Ubicación".into(), dir.display().to_string()));
+        rows.push((tr("Location").into(), dir.display().to_string()));
     }
     let sel = &pane.selection.ids;
     if sel.len() > 1 {
@@ -123,7 +124,10 @@ pub fn details(state: &State, window: WindowId, image: Option<(u32, u32)>) -> Ve
                 }
             }
         }
-        rows.push(("Selección".into(), format!("{n} elementos · {}", crate::sidebar::human_size(bytes))));
+        rows.push((
+            tr("Selection").into(),
+            fill(tr("{n} items · {size}"), &[("n", &n.to_string()), ("size", &crate::sidebar::human_size(bytes))]),
+        ));
     }
     rows
 }
@@ -295,7 +299,7 @@ impl PreviewPane {
         }
         let Some(p) = self.parsed.as_ref() else { return 0.0 };
         if p.lines.is_empty() {
-            self.note(canvas, body, cx, "(archivo vacío)", k.fg_dim);
+            self.note(canvas, body, cx, tr("(empty file)"), k.fg_dim);
             return 0.0;
         }
         canvas.clip_push(body, 0.0);
@@ -473,13 +477,13 @@ impl PreviewPane {
         let sm = text_style(theme.font.size_small, Weight::REGULAR);
         let more = list.len() >= FOLDER_PREVIEW_MAX;
         let head = if list.is_empty() {
-            "Carpeta vacía".to_string()
+            tr("Empty folder").to_string()
         } else if more {
-            format!("Primeros {} elementos", list.len())
+            fill(tr("First {n} items"), &[("n", &list.len().to_string())])
         } else if list.len() == 1 {
-            "1 elemento".to_string()
+            tr("1 item").to_string()
         } else {
-            format!("{} elementos", list.len())
+            fill(tr("{n} items"), &[("n", &list.len().to_string())])
         };
         let hl = cx.text.layout(&head, &sm, Some(body.w), s);
         let top = body.y - self.scroll;
@@ -536,7 +540,7 @@ impl Widget for PreviewPane {
             self.path = None;
             self.parsed = None;
             self.max_scroll = 0.0;
-            self.note(canvas, b.inset(pad), cx, "Nada seleccionado", theme.colors.fg_dim);
+            self.note(canvas, b.inset(pad), cx, tr("Nothing selected"), theme.colors.fg_dim);
             return;
         };
         if self.path.as_deref() != Some(e.path.as_path()) {
@@ -566,8 +570,8 @@ impl Widget for PreviewPane {
                     self.paint_image(canvas, body, cx, &img);
                 }
             }
-            Some(PreviewContent::Empty) => self.note(canvas, body, cx, "Sin vista previa", k.fg_dim),
-            Some(PreviewContent::Pending) => self.note(canvas, body, cx, "Cargando…", k.fg_dim),
+            Some(PreviewContent::Empty) => self.note(canvas, body, cx, tr("No preview"), k.fg_dim),
+            Some(PreviewContent::Pending) => self.note(canvas, body, cx, tr("Loading…"), k.fg_dim),
             Some(PreviewContent::Error(msg)) => self.note(canvas, body, cx, &msg, k.danger),
             Some(PreviewContent::Text { text, language }) => {
                 total = self.paint_text(canvas, body, cx, &text, language.as_deref());
@@ -579,7 +583,7 @@ impl Widget for PreviewPane {
                 // La nítida, o mientras llega, la que ya esté en memoria de otro tamaño.
                 match cx.thumbs.get(&p, px).or_else(|| memory_thumb(cx, &p)) {
                     Some(img) => self.paint_image(canvas, body, cx, &img),
-                    None => self.note(canvas, body, cx, "Cargando…", k.fg_dim),
+                    None => self.note(canvas, body, cx, tr("Loading…"), k.fg_dim),
                 }
             }
             Some(PreviewContent::Table { rows }) => total = self.paint_table(canvas, body, cx, &rows),

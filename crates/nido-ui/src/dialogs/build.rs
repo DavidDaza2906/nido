@@ -18,6 +18,7 @@ use nido_core::action::{ActionArgs, ActionId};
 use nido_core::config::InputContext;
 use nido_core::entry::Entry;
 use nido_core::event::AppInfo;
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{AppId, DeviceId, EntryId, JobId, PaneId};
 use nido_core::state::{Modal, Pane};
 use std::collections::BTreeMap;
@@ -60,7 +61,7 @@ fn pane_arg(a: ActionArgs, pane: PaneId) -> ActionArgs {
 fn name_list(paths: &[PathBuf], max: usize) -> String {
     let mut s: Vec<String> = paths.iter().take(max).map(|p| format!("• {}", file_name(p))).collect();
     if paths.len() > max {
-        s.push(format!("… y {} más", paths.len() - max));
+        s.push(fill(tr("… and {n} more"), &[("n", &(paths.len() - max).to_string())]));
     }
     s.join("\n")
 }
@@ -116,23 +117,23 @@ fn rename(cx: &Cx, pane: PaneId, entry: EntryId) -> Dialog {
     };
     let stem = names::stem_len(&name, is_dir);
     let old = name.clone();
-    let mut d = Dialog::new(if is_dir { "Renombrar carpeta" } else { "Renombrar" })
-        .text(format!("Nuevo nombre para «{name}»"), Tone::Dim)
-        .field("Nombre", &name, "")
+    let mut d = Dialog::new(if is_dir { tr("Rename folder") } else { tr("Rename") })
+        .text(fill(tr("New name for “{name}”"), &[("name", &name)]), Tone::Dim)
+        .field(tr("Name"), &name, "")
         .live(0, move |v: &Values, cx: &Cx| {
             let n = &v.fields[0];
             let mut l = Live::default();
             if let Some(p) = names::name_problem(n) {
                 l.error = Some(p.into());
             } else if *n != old && dir.as_ref().is_some_and(|d| exists_in(cx, pane, d, n)) {
-                l.error = Some(format!("Ya existe «{n}» en esta carpeta"));
+                l.error = Some(fill(tr("“{name}” already exists in this folder"), &[("name", n)]));
             } else if n.starts_with('.') && !old.starts_with('.') {
-                l.note = Some("Un nombre que empieza con punto queda oculto".into());
+                l.note = Some(tr("A name that starts with a dot is hidden").into());
             }
             l
         })
         .button(
-            DialogButton::new("Renombrar", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Rename"), BtnStyle::Primary, Role::Default, move |v| {
                 vec![act(
                     "ops.rename",
                     pane_arg(ActionArgs::new(), pane)
@@ -142,7 +143,7 @@ fn rename(cx: &Cx, pane: PaneId, entry: EntryId) -> Dialog {
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"));
+        .button(DialogButton::close(tr("Cancel")));
     // Se selecciona solo el nombre: la extensión queda fuera para no perderla al escribir.
     if let Some(tf) = d.field_mut(0) {
         tf.set_selection(0..stem);
@@ -164,7 +165,7 @@ fn rename_many(cx: &Cx, pane: PaneId, entries: &[EntryId]) -> Dialog {
         if v.fields[0].trim().is_empty() {
             return Err(String::new());
         }
-        let start: u64 = v.fields[1].trim().parse().map_err(|_| "El número inicial no es válido".to_string())?;
+        let start: u64 = v.fields[1].trim().parse().map_err(|_| tr("The starting number isn't valid").to_string())?;
         let pattern = names::simple_pattern(&v.fields[0]);
         Ok(items
             .iter()
@@ -173,11 +174,11 @@ fn rename_many(cx: &Cx, pane: PaneId, entries: &[EntryId]) -> Dialog {
             .collect())
     });
     let c1 = compute.clone();
-    Dialog::new("Renombrar varios")
+    Dialog::new(tr("Rename multiple"))
         .width(500.0)
-        .text(format!("Renombrar {}", names::count_label(n)), Tone::Dim)
-        .field("Nombre nuevo", "", "vacaciones")
-        .field("Empezar a contar en", "1", "")
+        .text(fill(tr("Rename {items}"), &[("items", &names::count_label(n))]), Tone::Dim)
+        .field(tr("New name"), "", tr("vacation"))
+        .field(tr("Start counting at"), "1", "")
         .live(n.min(6), move |v: &Values, cx: &Cx| {
             let mut l = Live::default();
             let new = match c1(v) {
@@ -197,25 +198,29 @@ fn rename_many(cx: &Cx, pane: PaneId, entries: &[EntryId]) -> Dialog {
             let mut seen = std::collections::HashSet::new();
             for name in &new {
                 if !seen.insert(name.as_str()) {
-                    l.error = Some(format!("«{name}» quedaría repetido"));
+                    l.error = Some(fill(tr("“{name}” would be repeated"), &[("name", name)]));
                     return l;
                 }
             }
             if let Some(d) = &dir {
                 for name in &new {
                     if !olds.contains(name) && exists_in(cx, pane, d, name) {
-                        l.error = Some(format!("Ya existe «{name}» en esta carpeta"));
+                        l.error = Some(fill(tr("“{name}” already exists in this folder"), &[("name", name)]));
                         return l;
                     }
                 }
             }
-            const HINT: &str = "Se numeran solos y conservan su extensión. # marca dónde va el número (## = 01). \
-                                Avanzado: {name} {ext} {n}";
-            l.note = Some(if olds.len() > 6 { format!("… y {} más. {HINT}", olds.len() - 6) } else { HINT.into() });
+            let hint = tr("They're numbered automatically and keep their extension. # marks where the number goes \
+                           (## = 01). Advanced: {name} {ext} {n}");
+            l.note = Some(if olds.len() > 6 {
+                format!("{}. {hint}", fill(tr("… and {n} more"), &[("n", &(olds.len() - 6).to_string())]))
+            } else {
+                hint.into()
+            });
             l
         })
         .button(
-            DialogButton::new("Renombrar", BtnStyle::Primary, Role::Default, move |v| match compute(v) {
+            DialogButton::new(tr("Rename"), BtnStyle::Primary, Role::Default, move |v| match compute(v) {
                 Ok(names) => vec![act(
                     "ops.rename_many",
                     pane_arg(ActionArgs::new(), pane).with("entries", ids.clone()).with("names", names),
@@ -224,37 +229,37 @@ fn rename_many(cx: &Cx, pane: PaneId, entries: &[EntryId]) -> Dialog {
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 fn new_item(cx: &Cx, pane: PaneId, folder: bool) -> Dialog {
     let dir = pane_dir(cx.state.pane(pane));
-    let base = if folder { "Carpeta nueva" } else { "Archivo nuevo.txt" };
+    let base = if folder { tr("New folder") } else { tr("New file.txt") };
     let name = match &dir {
         Some(d) => names::unique_name(base, folder, |n| exists_in(cx, pane, d, n)),
         None => base.to_string(),
     };
     let stem = names::stem_len(&name, folder);
     let id = if folder { "ops.mkdir" } else { "ops.touch" };
-    let mut d = Dialog::new(if folder { "Carpeta nueva" } else { "Archivo nuevo" })
-        .field("Nombre", &name, "")
+    let mut d = Dialog::new(if folder { tr("New folder") } else { tr("New file") })
+        .field(tr("Name"), &name, "")
         .live(0, move |v: &Values, cx: &Cx| {
             let n = &v.fields[0];
             let mut l = Live::default();
             if let Some(p) = names::name_problem(n) {
                 l.error = Some(p.into());
             } else if dir.as_ref().is_some_and(|d| exists_in(cx, pane, d, n)) {
-                l.error = Some(format!("Ya existe «{n}» en esta carpeta"));
+                l.error = Some(fill(tr("“{name}” already exists in this folder"), &[("name", n)]));
             }
             l
         })
         .button(
-            DialogButton::new("Crear", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Create"), BtnStyle::Primary, Role::Default, move |v| {
                 vec![(ActionId::new(id), pane_arg(ActionArgs::new(), pane).with("name", v.fields[0].clone()))]
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"));
+        .button(DialogButton::close(tr("Cancel")));
     if let Some(tf) = d.field_mut(0) {
         tf.set_selection(0..stem);
     }
@@ -279,14 +284,14 @@ fn entry_info(e: &Entry) -> String {
 fn conflict(cx: &Cx, job: JobId, src: &Path, dst: &Path, both_dirs: bool) -> Dialog {
     let name = file_name(dst);
     let parent = dst.parent().map(Path::to_path_buf);
-    let mut rows = vec![("Origen".to_string(), src.to_string_lossy().into_owned())];
+    let mut rows = vec![(tr("Source").to_string(), src.to_string_lossy().into_owned())];
     if let Some(e) = find_entry(cx, src) {
         let i = entry_info(e);
         if !i.is_empty() {
             rows.push(("".into(), i));
         }
     }
-    rows.push(("Destino".into(), dst.to_string_lossy().into_owned()));
+    rows.push((tr("Destination").into(), dst.to_string_lossy().into_owned()));
     if let Some(e) = find_entry(cx, dst) {
         let i = entry_info(e);
         if !i.is_empty() {
@@ -309,34 +314,34 @@ fn conflict(cx: &Cx, job: JobId, src: &Path, dst: &Path, both_dirs: bool) -> Dia
             )]
         }
     };
-    let mut d = Dialog::new(if both_dirs { "La carpeta ya existe" } else { "El archivo ya existe" })
+    let mut d = Dialog::new(if both_dirs { tr("The folder already exists") } else { tr("The file already exists") })
         .width(560.0)
-        .text(format!("«{name}» ya existe en el destino."), Tone::Bold)
+        .text(fill(tr("“{name}” already exists at the destination."), &[("name", &name)]), Tone::Bold)
         .rows(rows)
-        .field("O guardar con otro nombre", &suggestion, "")
-        .check("Aplicar a todos los conflictos de este trabajo", false)
+        .field(tr("Or save with another name"), &suggestion, "")
+        .check(tr("Apply to all conflicts in this job"), false)
         .live(0, move |v: &Values, cx: &Cx| {
             let n = &v.fields[0];
             let mut l = Live::default();
             if let Some(p) = names::name_problem(n) {
                 l.error = Some(p.into());
             } else if *n == existing {
-                l.error = Some("Ese es el nombre que ya existe".into());
+                l.error = Some(tr("That's the name that already exists").into());
             } else if parent.as_ref().is_some_and(|d| cx.state.panes().any(|p| p.listing.by_path(&d.join(n)).is_some()))
             {
-                l.error = Some(format!("Ya existe «{n}» en el destino"));
+                l.error = Some(fill(tr("“{name}” already exists at the destination"), &[("name", n)]));
             }
             l
         })
-        .button(DialogButton::new("Reemplazar", BtnStyle::Danger, Role::None, answer("replace")))
-        .button(DialogButton::new("Saltar", BtnStyle::Normal, Role::None, answer("skip")))
-        .button(DialogButton::new("Mantener ambos", BtnStyle::Primary, Role::Default, answer("keep_both")));
+        .button(DialogButton::new(tr("Replace"), BtnStyle::Danger, Role::None, answer("replace")))
+        .button(DialogButton::new(tr("Skip"), BtnStyle::Normal, Role::None, answer("skip")))
+        .button(DialogButton::new(tr("Keep both"), BtnStyle::Primary, Role::Default, answer("keep_both")));
     if both_dirs {
-        d = d.button(DialogButton::new("Fusionar", BtnStyle::Normal, Role::None, answer("merge")));
+        d = d.button(DialogButton::new(tr("Merge"), BtnStyle::Normal, Role::None, answer("merge")));
     }
     d = d
         .button(
-            DialogButton::new("Renombrar", BtnStyle::Normal, Role::Edited, move |v| {
+            DialogButton::new(tr("Rename"), BtnStyle::Normal, Role::Edited, move |v| {
                 vec![act(
                     "ops.answer_conflict",
                     ActionArgs::new()
@@ -348,7 +353,7 @@ fn conflict(cx: &Cx, job: JobId, src: &Path, dst: &Path, both_dirs: bool) -> Dia
             })
             .needs_valid(),
         )
-        .button(DialogButton::new("Cancelar trabajo", BtnStyle::Normal, Role::Cancel, |_| vec![escape()]));
+        .button(DialogButton::new(tr("Cancel job"), BtnStyle::Normal, Role::Cancel, |_| vec![escape()]));
     if let Some(tf) = d.field_mut(0) {
         let stem = names::stem_len(&suggestion, both_dirs);
         tf.set_selection(0..stem);
@@ -360,48 +365,54 @@ fn conflict(cx: &Cx, job: JobId, src: &Path, dst: &Path, both_dirs: bool) -> Dia
 
 fn confirm_delete(paths: &[PathBuf]) -> Dialog {
     let p = paths.to_vec();
-    Dialog::new("Borrar para siempre")
-        .text(format!("¿Borrar {} para siempre? No se puede deshacer.", names::count_label(paths.len())), Tone::Normal)
+    Dialog::new(tr("Delete permanently"))
+        .text(
+            fill(
+                tr("Delete {items} permanently? This can't be undone."),
+                &[("items", &names::count_label(paths.len()))],
+            ),
+            Tone::Normal,
+        )
         .text(name_list(paths, 5), Tone::Dim)
-        .button(DialogButton::new("Borrar", BtnStyle::Danger, Role::Default, move |_| {
+        .button(DialogButton::new(tr("Delete"), BtnStyle::Danger, Role::Default, move |_| {
             vec![act("ops.delete", ActionArgs::new().set_paths("paths", &p).with("confirmed", true))]
         }))
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 fn confirm_trash(paths: &[PathBuf]) -> Dialog {
     let p = paths.to_vec();
-    Dialog::new("Mover a la papelera")
-        .text(format!("¿Mover {} a la papelera?", names::count_label(paths.len())), Tone::Normal)
+    Dialog::new(tr("Move to Trash"))
+        .text(fill(tr("Move {items} to the Trash?"), &[("items", &names::count_label(paths.len()))]), Tone::Normal)
         .text(name_list(paths, 5), Tone::Dim)
-        .button(DialogButton::new("Mover a la papelera", BtnStyle::Primary, Role::Default, move |_| {
+        .button(DialogButton::new(tr("Move to Trash"), BtnStyle::Primary, Role::Default, move |_| {
             vec![act("ops.trash", ActionArgs::new().set_paths("paths", &p).with("confirmed", true))]
         }))
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 fn confirm_empty_trash() -> Dialog {
-    Dialog::new("Vaciar la papelera")
-        .text("Todo lo que hay en la papelera se borrará para siempre. No se puede deshacer.", Tone::Normal)
-        .button(DialogButton::new("Vaciar la papelera", BtnStyle::Danger, Role::Default, |_| {
+    Dialog::new(tr("Empty Trash"))
+        .text(tr("Everything in the Trash will be deleted permanently. This can't be undone."), Tone::Normal)
+        .button(DialogButton::new(tr("Empty Trash"), BtnStyle::Danger, Role::Default, |_| {
             vec![act("ops.empty_trash", ActionArgs::new().with("confirmed", true))]
         }))
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 fn confirm_overwrite(paths: &[PathBuf]) -> Dialog {
     let target = paths.first().cloned().unwrap_or_default();
     let name = file_name(&target);
-    Dialog::new("El archivo ya existe")
-        .text(format!("«{name}» ya existe. ¿Quieres reemplazarlo?"), Tone::Normal)
+    Dialog::new(tr("The file already exists"))
+        .text(fill(tr("“{name}” already exists. Do you want to replace it?"), &[("name", &name)]), Tone::Normal)
         .text(target.to_string_lossy().into_owned(), Tone::Dim)
-        .button(DialogButton::new("Reemplazar", BtnStyle::Danger, Role::Default, move |_| {
+        .button(DialogButton::new(tr("Replace"), BtnStyle::Danger, Role::Default, move |_| {
             vec![act(
                 "pick.accept",
                 ActionArgs::new().with("name", target.to_string_lossy().into_owned()).with("confirmed", true),
             )]
         }))
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 // ------------------------------------------------------------------ propiedades y abrir con
@@ -411,7 +422,13 @@ fn properties(cx: &Cx, paths: &[PathBuf], ex: &Extras) -> Dialog {
     let counting = |ds: &DirSizeInfo| {
         let mut s = format!("{} ({} bytes)", human_size(ds.bytes), group_digits(ds.bytes));
         if ds.files + ds.dirs > 0 {
-            s.push_str(&format!(" · {} archivos, {} carpetas", ds.files, ds.dirs));
+            s.push_str(&format!(
+                " · {}",
+                fill(
+                    tr("{files} files, {dirs} folders"),
+                    &[("files", &ds.files.to_string()), ("dirs", &ds.dirs.to_string())]
+                )
+            ));
         }
         if !ds.done {
             s.push_str(" …");
@@ -424,63 +441,63 @@ fn properties(cx: &Cx, paths: &[PathBuf], ex: &Extras) -> Dialog {
     if let [one] = paths {
         let e = find_entry(cx, one);
         title = file_name(one);
-        rows.push(("Nombre".into(), file_name(one)));
-        rows.push(("Ubicación".into(), one.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()));
+        rows.push((tr("Name").into(), file_name(one)));
+        rows.push((tr("Location").into(), one.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()));
         if let Some(e) = e {
             let kind = kind_cell(e);
             match &e.mime {
-                Some(m) => rows.push(("Tipo".into(), format!("{kind} ({})", m.0))),
-                None => rows.push(("Tipo".into(), kind)),
+                Some(m) => rows.push((tr("Kind").into(), format!("{kind} ({})", m.0))),
+                None => rows.push((tr("Kind").into(), kind)),
             }
             mime_for_open = e.mime.as_ref().map(|m| m.0.clone());
             if let nido_core::entry::EntryKind::Symlink { target, .. } = &e.kind {
-                rows.push(("Apunta a".into(), target.to_string_lossy().into_owned()));
+                rows.push((tr("Points to").into(), target.to_string_lossy().into_owned()));
             }
             let size = if e.is_dir_like() {
-                ds.map(counting).unwrap_or_else(|| "Calculando…".into())
+                ds.map(counting).unwrap_or_else(|| tr("Calculating…").into())
             } else {
                 match e.size {
                     Some(s) => format!("{} ({} bytes)", human_size(s), group_digits(s)),
-                    None => "Desconocido".into(),
+                    None => tr("Unknown").into(),
                 }
             };
-            rows.push(("Tamaño".into(), size));
+            rows.push((tr("Size").into(), size));
             if let Some(t) = e.mtime {
-                rows.push(("Modificado".into(), fmt::date(t)));
+                rows.push((tr("Modified").into(), fmt::date(t)));
             }
-            rows.push(("Permisos".into(), fmt::perms(e.mode)));
+            rows.push((tr("Permissions").into(), fmt::perms(e.mode)));
             if let Some(t) = &e.trash {
-                rows.push(("Estaba en".into(), t.original.to_string_lossy().into_owned()));
+                rows.push((tr("Original location").into(), t.original.to_string_lossy().into_owned()));
                 if let Some(d) = t.deleted {
-                    rows.push(("Borrado".into(), fmt::date(d)));
+                    rows.push((tr("Deleted").into(), fmt::date(d)));
                 }
             }
         } else {
-            rows.push(("Tamaño".into(), ds.map(counting).unwrap_or_else(|| "Calculando…".into())));
+            rows.push((tr("Size").into(), ds.map(counting).unwrap_or_else(|| tr("Calculating…").into())));
         }
     } else {
         title = names::count_label(paths.len());
-        rows.push(("Elementos".into(), names::count_label(paths.len())));
+        rows.push((tr("Items").into(), names::count_label(paths.len())));
         let parents: Vec<&Path> = paths.iter().filter_map(|p| p.parent()).collect();
         if let Some(first) = parents.first()
             && parents.iter().all(|p| p == first)
         {
-            rows.push(("Ubicación".into(), first.to_string_lossy().into_owned()));
+            rows.push((tr("Location").into(), first.to_string_lossy().into_owned()));
         }
-        rows.push(("Tamaño total".into(), ds.map(counting).unwrap_or_else(|| "Calculando…".into())));
+        rows.push((tr("Total size").into(), ds.map(counting).unwrap_or_else(|| tr("Calculating…").into())));
     }
     let p = paths.to_vec();
     let mut open_args = ActionArgs::new().set_paths("paths", &p);
     if let Some(m) = mime_for_open {
         open_args = open_args.with("mime", m);
     }
-    Dialog::new(&format!("Propiedades de {title}"))
+    Dialog::new(&fill(tr("{name} properties"), &[("name", &title)]))
         .width(520.0)
         .rows(rows)
-        .button(DialogButton::new("Abrir con…", BtnStyle::Normal, Role::None, move |_| {
+        .button(DialogButton::new(tr("Open with…"), BtnStyle::Normal, Role::None, move |_| {
             vec![escape(), act("open.with_dialog", open_args.clone())]
         }))
-        .button(DialogButton::new("Cerrar", BtnStyle::Primary, Role::Default, |_| vec![escape()]))
+        .button(DialogButton::new(tr("Close"), BtnStyle::Primary, Role::Default, |_| vec![escape()]))
 }
 
 /// `1 234 567`.
@@ -489,7 +506,7 @@ fn group_digits(n: u64) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('\u{a0}');
+            out.push(crate::list::format::thousands_sep());
         }
         out.push(c);
     }
@@ -503,7 +520,7 @@ fn open_with(paths: &[PathBuf], mime: &str, ex: &Extras) -> Dialog {
         .flatten()
         .map(|a| ListItem {
             label: a.name.clone(),
-            detail: (ex.default_app.as_ref() == Some(&a.id)).then(|| "predeterminada".to_string()),
+            detail: (ex.default_app.as_ref() == Some(&a.id)).then(|| tr("default").to_string()),
             icon: a.icon.clone(),
         })
         .collect();
@@ -513,21 +530,21 @@ fn open_with(paths: &[PathBuf], mime: &str, ex: &Extras) -> Dialog {
     let none = !waiting && ids.is_empty();
     let p = paths.to_vec();
     let known_mime = mime != "*" && !mime.is_empty();
-    let mut d = Dialog::new("Abrir con")
+    let mut d = Dialog::new(tr("Open with"))
         .width(460.0)
-        .text(format!("Elige con qué abrir {}", names::count_label(paths.len())), Tone::Dim)
+        .text(fill(tr("Choose what to open {items} with"), &[("items", &names::count_label(paths.len()))]), Tone::Dim)
         .list(
             items,
             selected,
             7,
-            if waiting { "Buscando aplicaciones…" } else { "No hay aplicaciones para este tipo" },
+            if waiting { tr("Looking for applications…") } else { tr("No applications for this type") },
         );
     if known_mime {
-        d = d.check("Usarla siempre para este tipo de archivo", false);
+        d = d.check(tr("Always use it for this file type"), false);
     }
     d.live(0, move |_, _| Live { error: (waiting || none).then(String::new), ..Default::default() })
         .button(
-            DialogButton::new("Abrir", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Open"), BtnStyle::Primary, Role::Default, move |v| {
                 let Some(app) = ids.get(v.item) else { return vec![] };
                 vec![act(
                     "open.with",
@@ -539,44 +556,41 @@ fn open_with(paths: &[PathBuf], mime: &str, ex: &Extras) -> Dialog {
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 // ------------------------------------------------------------------ red, contraseña, errores
 
 fn connect_server() -> Dialog {
-    Dialog::new("Conectar a un servidor")
+    Dialog::new(tr("Connect to server"))
         .width(480.0)
-        .text("Escribe la dirección del recurso.", Tone::Dim)
-        .field("Dirección", "", "smb://servidor/recurso")
-        .text(
-            "Ejemplos: smb://servidor/recurso · sftp://usuario@equipo/ruta · ftp://servidor · dav://servidor/ruta",
-            Tone::Dim,
-        )
+        .text(tr("Type the address of the share."), Tone::Dim)
+        .field(tr("Address"), "", tr("smb://server/share"))
+        .text(tr("Examples: smb://server/share · sftp://user@host/path · ftp://server · dav://server/path"), Tone::Dim)
         .live(0, |v: &Values, _: &Cx| {
             let u = v.fields[0].trim();
             let mut l = Live::default();
             if u.is_empty() {
                 l.error = Some(String::new());
             } else if !u.contains("://") || u.starts_with("://") || u.ends_with("://") {
-                l.error = Some("Debe tener la forma esquema://servidor/ruta".into());
+                l.error = Some(tr("It must look like scheme://server/path").into());
             }
             l
         })
         .button(
-            DialogButton::new("Conectar", BtnStyle::Primary, Role::Default, |v| {
+            DialogButton::new(tr("Connect"), BtnStyle::Primary, Role::Default, |v| {
                 vec![act("dev.connect", ActionArgs::new().with("url", v.fields[0].trim().to_string()))]
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 /// «Cambiar nombre» de un lugar o de un servidor de la barra lateral.
 fn rename_sidebar(cx: &Cx, place: Option<usize>, url: Option<&str>) -> Dialog {
     let cfg = &cx.state.config;
     let (title, now, args) = match (place.and_then(|i| cfg.places.get(i).map(|p| (i, p))), url) {
-        (Some((i, p)), _) => ("Cambiar nombre del lugar", p.label.clone(), ActionArgs::new().with("place", i as i64)),
+        (Some((i, p)), _) => (tr("Rename place"), p.label.clone(), ActionArgs::new().with("place", i as i64)),
         (None, Some(u)) => {
             let system = cx
                 .state
@@ -586,22 +600,22 @@ fn rename_sidebar(cx: &Cx, place: Option<usize>, url: Option<&str>) -> Dialog {
                 .map(|d| d.label.clone())
                 .unwrap_or_else(|| u.to_string());
             let now = cfg.server_names.get(u).cloned().unwrap_or(system);
-            ("Cambiar nombre del servidor", now, ActionArgs::new().with("url", u.to_string()))
+            (tr("Rename server"), now, ActionArgs::new().with("url", u.to_string()))
         }
-        (None, None) => ("Cambiar nombre", String::new(), ActionArgs::new()),
+        (None, None) => (tr("Rename"), String::new(), ActionArgs::new()),
     };
     let is_server = place.is_none();
-    let mut d = Dialog::new(title).text(format!("Nuevo nombre para «{now}»"), Tone::Dim);
+    let mut d = Dialog::new(title).text(fill(tr("New name for “{name}”"), &[("name", &now)]), Tone::Dim);
     if let Some(u) = url.filter(|_| is_server) {
         d = d.text(u, Tone::Dim);
     }
     let mut d = d
-        .field("Nombre", &now, "")
+        .field(tr("Name"), &now, "")
         .live(0, move |v: &Values, _: &Cx| {
             let mut l = Live::default();
             if v.fields[0].trim().is_empty() {
                 if is_server {
-                    l.note = Some("Vacío: vuelve al nombre de siempre".into());
+                    l.note = Some(tr("Empty: goes back to the usual name").into());
                 } else {
                     l.error = Some(String::new());
                 }
@@ -609,12 +623,12 @@ fn rename_sidebar(cx: &Cx, place: Option<usize>, url: Option<&str>) -> Dialog {
             l
         })
         .button(
-            DialogButton::new("Cambiar", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Change"), BtnStyle::Primary, Role::Default, move |v| {
                 vec![act("sidebar.set_name", args.clone().with("name", v.fields[0].trim().to_string()))]
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"));
+        .button(DialogButton::close(tr("Cancel")));
     // Todo seleccionado: escribir reemplaza el nombre.
     if let Some(tf) = d.field_mut(0) {
         tf.select_all();
@@ -624,20 +638,20 @@ fn rename_sidebar(cx: &Cx, place: Option<usize>, url: Option<&str>) -> Dialog {
 
 fn password(cx: &Cx, device: DeviceId, error: Option<&str>) -> Dialog {
     let label = cx.state.devices.iter().find(|d| d.id == device).map(|d| d.label.clone());
-    let mut d = Dialog::new("Contraseña del disco").text(
+    let mut d = Dialog::new(tr("Drive password")).text(
         match &label {
-            Some(l) => format!("«{l}» está cifrado. Escribe la contraseña para desbloquearlo."),
-            None => "El disco está cifrado. Escribe la contraseña para desbloquearlo.".to_string(),
+            Some(l) => fill(tr("“{name}” is encrypted. Type the password to unlock it."), &[("name", l)]),
+            None => tr("The drive is encrypted. Type the password to unlock it.").to_string(),
         },
         Tone::Normal,
     );
     if let Some(e) = error {
         d = d.text(e, Tone::Danger);
     }
-    d.secret("Contraseña")
+    d.secret(tr("Password"))
         .live(0, |v: &Values, _: &Cx| Live { error: v.fields[0].is_empty().then(String::new), ..Default::default() })
         .button(
-            DialogButton::new("Desbloquear", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Unlock"), BtnStyle::Primary, Role::Default, move |v| {
                 vec![act(
                     "dev.unlock",
                     ActionArgs::new()
@@ -647,57 +661,59 @@ fn password(cx: &Cx, device: DeviceId, error: Option<&str>) -> Dialog {
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 fn vault_password(cipher: &Path, error: Option<&str>) -> Dialog {
-    let mut d = Dialog::new("Bóveda cifrada")
-        .text(format!("«{}» está cifrada. Escribe la contraseña para abrirla.", file_name(cipher)), Tone::Normal);
+    let mut d = Dialog::new(tr("Encrypted vault")).text(
+        fill(tr("“{name}” is an encrypted vault. Type the password to open it."), &[("name", &file_name(cipher))]),
+        Tone::Normal,
+    );
     if let Some(e) = error {
         d = d.text(e, Tone::Danger);
     }
-    d.secret("Contraseña")
+    d.secret(tr("Password"))
         .live(0, |v: &Values, _: &Cx| Live { error: v.fields[0].is_empty().then(String::new), ..Default::default() })
         .button(
-            DialogButton::new("Abrir", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Open"), BtnStyle::Primary, Role::Default, move |v| {
                 vec![act("vault.unlock", ActionArgs::new().with("passphrase", v.fields[0].clone()))]
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 /// Las bóvedas: el contenido y los nombres quedan cifrados en disco; sin la contraseña no hay
 /// forma de recuperarlos, así que se pide dos veces.
 fn vault_new(working: bool, error: Option<&str>) -> Dialog {
-    let mut d = Dialog::new("Bóveda cifrada nueva").text(
-        "Lo que guardes adentro queda cifrado. Si olvidas la contraseña, no hay forma de recuperarlo.",
+    let mut d = Dialog::new(tr("New encrypted vault")).text(
+        tr("What you keep inside is encrypted. If you forget the password, there's no way to recover it."),
         Tone::Dim,
     );
     if working {
-        d = d.text("Creando la bóveda…", Tone::Normal);
+        d = d.text(tr("Creating the vault…"), Tone::Normal);
     }
     if let Some(e) = error {
         d = d.text(e, Tone::Danger);
     }
-    d.field("Nombre", "Bóveda", "")
-        .secret("Contraseña")
-        .secret("Repetir la contraseña")
+    d.field(tr("Name"), tr("Vault"), "")
+        .secret(tr("Password"))
+        .secret(tr("Repeat the password"))
         .live(0, |v: &Values, _: &Cx| {
             let name = v.fields[0].trim();
             let error = if name.is_empty() || name.contains('/') || name == "." || name == ".." {
                 Some(String::new())
             } else if v.fields[1].chars().count() < 8 {
-                Some(if v.fields[1].is_empty() { String::new() } else { "Al menos 8 caracteres".into() })
+                Some(if v.fields[1].is_empty() { String::new() } else { tr("At least 8 characters").into() })
             } else if v.fields[1] != v.fields[2] {
-                Some(if v.fields[2].is_empty() { String::new() } else { "Las contraseñas no coinciden".into() })
+                Some(if v.fields[2].is_empty() { String::new() } else { tr("The passwords don't match").into() })
             } else {
                 None
             };
             Live { error, ..Default::default() }
         })
         .button(
-            DialogButton::new("Crear", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Create"), BtnStyle::Primary, Role::Default, move |v| {
                 vec![act(
                     "vault.create",
                     ActionArgs::new()
@@ -707,12 +723,12 @@ fn vault_new(working: bool, error: Option<&str>) -> Dialog {
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 fn error(text: &str) -> Dialog {
-    Dialog::new("Error").text(text, Tone::Normal).button(DialogButton::new(
-        "Aceptar",
+    Dialog::new(tr("Error")).text(text, Tone::Normal).button(DialogButton::new(
+        tr("OK"),
         BtnStyle::Primary,
         Role::Default,
         |_| vec![escape()],
@@ -729,7 +745,7 @@ fn compress(cx: &Cx, pane: PaneId, paths: &[PathBuf]) -> Dialog {
             let is_dir = find_entry(cx, one).is_some_and(|e| e.is_dir_like());
             n[..names::stem_len(&n, is_dir)].to_string()
         }
-        _ => dir.as_ref().map(|d| file_name(d)).filter(|n| !n.is_empty()).unwrap_or_else(|| "archivo".into()),
+        _ => dir.as_ref().map(|d| file_name(d)).filter(|n| !n.is_empty()).unwrap_or_else(|| tr("archive").into()),
     };
     let p = paths.to_vec();
     let dir2 = dir.clone();
@@ -738,10 +754,10 @@ fn compress(cx: &Cx, pane: PaneId, paths: &[PathBuf]) -> Dialog {
         Some(dir2.clone()?.join(format!("{}.{ext}", v.fields[0])))
     };
     let dest2 = dest_of.clone();
-    let mut d = Dialog::new("Comprimir")
-        .text(format!("Comprimir {} en un archivo", names::count_label(paths.len())), Tone::Dim)
-        .field("Nombre", &base, "")
-        .choice("Formato", FORMATS.iter().map(|f| format!(".{f}")).collect(), 0)
+    let mut d = Dialog::new(tr("Compress"))
+        .text(fill(tr("Compress {items} into an archive"), &[("items", &names::count_label(paths.len()))]), Tone::Dim)
+        .field(tr("Name"), &base, "")
+        .choice(tr("Format"), FORMATS.iter().map(|f| format!(".{f}")).collect(), 0)
         .live(0, move |v: &Values, cx: &Cx| {
             let mut l = Live::default();
             let n = &v.fields[0];
@@ -749,16 +765,16 @@ fn compress(cx: &Cx, pane: PaneId, paths: &[PathBuf]) -> Dialog {
             if let Some(p) = names::name_problem(n) {
                 l.error = Some(p.into());
             } else if dest2(v).is_none() {
-                l.error = Some("No se sabe dónde crear el archivo".into());
+                l.error = Some(tr("Don't know where to create the archive").into());
             } else if dir.as_ref().is_some_and(|d| exists_in(cx, pane, d, &full)) {
-                l.error = Some(format!("Ya existe «{full}» en esta carpeta"));
+                l.error = Some(fill(tr("“{name}” already exists in this folder"), &[("name", &full)]));
             } else {
-                l.note = Some(format!("Se creará «{full}»"));
+                l.note = Some(fill(tr("“{name}” will be created"), &[("name", &full)]));
             }
             l
         })
         .button(
-            DialogButton::new("Comprimir", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Compress"), BtnStyle::Primary, Role::Default, move |v| {
                 let Some(dest) = dest_of(v) else { return vec![] };
                 vec![act(
                     "ops.compress",
@@ -767,7 +783,7 @@ fn compress(cx: &Cx, pane: PaneId, paths: &[PathBuf]) -> Dialog {
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cancelar"));
+        .button(DialogButton::close(tr("Cancel")));
     if let Some(tf) = d.field_mut(0) {
         tf.select_all();
     }
@@ -785,13 +801,19 @@ fn drop_ask(pane: PaneId, dest: &Path, paths: &[PathBuf]) -> Dialog {
             )]
         }
     };
-    Dialog::new("Soltar aquí")
-        .text(format!("¿Qué hacer con {} en «{}»?", names::count_label(paths.len()), file_name(dest)), Tone::Normal)
+    Dialog::new(tr("Drop here"))
+        .text(
+            fill(
+                tr("What to do with {items} in “{dest}”?"),
+                &[("items", &names::count_label(paths.len())), ("dest", &file_name(dest))],
+            ),
+            Tone::Normal,
+        )
         .text(name_list(paths, 4), Tone::Dim)
-        .button(DialogButton::new("Mover", BtnStyle::Normal, Role::None, choose("move")))
-        .button(DialogButton::new("Copiar", BtnStyle::Primary, Role::Default, choose("copy")))
-        .button(DialogButton::new("Enlazar", BtnStyle::Normal, Role::None, choose("link")))
-        .button(DialogButton::close("Cancelar"))
+        .button(DialogButton::new(tr("Move"), BtnStyle::Normal, Role::None, choose("move")))
+        .button(DialogButton::new(tr("Copy"), BtnStyle::Primary, Role::Default, choose("copy")))
+        .button(DialogButton::new(tr("Create link"), BtnStyle::Normal, Role::None, choose("link")))
+        .button(DialogButton::close(tr("Cancel")))
 }
 
 // ------------------------------------------------------------------ ayuda
@@ -800,17 +822,19 @@ fn drop_ask(pane: PaneId, dest: &Path, paths: &[PathBuf]) -> Dialog {
 fn group_of(id: &str) -> (usize, String) {
     let prefix = id.split('.').next().unwrap_or(id);
     let (n, name) = match prefix {
-        "nav" => (0, "Navegar"),
-        "sel" => (1, "Selección"),
-        "ops" => (2, "Archivos"),
-        "open" => (3, "Abrir"),
-        "view" => (4, "Vista"),
-        "tab" => (5, "Pestañas"),
-        "pane" => (6, "Paneles"),
-        "win" => (7, "Ventana"),
-        "dev" => (8, "Dispositivos"),
-        p if id.starts_with("plugin:") => return (10, format!("Plugin {}", p.trim_start_matches("plugin:"))),
-        _ => return (9, "Otros".into()),
+        "nav" => (0, tr("Navigate")),
+        "sel" => (1, tr("Selection")),
+        "ops" => (2, tr("Files")),
+        "open" => (3, tr("Open")),
+        "view" => (4, tr("View")),
+        "tab" => (5, tr("Tabs")),
+        "pane" => (6, tr("Panes")),
+        "win" => (7, tr("Window")),
+        "dev" => (8, tr("Devices")),
+        p if id.starts_with("plugin:") => {
+            return (10, fill(tr("Plugin {name}"), &[("name", p.trim_start_matches("plugin:"))]));
+        }
+        _ => return (9, tr("Other").into()),
     };
     (n, name.into())
 }
@@ -840,20 +864,20 @@ fn palette(cx: &Cx) -> Dialog {
     acts.sort_by_key(|a| a.0.label.to_lowercase());
     let ids: Vec<ActionId> = acts.iter().map(|a| a.1.clone()).collect();
     let items: Vec<ListItem> = acts.into_iter().map(|a| a.0).collect();
-    Dialog::new("Paleta de comandos")
+    Dialog::new(tr("Command palette"))
         .width(520.0)
-        .field("", "", "Escribe lo que quieres hacer…")
-        .list(items, 0, 10, "Ninguna acción coincide")
+        .field("", "", tr("Type what you want to do…"))
+        .list(items, 0, 10, tr("No action matches"))
         .filter_list(0)
         .live(0, |v, _| Live { error: (v.item == usize::MAX).then(String::new), ..Default::default() })
         .button(
-            DialogButton::new("Ejecutar", BtnStyle::Primary, Role::Default, move |v| {
+            DialogButton::new(tr("Run"), BtnStyle::Primary, Role::Default, move |v| {
                 let Some(id) = ids.get(v.item) else { return vec![] };
                 vec![escape(), (id.clone(), ActionArgs::new())]
             })
             .needs_valid(),
         )
-        .button(DialogButton::close("Cerrar"))
+        .button(DialogButton::close(tr("Close")))
 }
 
 fn help(cx: &Cx) -> Dialog {
@@ -874,8 +898,8 @@ fn help(cx: &Cx) -> Dialog {
         groups.entry(group_of(info.id.as_str())).or_default().push((info.title, labels.join("  ·  ")));
     }
     let sections: Vec<Section> = groups.into_iter().map(|((_, heading), rows)| Section { heading, rows }).collect();
-    Dialog::new("Atajos de teclado").width(560.0).sections(sections).button(DialogButton::new(
-        "Cerrar",
+    Dialog::new(tr("Keyboard shortcuts")).width(560.0).sections(sections).button(DialogButton::new(
+        tr("Close"),
         BtnStyle::Primary,
         Role::Default,
         |_| vec![escape()],

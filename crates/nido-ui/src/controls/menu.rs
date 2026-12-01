@@ -34,6 +34,7 @@ use crate::{Constraints, Cx, PlatformRequest, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId, Query};
 use nido_core::config::{InputContext, MenuItem, MenuWhen};
 use nido_core::geom::{Point, Rect, Size};
+use nido_core::i18n::tr_dyn;
 use nido_core::input::{Button, PointerKind, UiEvent};
 use nido_core::state::{MenuContext, MenuTarget, OpenMenu, State};
 use nido_px::{Canvas, Filter, Overflow, TextStyle, Weight};
@@ -143,7 +144,7 @@ impl<'a> MenuBuilder<'a> {
                     continue;
                 }
                 let enabled = rows.iter().any(MenuRow::selectable);
-                let label = it.label.clone().unwrap_or_default();
+                let label = it.label.as_deref().map(tr_dyn).unwrap_or_default();
                 out.push(MenuRow::Submenu { label, icon: it.icon.clone(), rows, enabled });
             } else if let Some(sp) = &it.special {
                 let extra: Vec<MenuItem> = match self.specials.get(sp) {
@@ -164,7 +165,8 @@ impl<'a> MenuBuilder<'a> {
                 let info = cx.actions.info(action);
                 let label = it
                     .label
-                    .clone()
+                    .as_deref()
+                    .map(tr_dyn)
                     .or_else(|| info.as_ref().map(|i| i.title.clone()))
                     .unwrap_or_else(|| action.as_str().to_string());
                 let icon = it.icon.clone().or_else(|| info.and_then(|i| i.icon));
@@ -303,7 +305,7 @@ impl Menu {
     }
 
     /// Cambia las filas del nivel 0 sin mover ni redimensionar el popup (para cuando llegan
-    /// las apps de "Abrir con" con el menú ya abierto). Solo si la cantidad de filas es la
+    /// las apps de "Open with" con el menú ya abierto). Solo si la cantidad de filas es la
     /// misma: los índices del hover y del submenú abierto siguen valiendo. Devuelve si se
     /// cambió.
     pub fn replace_rows(&mut self, rows: Vec<MenuRow>) -> bool {
@@ -822,18 +824,18 @@ mod tests {
         kit.bind("ctrl+x", "ops.cut");
         kit.bind("delete", "ops.trash");
         kit.bind("f2", "ops.rename");
-        kit.actions.titles.insert("ops.copy".into(), "Copiar".into());
-        kit.actions.titles.insert("ops.cut".into(), "Cortar".into());
-        kit.actions.titles.insert("ops.trash".into(), "Mover a la papelera".into());
-        kit.actions.titles.insert("ops.rename".into(), "Renombrar".into());
-        kit.actions.titles.insert("ops.duplicate".into(), "Duplicar".into());
-        kit.actions.titles.insert("open.properties".into(), "Propiedades".into());
+        kit.actions.titles.insert("ops.copy".into(), "Copy".into());
+        kit.actions.titles.insert("ops.cut".into(), "Cut".into());
+        kit.actions.titles.insert("ops.trash".into(), "Move to Trash".into());
+        kit.actions.titles.insert("ops.rename".into(), "Rename".into());
+        kit.actions.titles.insert("ops.duplicate".into(), "Duplicate".into());
+        kit.actions.titles.insert("open.properties".into(), "Properties".into());
         kit.actions.disabled.insert("ops.cut".into());
         kit.plugins.items.push(PluginMenuEntry {
             context: MenuContext::File,
             item: MenuItem {
                 action: Some(ActionId::new("plugin:img.rotar")),
-                label: Some("Rotar imagen".into()),
+                label: Some("Rotate image".into()),
                 when: Some(MenuWhen { mime: vec!["image/*".into()], ..Default::default() }),
                 ..Default::default()
             },
@@ -842,7 +844,7 @@ mod tests {
             context: MenuContext::File,
             item: MenuItem {
                 action: Some(ActionId::new("plugin:pdf.unir")),
-                label: Some("Unir PDF".into()),
+                label: Some("Merge PDFs".into()),
                 when: Some(MenuWhen { mime: vec!["application/pdf".into()], ..Default::default() }),
                 ..Default::default()
             },
@@ -864,23 +866,23 @@ mod tests {
         let (mut kit, om) = kit_with_file();
         let rows = MenuBuilder::new(&om).build(&mut kit.cx());
         // Atenuada según is_enabled, pero visible.
-        let cut = find(&rows, "Cortar").expect("cortar");
+        let cut = find(&rows, "Cut").expect("cortar");
         assert!(!cut.selectable());
         // Atajos del keymap.
-        assert_eq!(find(&rows, "Copiar").unwrap().shortcut(), Some("Ctrl+C"));
-        assert_eq!(find(&rows, "Mover a la papelera").unwrap().shortcut(), Some("Supr"));
+        assert_eq!(find(&rows, "Copy").unwrap().shortcut(), Some("Ctrl+C"));
+        assert_eq!(find(&rows, "Move to Trash").unwrap().shortcut(), Some("Del"));
         // when: count = "1" aparece, count = "many" no.
-        assert!(find(&rows, "Duplicar").is_some());
-        assert!(find(&rows, "Renombrar…").is_none());
+        assert!(find(&rows, "Duplicate").is_some());
+        assert!(find(&rows, "Rename…").is_none());
         // Plugins en { special = "plugins" }, filtrados por mime.
-        assert!(find(&rows, "Rotar imagen").is_some());
-        assert!(find(&rows, "Unir PDF").is_none());
+        assert!(find(&rows, "Rotate image").is_some());
+        assert!(find(&rows, "Merge PDFs").is_none());
         // Argumentos de destino.
-        let MenuRow::Action { args, .. } = find(&rows, "Copiar").unwrap() else { panic!() };
+        let MenuRow::Action { args, .. } = find(&rows, "Copy").unwrap() else { panic!() };
         assert_eq!(args.pane(), Some(kit.pane_id()));
         assert_eq!(args.entry("entry"), Some(EntryId(7)));
-        // Submenú "Abrir con": open_with no resuelto + separador + "Otra aplicación…".
-        let MenuRow::Submenu { rows: sub, .. } = find(&rows, "Abrir con").unwrap() else { panic!() };
+        // Submenú "Open with": open_with no resuelto + separador + "Otra aplicación…".
+        let MenuRow::Submenu { rows: sub, .. } = find(&rows, "Open with").unwrap() else { panic!() };
         assert_eq!(sub.len(), 1, "sin separadores sueltos: {sub:?}");
         // Sin separadores al principio, al final ni dobles.
         assert_ne!(rows.first(), Some(&MenuRow::Separator));
@@ -889,13 +891,13 @@ mod tests {
         // Con especiales del dueño.
         let apps = vec![MenuItem {
             action: Some(ActionId::new("open.with")),
-            label: Some("Visor".into()),
+            label: Some("Viewer".into()),
             args: ActionArgs::new().with("app", "org.visor"),
             ..Default::default()
         }];
         let rows = MenuBuilder::new(&om).special("open_with", apps).build(&mut kit.cx());
-        let MenuRow::Submenu { rows: sub, .. } = find(&rows, "Abrir con").unwrap() else { panic!() };
-        assert_eq!(sub[0].label(), "Visor");
+        let MenuRow::Submenu { rows: sub, .. } = find(&rows, "Open with").unwrap() else { panic!() };
+        assert_eq!(sub[0].label(), "Viewer");
         assert_eq!(sub.len(), 3);
     }
 
@@ -912,13 +914,13 @@ mod tests {
             reply: None,
         };
         let rows = MenuBuilder::new(&om).build(&mut kit.cx());
-        // "Ordenar por esta columna" lleva `column` del destino.
-        let MenuRow::Action { args, action, .. } = find(&rows, "Ordenar por esta columna").expect("ordenar") else {
+        // "Sort by this column" lleva `column` del destino.
+        let MenuRow::Action { args, action, .. } = find(&rows, "Sort by this column").expect("ordenar") else {
             panic!()
         };
         assert_eq!((action.as_str(), args.str("column"), args.pane()), ("view.sort", Some("mtime"), Some(pane)));
-        // El submenú "Columnas" alterna cada columna con su propio `column` (no se pisa).
-        let MenuRow::Submenu { rows: sub, .. } = find(&rows, "Columnas").expect("columnas") else { panic!() };
+        // El submenú "Columns" alterna cada columna con su propio `column` (no se pisa).
+        let MenuRow::Submenu { rows: sub, .. } = find(&rows, "Columns").expect("columnas") else { panic!() };
         let cols: Vec<(&str, Option<&str>)> = sub
             .iter()
             .filter_map(|r| match r {
@@ -937,7 +939,7 @@ mod tests {
         );
         // Sin destino de columna (clic fuera de las columnas) el menú también se arma.
         let om = OpenMenu { target: None, ..om };
-        assert!(find(&MenuBuilder::new(&om).build(&mut kit.cx()), "Columnas").is_some());
+        assert!(find(&MenuBuilder::new(&om).build(&mut kit.cx()), "Columns").is_some());
     }
 
     #[test]
@@ -952,7 +954,7 @@ mod tests {
             reply: None,
         };
         let rows = MenuBuilder::new(&om).build(&mut kit.cx());
-        let MenuRow::Action { args, action, .. } = find(&rows, "Ocultar").expect("ocultar") else { panic!() };
+        let MenuRow::Action { args, action, .. } = find(&rows, "Hide").expect("ocultar") else { panic!() };
         assert_eq!((action.as_str(), args.int("place"), args.bool("on")), ("sidebar.hide_place", Some(3), Some(true)));
     }
 
@@ -970,13 +972,13 @@ mod tests {
         };
         let rows = MenuBuilder::new(&om).build(&mut kit.cx());
         assert!(find(&rows, "ops.paste").is_none(), "sin nada copiado no hay pegar");
-        assert!(find(&rows, "Nuevo").is_some());
+        assert!(find(&rows, "New").is_some());
         kit.state.clipboard.set_files(vec!["/x".into()], nido_core::state::ClipMode::Copy);
         let rows = MenuBuilder::new(&om).build(&mut kit.cx());
         assert!(find(&rows, "ops.paste").is_some());
         kit.state.windows[0].pane_mut().location = nido_core::location::Location::Trash;
         let rows = MenuBuilder::new(&om).build(&mut kit.cx());
-        assert!(find(&rows, "Nuevo").is_none() && find(&rows, "ops.paste").is_none());
+        assert!(find(&rows, "New").is_none() && find(&rows, "ops.paste").is_none());
     }
 
     #[test]
@@ -994,16 +996,16 @@ mod tests {
             assert!(rows[h].selectable(), "nunca resalta separadores ni atenuadas");
             seen.push(h);
         }
-        assert!(!seen.contains(&idx(&rows, "Cortar")));
+        assert!(!seen.contains(&idx(&rows, "Cut")));
         // Dar la vuelta.
         m.event(&plain("home"), b, &mut kit.cx());
         let first = m.hovered(0);
         m.event(&plain("up"), b, &mut kit.cx());
         m.event(&plain("down"), b, &mut kit.cx());
         assert_eq!(m.hovered(0), first);
-        // Letra: salta a "Copiar".
+        // Letra: salta a "Copy".
         m.event(&key("c", Mods::NONE, Some("c")), b, &mut kit.cx());
-        assert_eq!(m.rows(0)[m.hovered(0).unwrap()].label(), "Copiar");
+        assert_eq!(m.rows(0)[m.hovered(0).unwrap()].label(), "Copy");
         // Enter elige: la acción, win.escape (el estado tiene el menú) y se cierra.
         let r = m.event(&plain("return"), b, &mut kit.cx());
         let ids: Vec<&str> = r.actions.iter().map(|(a, _)| a.as_str()).collect();
@@ -1020,8 +1022,8 @@ mod tests {
         let mut m = Menu::for_open_menu(&MenuBuilder::new(&om), KEY, &mut kit.cx());
         let b = Rect::new(0.0, 0.0, 300.0, 600.0);
         let rows = m.rows(0).to_vec();
-        let abrir_con = idx(&rows, "Abrir con");
-        // Teclado: bajar hasta "Abrir con" y derecha abre el submenú con la primera elegida.
+        let abrir_con = idx(&rows, "Open with");
+        // Teclado: bajar hasta "Open with" y derecha abre el submenú con la primera elegida.
         m.event(&plain("home"), b, &mut kit.cx());
         while m.hovered(0) != Some(abrir_con) {
             m.event(&plain("down"), b, &mut kit.cx());
@@ -1046,14 +1048,14 @@ mod tests {
         let r = m.event(&plain("escape"), b, &mut kit.cx());
         assert!(r.actions.is_empty() && m.depth() == 1 && !m.is_closed());
 
-        // Mouse: pasar por "Abrir con" abre el submenú; pasar a otra fila lo cierra.
+        // Mouse: pasar por "Open with" abre el submenú; pasar a otra fila lo cierra.
         let rh = kit.theme.metrics.row_height;
         let y_of = |i: usize| {
             PAD_Y + rows[..i].iter().map(|r| if *r == MenuRow::Separator { SEP_H } else { rh }).sum::<f32>() + 2.0
         };
         m.event_popup(KEY, &moved(20.0, y_of(abrir_con), 10), &mut kit.cx());
         assert_eq!(m.depth(), 2);
-        let copiar = idx(&rows, "Copiar");
+        let copiar = idx(&rows, "Copy");
         let r = m.event_popup(KEY, &moved(20.0, y_of(copiar), 20), &mut kit.cx());
         assert!(r.platform.contains(&PlatformRequest::ClosePopup { key: KEY + 1 }));
         assert_eq!(m.depth(), 1);
@@ -1061,7 +1063,7 @@ mod tests {
         let rel = ptr(PointerKind::Up(Button::Right), 20.0, y_of(copiar), 30);
         assert!(m.event_popup(KEY, &rel, &mut kit.cx()).actions.is_empty());
         // Clic en una atenuada: nada.
-        let cortar = idx(&rows, "Cortar");
+        let cortar = idx(&rows, "Cut");
         m.event_popup(KEY, &down(20.0, y_of(cortar), 40), &mut kit.cx());
         assert!(m.event_popup(KEY, &up(20.0, y_of(cortar), 41), &mut kit.cx()).actions.is_empty());
         // Elegir dentro del submenú con el mouse.
@@ -1085,7 +1087,7 @@ mod tests {
         let mut m = Menu::for_open_menu(&MenuBuilder::new(&om), KEY, &mut kit.cx());
         let b = Rect::new(0.0, 0.0, 400.0, 600.0);
         let rows = m.rows(0).to_vec();
-        let abrir_con = idx(&rows, "Abrir con");
+        let abrir_con = idx(&rows, "Open with");
         m.event(&plain("home"), b, &mut kit.cx());
         while m.hovered(0) != Some(abrir_con) {
             m.event(&plain("down"), b, &mut kit.cx());

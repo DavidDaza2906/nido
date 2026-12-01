@@ -61,6 +61,7 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
         pick_stdout: o.pick.is_some(),
         started: o.started,
         timings: o.timings,
+        language: true,
     };
     let mut app = App::new(opts, Box::new(WlPlat(plat)), mailbox.clone());
     if o.timings {
@@ -84,7 +85,10 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
         let mb = mailbox.clone();
         match nido_portal::Server::start(move |r| mb(Msg::Portal(Box::new(r)))) {
             Ok(s) => Some(s),
-            Err(e) => anyhow::bail!("no se pudo iniciar el portal: {e}"),
+            Err(e) => anyhow::bail!(
+                "{}",
+                nido_core::i18n::fill(nido_core::i18n::tr("could not start the portal: {e}"), &[("e", &e.to_string())])
+            ),
         }
     } else {
         None
@@ -140,9 +144,9 @@ pub fn run(o: RunOptions) -> anyhow::Result<Option<PickResult>> {
     if o.timings
         && let Some(t) = app.first_frame
     {
-        eprintln!("nido: primer cuadro a los {:.1} ms del arranque", t.as_secs_f64() * 1000.0);
+        eprintln!("nido: first frame {:.1} ms after startup", t.as_secs_f64() * 1000.0);
         if let Some(l) = app.first_listed {
-            eprintln!("nido: primer cuadro con entradas a los {:.1} ms del arranque", l.as_secs_f64() * 1000.0);
+            eprintln!("nido: first frame with entries {:.1} ms after startup", l.as_secs_f64() * 1000.0);
         }
     }
     app.shutdown();
@@ -177,7 +181,7 @@ fn wait_fonts(app: &mut App, timings: bool, started: Instant) {
     };
     app.res.text.measure("Aa", &style);
     if timings {
-        eprintln!("nido: fuentes listas a los {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+        eprintln!("nido: fonts ready at {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
     }
 }
 

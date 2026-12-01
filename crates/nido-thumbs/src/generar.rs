@@ -3,6 +3,7 @@
 //! Síncrono y pensado para correr en un hilo del pool.
 
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
+use nido_core::i18n::{fill, tr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -186,7 +187,7 @@ pub fn video(
             return Err(if cancelar {
                 Fallo::Cancelado
             } else {
-                Fallo::Permanente("ffmpegthumbnailer tardó demasiado".into())
+                Fallo::Permanente(tr("ffmpegthumbnailer took too long").into())
             });
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -196,7 +197,7 @@ pub fn video(
             image::load_from_memory_with_format(&b, image::ImageFormat::Png)
                 .map_err(|e| Fallo::Permanente(e.to_string()))
         }),
-        Ok(s) => Err(Fallo::Permanente(format!("ffmpegthumbnailer terminó con {s}"))),
+        Ok(s) => Err(Fallo::Permanente(fill(tr("ffmpegthumbnailer exited with {s}"), &[("s", &s.to_string())]))),
         Err(e) => Err(Fallo::Temporal(e.to_string())),
     };
     let _ = std::fs::remove_file(temporal);

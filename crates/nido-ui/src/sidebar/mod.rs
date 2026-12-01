@@ -45,6 +45,7 @@ use crate::{Constraints, Cx, PlatformRequest, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId};
 use nido_core::config::expand_home;
 use nido_core::geom::{Point, Rect, Size};
+use nido_core::i18n::{tr, tr_dyn};
 use nido_core::ids::DeviceId;
 use nido_core::input::{Button, HitTarget, PointerKind, UiEvent};
 use nido_core::location::Location;
@@ -159,7 +160,7 @@ pub fn human_size(bytes: u64) -> String {
     if i == 0 {
         format!("{bytes} B")
     } else if v < 10.0 {
-        format!("{v:.1} {}", units[i]).replace('.', ",")
+        crate::list::format::local_decimal(format!("{v:.1} {}", units[i]))
     } else {
         format!("{v:.0} {}", units[i])
     }
@@ -594,10 +595,10 @@ impl Widget for Sidebar {
                         canvas.line(Point::new(pts[1].0, pts[1].1), Point::new(pts[2].0, pts[2].1), 1.5, k.fg_dim);
                     }
                     let name = match sec {
-                        SidebarSection::Places => "Favoritos",
-                        SidebarSection::Devices => "Ubicaciones",
-                        SidebarSection::Network => "Red",
-                        SidebarSection::System => "Sistema",
+                        SidebarSection::Places => tr("Favorites"),
+                        SidebarSection::Devices => tr("Locations"),
+                        SidebarSection::Network => tr("Network"),
+                        SidebarSection::System => tr("System"),
                     };
                     let l = cx.text.layout(name, &title, Some(r.w - 32.0), s);
                     canvas.text(&l, Point::new(r.x + 8.0, r.y + r.h - l.size.h - 2.0), k.fg_dim);
@@ -618,7 +619,7 @@ impl Widget for Sidebar {
                     Self::row_icon(cx, canvas, names, Rect::new(r.x + 8.0, mid - ICON / 2.0, ICON, ICON));
                     let is_dragged = dragged == Some(Target::Row(i));
                     let color = if is_dragged { k.fg_dim } else { k.fg };
-                    let l = cx.text.layout(&p.label, &normal, Some(r.w - 40.0), s);
+                    let l = cx.text.layout(&tr_dyn(&p.label), &normal, Some(r.w - 40.0), s);
                     canvas.text(&l, Point::new(r.x + 32.0, mid - cap_mid), color);
                 }
                 Kind::Device(id) => {
@@ -691,7 +692,7 @@ impl Widget for Sidebar {
                         &["network-server", "folder-remote", "network-workgroup"],
                         Rect::new(r.x + 8.0, mid - ICON / 2.0, ICON, ICON),
                     );
-                    let l = cx.text.layout("Conectar a un servidor…", &normal, Some(r.w - 40.0), s);
+                    let l = cx.text.layout(tr("Connect to server…"), &normal, Some(r.w - 40.0), s);
                     canvas.text(&l, Point::new(r.x + 32.0, mid - cap_mid), k.fg_dim);
                 }
             }

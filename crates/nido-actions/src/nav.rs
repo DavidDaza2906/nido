@@ -10,19 +10,19 @@ use nido_core::location::Location;
 use std::path::PathBuf;
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act_if("nav.up", "Subir una carpeta", "go-up", up, up_ok));
-    r.replace(act_if("nav.back", "Atrás", "go-previous", back, back_ok));
-    r.replace(act_if("nav.forward", "Adelante", "go-next", forward, forward_ok));
-    r.replace(act("nav.home", "Carpeta personal", "go-home", home));
-    r.replace(act("nav.go", "Ir a…", "go-jump", go).hidden_from_palette());
-    r.replace(act_if("nav.open", "Abrir", "document-open", open, open_ok));
-    r.replace(act_if("nav.open_new_tab", "Abrir en pestaña nueva", "tab-new", open_new_tab, open_new_tab_ok));
-    r.replace(act("nav.open_new_window", "Abrir en ventana nueva", "window-new", open_new_window));
-    r.replace(act_if("nav.refresh", "Actualizar", "view-refresh", refresh, listed_ok));
-    r.replace(act("nav.edit_path", "Editar la ruta", "edit-rename", edit_path));
-    r.replace(act("nav.trash", "Papelera", "user-trash", trash));
-    r.replace(act_if("nav.search", "Buscar", "edit-find", search, search_ok));
-    r.replace(act_if("nav.place", "Ir a un lugar", "folder", place, place_ok).hidden_from_palette());
+    r.replace(act_if("nav.up", "Up one folder", "go-up", up, up_ok));
+    r.replace(act_if("nav.back", "Back", "go-previous", back, back_ok));
+    r.replace(act_if("nav.forward", "Forward", "go-next", forward, forward_ok));
+    r.replace(act("nav.home", "Home", "go-home", home));
+    r.replace(act("nav.go", "Go to…", "go-jump", go).hidden_from_palette());
+    r.replace(act_if("nav.open", "Open", "document-open", open, open_ok));
+    r.replace(act_if("nav.open_new_tab", "Open in new tab", "tab-new", open_new_tab, open_new_tab_ok));
+    r.replace(act("nav.open_new_window", "Open in new window", "window-new", open_new_window));
+    r.replace(act_if("nav.refresh", "Refresh", "view-refresh", refresh, listed_ok));
+    r.replace(act("nav.edit_path", "Edit path", "edit-rename", edit_path));
+    r.replace(act("nav.trash", "Trash", "user-trash", trash));
+    r.replace(act_if("nav.search", "Search", "edit-find", search, search_ok));
+    r.replace(act_if("nav.place", "Go to place", "folder", place, place_ok).hidden_from_palette());
 }
 
 // ---------------------------------------------------------------- subir / atrás / adelante
@@ -84,7 +84,7 @@ fn home(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let h = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
-        .ok_or_else(|| nido_core::ActionError::Failed("la variable HOME no está definida".into()))?;
+        .ok_or_else(|| nido_core::ActionError::Failed(nido_core::i18n::tr("the HOME variable is not set").into()))?;
     let p = ctx.target_pane_mut(args).ok_or_else(|| no_pane("nav.home"))?;
     navigate(p, Location::Local(h), cmd);
     Ok(())
@@ -97,12 +97,12 @@ fn go(ctx: &mut Ctx, args: &ActionArgs) -> R {
     } else if let Some(p) = args.path("path") {
         Location::Local(p)
     } else {
-        return Err(bad("nav.go", "path", "falta la ruta"));
+        return Err(bad("nav.go", "path", "missing path"));
     };
     if let Location::Local(p) = &loc
         && !p.is_absolute()
     {
-        return Err(bad("nav.go", "path", "la ruta debe ser absoluta"));
+        return Err(bad("nav.go", "path", "the path must be absolute"));
     }
     let p = ctx.target_pane_mut(args).ok_or_else(|| no_pane("nav.go"))?;
     navigate(p, loc, cmd);
@@ -146,7 +146,7 @@ fn place_ok(q: &Query) -> bool {
 
 fn place(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let cmd = ctx.cmd;
-    let i = place_index(ctx.state, args).ok_or_else(|| bad("nav.place", "index", "no hay ese lugar"))?;
+    let i = place_index(ctx.state, args).ok_or_else(|| bad("nav.place", "index", "no such place"))?;
     let loc = place_location(&ctx.state.config.places[i]);
     let p = ctx.target_pane_mut(args).ok_or_else(|| no_pane("nav.place"))?;
     navigate(p, loc, cmd);
@@ -310,7 +310,7 @@ fn search(ctx: &mut Ctx, args: &ActionArgs) -> R {
         Location::Local(root) => {
             navigate(p, Location::Search { root, query }, cmd);
         }
-        _ => return Err(bad("nav.search", "query", "solo se busca dentro de una carpeta local")),
+        _ => return Err(bad("nav.search", "query", "search only works inside a local folder")),
     }
     Ok(())
 }
@@ -607,7 +607,7 @@ mod tests {
         f.s.config.places = vec![
             Place { label: "A".into(), path: "/oculto".into(), icon: None, hidden: true },
             Place { label: "B".into(), path: "/b".into(), icon: None, hidden: false },
-            Place { label: "Papelera".into(), path: "trash:".into(), icon: None, hidden: false },
+            Place { label: "Trash".into(), path: "trash:".into(), icon: None, hidden: false },
         ];
         f.ok("nav.place", ActionArgs::new().with("index", 1));
         assert_eq!(f.pane().location, Location::local("/b"));

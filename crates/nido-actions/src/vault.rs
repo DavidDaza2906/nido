@@ -10,10 +10,10 @@ use nido_core::state::{Modal, State};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act_if("vault.new", "Bóveda cifrada nueva…", "folder-locked", new, new_ok));
-    r.replace(act_if("vault.create", "Crear la bóveda", "", create, modal_new_ok).hidden_from_palette());
-    r.replace(act_if("vault.unlock", "Abrir la bóveda", "", unlock, modal_pass_ok).hidden_from_palette());
-    r.replace(act_if("vault.close", "Cerrar la bóveda", "changes-prevent", close, close_ok));
+    r.replace(act_if("vault.new", "New encrypted vault…", "folder-locked", new, new_ok));
+    r.replace(act_if("vault.create", "Create vault", "", create, modal_new_ok).hidden_from_palette());
+    r.replace(act_if("vault.unlock", "Open vault", "", unlock, modal_pass_ok).hidden_from_palette());
+    r.replace(act_if("vault.close", "Close vault", "changes-prevent", close, close_ok));
 }
 
 fn new_ok(q: &Query) -> bool {
@@ -44,7 +44,7 @@ fn modal_pass_ok(q: &Query) -> bool {
 fn passphrase(args: &ActionArgs, id: &'static str) -> Result<String, nido_core::ActionError> {
     let p = args.str("passphrase").unwrap_or_default();
     if p.is_empty() || p.contains('\n') || p.contains('\0') {
-        return Err(bad(id, "passphrase", "la contraseña no puede estar vacía ni tener saltos de línea"));
+        return Err(bad(id, "passphrase", "the password cannot be empty or contain line breaks"));
     }
     Ok(p.to_string())
 }

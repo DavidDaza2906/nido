@@ -10,6 +10,7 @@ use crate::list::human_size;
 use crate::{Constraints, Cx, PlatformRequest, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId};
 use nido_core::geom::{Point, Rect, Size};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::JobId;
 use nido_core::input::{Button, PointerKind, UiEvent};
 use nido_core::state::{JobKind, JobView, State};
@@ -25,23 +26,23 @@ const CANCEL: f32 = 24.0;
 /// El gerundio que encabeza cada trabajo.
 pub fn verb(k: JobKind) -> &'static str {
     match k {
-        JobKind::Copy => "Copiando",
-        JobKind::Move => "Moviendo",
-        JobKind::Link => "Creando enlaces",
-        JobKind::Trash => "Moviendo a la papelera",
-        JobKind::Restore => "Restaurando",
-        JobKind::DeleteFromTrash | JobKind::Delete => "Borrando",
-        JobKind::EmptyTrash => "Vaciando la papelera",
-        JobKind::Rename => "Renombrando",
-        JobKind::Mkdir => "Creando carpeta",
-        JobKind::Touch => "Creando archivo",
-        JobKind::Extract => "Extrayendo",
-        JobKind::Compress => "Comprimiendo",
-        JobKind::Chmod => "Cambiando permisos",
-        JobKind::Hide => "Ocultando",
-        JobKind::Download => "Descargando",
-        JobKind::WriteData => "Guardando",
-        JobKind::Undo => "Deshaciendo",
+        JobKind::Copy => tr("Copying"),
+        JobKind::Move => tr("Moving"),
+        JobKind::Link => tr("Creating links"),
+        JobKind::Trash => tr("Moving to Trash"),
+        JobKind::Restore => tr("Restoring"),
+        JobKind::DeleteFromTrash | JobKind::Delete => tr("Deleting"),
+        JobKind::EmptyTrash => tr("Emptying Trash"),
+        JobKind::Rename => tr("Renaming"),
+        JobKind::Mkdir => tr("Creating folder"),
+        JobKind::Touch => tr("Creating file"),
+        JobKind::Extract => tr("Extracting"),
+        JobKind::Compress => tr("Compressing"),
+        JobKind::Chmod => tr("Changing permissions"),
+        JobKind::Hide => tr("Hiding"),
+        JobKind::Download => tr("Downloading"),
+        JobKind::WriteData => tr("Saving"),
+        JobKind::Undo => tr("Undoing"),
     }
 }
 
@@ -57,7 +58,11 @@ pub fn fraction(j: &JobView) -> Option<f32> {
 /// `Copiando · 3 de 12`.
 pub fn title(j: &JobView) -> String {
     match j.total_items {
-        Some(t) if t > 1 => format!("{} · {} de {}", verb(j.kind), j.done_items.min(t), t),
+        Some(t) if t > 1 => format!(
+            "{} · {}",
+            verb(j.kind),
+            fill(tr("{done} of {total}"), &[("done", &j.done_items.min(t).to_string()), ("total", &t.to_string())])
+        ),
         _ => verb(j.kind).to_string(),
     }
 }
@@ -65,19 +70,22 @@ pub fn title(j: &JobView) -> String {
 /// `45 % · 12,4 MB/s · faltan 1 min 5 s`.
 pub fn stats(j: &JobView) -> String {
     if j.waiting {
-        return "Esperando tu respuesta".into();
+        return tr("Waiting for your answer").into();
     }
     let mut parts = vec![];
     match fraction(j) {
         Some(f) => parts.push(format!("{} %", (f * 100.0).floor() as u32)),
-        None => parts.push("Calculando…".into()),
+        None => parts.push(tr("Calculating…").into()),
     }
     if let Some(s) = j.speed.filter(|s| *s > 0) {
         parts.push(format!("{}/s", human_size(s)));
         if let Some(t) = j.total_bytes
             && t > j.done_bytes
         {
-            parts.push(format!("faltan {}", fmt::duration(Duration::from_secs((t - j.done_bytes) / s))));
+            parts.push(fill(
+                tr("{time} left"),
+                &[("time", &fmt::duration(Duration::from_secs((t - j.done_bytes) / s)))],
+            ));
         }
     }
     parts.join(" · ")
@@ -204,7 +212,12 @@ impl Widget for JobsPanel {
             canvas.line(Point::new(m.right(), m.y), Point::new(m.x, m.bottom()), 1.6, k);
         }
         if self.jobs.len() > MAX_ROWS {
-            let more = format!("… y {} trabajos más", self.jobs.len() - MAX_ROWS);
+            let extra = self.jobs.len() - MAX_ROWS;
+            let more = if extra == 1 {
+                tr("… and 1 more job").to_string()
+            } else {
+                fill(tr("… and {n} more jobs"), &[("n", &extra.to_string())])
+            };
             let l = cx.text.layout(&more, &ss, None, scale);
             canvas.text(&l, Point::new(bounds.x + PAD, bounds.bottom() - 18.0), c.fg_dim);
         }

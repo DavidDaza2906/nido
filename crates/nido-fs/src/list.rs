@@ -4,6 +4,7 @@
 
 use crate::entry::{from_metadata, hidden_names, is_hidden, without_metadata};
 use nido_core::event::{Event, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{PaneId, ReplyId};
 use nido_core::sort::fold_str;
 use nido_core::{Entry, EventSink, FsError, Location};
@@ -86,7 +87,10 @@ pub fn list_dir(
                 // La carpeta se rompió a mitad (desapareció, E/S): se entrega lo que hay y se avisa.
                 out.send(Event::Notice {
                     level: NoticeLevel::Warning,
-                    text: format!("no se pudo leer entera {}: {e}", dir.display()),
+                    text: fill(
+                        tr("could not read all of {path}: {e}"),
+                        &[("path", &dir.display().to_string()), ("e", &e.to_string())],
+                    ),
                 });
                 break;
             }

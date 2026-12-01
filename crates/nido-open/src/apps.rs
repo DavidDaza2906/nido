@@ -3,6 +3,7 @@
 use crate::ini::{self, Editable};
 use crate::mime::MimeDb;
 use crate::paths::OpenPaths;
+use nido_core::i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -267,7 +268,7 @@ pub fn set_default_in(mimeapps_path: &Path, mime: &str, app: &DesktopEntry, decl
         _ => mimeapps_path,
     };
     if !safe_token(mime) || !safe_token(&app.id) {
-        return Err(Error::new(ErrorKind::InvalidInput, "tipo o aplicación con caracteres no válidos"));
+        return Err(Error::new(ErrorKind::InvalidInput, tr("type or application with invalid characters")));
     }
     let text = match fs::read_to_string(mimeapps_path) {
         Ok(t) => t,

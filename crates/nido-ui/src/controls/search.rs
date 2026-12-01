@@ -9,6 +9,7 @@ use crate::{Constraints, Cx, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId};
 use nido_core::config::InputContext;
 use nido_core::geom::{Rect, Size};
+use nido_core::i18n::tr;
 use nido_core::input::UiEvent;
 use nido_core::location::Location;
 use nido_core::state::State;
@@ -32,7 +33,7 @@ impl Default for SearchField {
 
 impl SearchField {
     pub fn new() -> Self {
-        SearchField { field: TextField::new("").without_frame().with_placeholder("Buscar"), shown: None }
+        SearchField { field: TextField::new("").without_frame().with_placeholder(tr("Search")), shown: None }
     }
 
     pub fn text(&self) -> &str {

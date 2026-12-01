@@ -97,15 +97,15 @@ const KEY_ALIASES: &[(&str, &str)] = &[
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ChordError {
-    #[error("atajo vacío")]
+    #[error("{}", crate::i18n::tr("empty shortcut"))]
     Empty,
-    #[error("modificador desconocido: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("unknown modifier: {name}"), &[("name", &.0)]))]
     UnknownMod(String),
-    #[error("tecla desconocida: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("unknown key: {name}"), &[("name", &.0)]))]
     UnknownKey(String),
-    #[error("botón del mouse desconocido: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("unknown mouse button: {name}"), &[("name", &.0)]))]
     UnknownButton(String),
-    #[error("zona desconocida: {0}")]
+    #[error("{}", crate::i18n::fill(crate::i18n::tr("unknown target: {name}"), &[("name", &.0)]))]
     UnknownTarget(String),
 }
 

@@ -133,11 +133,11 @@ fn formato_desconocido_y_archivo_roto() {
     write(&d.join("roto.tar.gz"), b"esto no es un tar");
     let mut h = H::new();
     let id = h.send(JobSpec::Compress { sources: vec![d.join("a.txt")], dest: d.join("a.rar") });
-    assert!(matches!(h.wait(id), JobResult::Failed(FsError::Other(m)) if m.contains("formato")));
+    assert!(matches!(h.wait(id), JobResult::Failed(FsError::Other(m)) if m.contains("format")));
     if which("bsdtar").is_some() || which("tar").is_some() {
         let id = h.send(JobSpec::Extract { archive: d.join("roto.tar.gz"), dest: d.path().into() });
         let r = h.wait(id);
-        assert!(matches!(&r, JobResult::Failed(FsError::Other(m)) if m.contains("falló")), "{r:?}");
+        assert!(matches!(&r, JobResult::Failed(FsError::Other(m)) if m.contains("failed")), "{r:?}");
     }
     assert_eq!(tree(d.path()), ["a.txt", "roto.tar.gz"]);
 }
@@ -206,7 +206,7 @@ fn descargar_con_curl() {
     let (_, created) = h.ok(JobSpec::Download { url: url("/carpeta/mi%20foto.txt"), dest: d.path().into() });
     assert_eq!(created, [d.join("mi foto.txt")]);
     let id = h.send(JobSpec::Download { url: url("/no-esta.txt"), dest: d.path().into() });
-    assert!(matches!(h.wait(id), JobResult::Failed(FsError::Other(m)) if m.contains("curl falló")));
+    assert!(matches!(h.wait(id), JobResult::Failed(FsError::Other(m)) if m.contains("curl failed")));
     let reqs = server.join().unwrap();
     assert!(reqs[0].starts_with("GET /x/feo.bin?token=1 "), "{}", reqs[0]);
     assert!(leftovers(d.path()).is_empty());

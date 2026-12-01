@@ -17,7 +17,7 @@ end
 
 -- Quita las marcas de una línea de texto normal.
 local function inline(s)
-  s = s:gsub("!%[([^%]]*)%]%(([^)]*)%)", "[imagen: %1]")
+  s = s:gsub("!%[([^%]]*)%]%(([^)]*)%)", "[image: %1]")
   s = s:gsub("%[([^%]]+)%]%(([^)]*)%)", "%1 ‹%2›")
   s = s:gsub("`([^`]+)`", "%1")
   s = s:gsub("%*%*(.-)%*%*", "%1")
@@ -79,7 +79,7 @@ nido.preview.register {
     local cut = #src > MAX
     if cut then src = src:sub(1, MAX) end
     local text = M.render_text(src)
-    if cut then text = text .. "\n\n… (se muestran los primeros 64 KiB)" end
+    if cut then text = text .. "\n\n… (showing the first 64 KiB)" end
     return { kind = "text", text = text, language = "markdown" }
   end,
 }

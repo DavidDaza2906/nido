@@ -7,6 +7,7 @@
 
 use crate::names;
 use crate::run::{Fail, Mode, Place, R, Run, TmpDir, TmpFile, UndoOp, io_fail, other};
+use nido_core::i18n::{fill, tr};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, Permissions};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -123,7 +124,9 @@ impl Run<'_> {
             cmd.current_dir(c);
         }
         let shown = prog.file_name().unwrap_or(prog.as_os_str()).to_string_lossy().into_owned();
-        let child = cmd.spawn().map_err(|e| other(prog, format!("no se pudo ejecutar {shown}: {e}")))?;
+        let child = cmd.spawn().map_err(|e| {
+            other(prog, fill(tr("could not run {prog}: {e}"), &[("prog", &shown.to_string()), ("e", &e.to_string())]))
+        })?;
         // Hay una ventana mínima entre que `wait` recoge al hijo y se borra el pid; matar en ese
         // instante apuntaría a un grupo que ya no existe (kill falla sin efecto) salvo que el
         // sistema haya reciclado justo ese número como líder de otro grupo.
@@ -141,8 +144,18 @@ impl Run<'_> {
             let err = String::from_utf8_lossy(&out.stderr);
             let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
             let tail = lines[lines.len().saturating_sub(3)..].join(" · ");
-            let code = out.status.code().map(|c| format!("código {c}")).unwrap_or_else(|| "interrumpido".into());
-            return Err(other(prog, format!("{shown} falló ({code}): {tail}")));
+            let code = out
+                .status
+                .code()
+                .map(|c| fill(tr("code {c}"), &[("c", &c.to_string())]))
+                .unwrap_or_else(|| tr("interrupted").into());
+            return Err(other(
+                prog,
+                fill(
+                    tr("{prog} failed ({code}): {tail}"),
+                    &[("prog", &shown.to_string()), ("code", &code), ("tail", &tail.to_string())],
+                ),
+            ));
         }
         Ok(())
     }
@@ -190,7 +203,7 @@ impl Run<'_> {
     pub(crate) fn extract(&mut self, archive: &Path, dest: &Path) -> R {
         let am = fs::metadata(archive).map_err(|e| io_fail(&e, archive))?;
         if !am.is_file() {
-            return Err(other(archive, format!("{}: no es un archivo", archive.display())));
+            return Err(other(archive, fill(tr("{path}: not a file"), &[("path", &archive.display().to_string())])));
         }
         let dm = fs::metadata(dest).map_err(|e| io_fail(&e, dest))?;
         if !dm.is_dir() {
@@ -224,7 +237,7 @@ impl Run<'_> {
         } else {
             return Err(other(
                 &archive,
-                "No hay con qué extraer: instala libarchive (bsdtar), o tar, unzip o 7zip.".to_string(),
+                tr("Nothing to extract with: install libarchive (bsdtar), or tar, unzip or 7zip.").to_string(),
             ));
         };
         self.run_tool_watching(&prog, &args, in_tmp.then_some(tmp.0.as_path()), Some(&archive))?;
@@ -234,7 +247,7 @@ impl Run<'_> {
 
         let mut items: Vec<_> = fs::read_dir(&tmp.0).map_err(|e| io_fail(&e, &tmp.0))?.flatten().collect();
         if items.is_empty() {
-            return Err(other(&archive, format!("{}: está vacío", archive.display())));
+            return Err(other(&archive, fill(tr("{path}: it is empty"), &[("path", &archive.display().to_string())])));
         }
         // Un solo elemento de primer nivel va tal cual; varios, dentro de una carpeta con el
         // nombre del archivo (para no regarlos por el destino).
@@ -263,14 +276,14 @@ impl Run<'_> {
         let Some(fmt) = format_of(&name) else {
             return Err(other(
                 dest,
-                format!(
-                    "«{}»: formato desconocido; usa .zip, .7z, .tar, .tar.gz, .tar.xz, .tar.bz2 o .tar.zst",
-                    name.to_string_lossy()
+                fill(
+                    tr("“{name}”: unknown format; use .zip, .7z, .tar, .tar.gz, .tar.xz, .tar.bz2 or .tar.zst"),
+                    &[("name", &name.to_string_lossy())],
                 ),
             ));
         };
         if sources.is_empty() {
-            return Err(other(dest, "no hay nada que comprimir"));
+            return Err(other(dest, tr("there is nothing to compress")));
         }
         let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let pm = fs::metadata(parent).map_err(|e| io_fail(&e, parent))?;
@@ -341,7 +354,7 @@ impl Run<'_> {
             plan = Some((p, a, None));
         }
         let Some((prog, args, cwd)) = plan else {
-            return Err(other(dest, "No hay con qué comprimir en ese formato: instala libarchive (bsdtar)."));
+            return Err(other(dest, tr("Nothing to compress to that format with: install libarchive (bsdtar).")));
         };
         self.run_tool(&prog, &args, cwd.as_deref())?;
 
@@ -362,14 +375,17 @@ impl Run<'_> {
     pub(crate) fn download(&mut self, url: &str, dest: &Path) -> R {
         let lower = url.to_ascii_lowercase();
         if !["http://", "https://", "ftp://", "ftps://"].iter().any(|s| lower.starts_with(s)) {
-            return Err(other(dest, format!("solo se descargan direcciones http, https o ftp: {url}")));
+            return Err(other(
+                dest,
+                fill(tr("only http, https or ftp addresses can be downloaded: {url}"), &[("url", url)]),
+            ));
         }
         let dm = fs::metadata(dest).map_err(|e| io_fail(&e, dest))?;
         if !dm.is_dir() {
             return Err(Fail::Err(dest.into(), nido_core::FsError::NotADirectory(dest.into())));
         }
         let Some(curl) = self.which("curl") else {
-            return Err(other(dest, "Para descargar hace falta curl: instálalo (pacman -S curl)."));
+            return Err(other(dest, tr("Downloading needs curl: install it (pacman -S curl).")));
         };
         self.set_totals(1, None);
         let tmp = self.temp_dir(dest, OsStr::new("descarga"))?;
@@ -406,7 +422,7 @@ impl Run<'_> {
             .map_err(|e| io_fail(&e, &tmp.0))?
             .flatten()
             .next()
-            .ok_or_else(|| other(dest, format!("curl no guardó nada de {url}")))?;
+            .ok_or_else(|| other(dest, fill(tr("curl saved nothing from {url}"), &[("url", url)])))?;
         let mut name = file.file_name();
         // Sin `Content-Disposition`, curl usa el segmento tal cual (con `%20`): se decodifica.
         if let Some(seg) = seg

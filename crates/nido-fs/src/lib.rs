@@ -29,6 +29,7 @@ pub use watch::{DEBOUNCE, MAX_WAIT, RESCAN_LIMIT};
 
 use list::Cancel;
 use nido_core::event::{Event, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::PaneId;
 use nido_core::{Command, EventSink, FsError, Location, Service};
 use std::collections::HashMap;
@@ -77,7 +78,7 @@ impl FsService {
         self.threads.retain(|t| !t.is_finished());
         match std::thread::Builder::new().name(format!("nido-fs-{name}")).spawn(f) {
             Ok(t) => self.threads.push(t),
-            Err(e) => failed(format!("no se pudo crear un hilo: {e}")),
+            Err(e) => failed(fill(tr("could not create a thread: {e}"), &[("e", &e.to_string())])),
         }
     }
 
@@ -95,7 +96,11 @@ impl FsService {
             return self.search(pane, root, query, show_hidden, generation, out);
         }
         let Some(dir) = list::local_dir(&loc).map(|p| p.to_path_buf()) else {
-            out.send(Event::ListError { pane, loc, err: FsError::Other("nido-fs solo lista carpetas locales".into()) });
+            out.send(Event::ListError {
+                pane,
+                loc,
+                err: FsError::Other(tr("nido-fs only lists local folders").into()),
+            });
             return;
         };
         let cancel = self.take_pane(pane);
@@ -148,7 +153,7 @@ impl FsService {
                 Err(e) => {
                     out.send(Event::Notice {
                         level: NoticeLevel::Warning,
-                        text: format!("no se pueden vigilar cambios (inotify): {e}"),
+                        text: fill(tr("cannot watch for changes (inotify): {e}"), &[("e", &e.to_string())]),
                     });
                     return;
                 }

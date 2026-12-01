@@ -7,6 +7,7 @@ use crate::{ConfigProblem, KeymapLayers};
 use nido_core::action::is_builtin;
 use nido_core::config::{Config, InputContext, KeymapFile, Layout, MenuItem, Menus};
 use nido_core::event::ConfigFile;
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::ColumnId;
 use nido_core::input::{ChordError, KeyChord, MouseChord};
 use nido_theme::Theme;
@@ -50,10 +51,10 @@ impl Source {
                     }
                     Ok(Some(Source { path, kind, text, counts: RefCell::new(HashMap::new()) }))
                 }
-                Err(_) => Err(problem("el archivo no es UTF-8 válido".into())),
+                Err(_) => Err(problem(tr("the file is not valid UTF-8").into())),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(problem(format!("no se pudo leer: {e}"))),
+            Err(e) => Err(problem(fill(tr("could not read: {e}"), &[("e", &e.to_string())]))),
         }
     }
 
@@ -120,25 +121,37 @@ pub(crate) fn config(src: &mut Source) -> Result<Config, Vec<ConfigProblem>> {
     let mut errs = vec![];
     let g = &cfg.general;
     if g.zoom > 4 {
-        errs.push(src.problem(src.find_key("zoom"), format!("zoom debe estar entre 0 y 4 (es {})", g.zoom)));
+        errs.push(src.problem(
+            src.find_key("zoom"),
+            fill(tr("zoom must be between 0 and 4 (it is {v})"), &[("v", &g.zoom.to_string())]),
+        ));
     }
     if g.terminal.first().is_none_or(|p| p.trim().is_empty()) {
-        errs.push(src.problem(src.find_key("terminal"), "terminal necesita al menos el programa"));
+        errs.push(src.problem(src.find_key("terminal"), tr("terminal needs at least the program")));
     }
     for (name, v) in [("width", g.width), ("height", g.height)] {
         if !(v.is_finite() && v >= 100.0) {
-            errs.push(src.problem(src.find_key(name), format!("{name} debe ser un número de al menos 100 (es {v})")));
+            errs.push(src.problem(
+                src.find_key(name),
+                fill(
+                    tr("{name} must be a number of at least 100 (it is {v})"),
+                    &[("name", name), ("v", &v.to_string())],
+                ),
+            ));
         }
     }
     if cfg.plugins.call_timeout_ms == 0 {
-        errs.push(src.problem(src.find_key("call_timeout_ms"), "call_timeout_ms debe ser mayor que 0"));
+        errs.push(src.problem(src.find_key("call_timeout_ms"), tr("call_timeout_ms must be greater than 0")));
     }
     for p in &cfg.places {
         if p.label.trim().is_empty() {
-            errs.push(src.problem(src.find_key("label"), "un lugar tiene la etiqueta vacía"));
+            errs.push(src.problem(src.find_key("label"), tr("a place has an empty label")));
         }
         if p.path.trim().is_empty() {
-            errs.push(src.problem(src.find_key("path"), format!("el lugar \"{}\" tiene la ruta vacía", p.label)));
+            errs.push(src.problem(
+                src.find_key("path"),
+                fill(tr("the place \"{label}\" has an empty path"), &[("label", &p.label)]),
+            ));
         }
     }
     if errs.is_empty() { Ok(cfg) } else { Err(errs) }
@@ -156,11 +169,11 @@ pub(crate) fn theme(src: &mut Source) -> Result<Theme, Vec<ConfigProblem>> {
         ("size_small", t.font.size_small),
     ] {
         if !(v.is_finite() && v > 0.0) {
-            errs.push(src.problem(src.find_key(name), format!("{name} debe ser mayor que 0")));
+            errs.push(src.problem(src.find_key(name), fill(tr("{name} must be greater than 0"), &[("name", name)])));
         }
     }
     if m.grid_icon.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
-        errs.push(src.problem(src.find_key("grid_icon"), "grid_icon debe tener 5 números mayores que 0"));
+        errs.push(src.problem(src.find_key("grid_icon"), tr("grid_icon must have 5 numbers greater than 0")));
     }
     if errs.is_empty() { Ok(t) } else { Err(errs) }
 }
@@ -176,11 +189,11 @@ pub(crate) fn layout(src: &mut Source) -> Result<Layout, Vec<ConfigProblem>> {
     let mut errs = vec![];
     for (name, v) in [("sidebar_width", l.sidebar_width), ("preview_width", l.preview_width)] {
         if !(v.is_finite() && v > 0.0) {
-            errs.push(src.problem(src.find_key(name), format!("{name} debe ser mayor que 0")));
+            errs.push(src.problem(src.find_key(name), fill(tr("{name} must be greater than 0"), &[("name", name)])));
         }
     }
     if l.list_columns.is_empty() {
-        errs.push(src.problem(src.find_key("list_columns"), "list_columns necesita al menos una columna"));
+        errs.push(src.problem(src.find_key("list_columns"), tr("list_columns needs at least one column")));
     }
     let mut seen = HashSet::new();
     for c in &l.list_columns {
@@ -188,16 +201,15 @@ pub(crate) fn layout(src: &mut Source) -> Result<Layout, Vec<ConfigProblem>> {
         // Se consulta siempre, para que cada aparición repetida avance a su propia línea.
         let line = src.find(&q);
         if !known_column(&c.id) {
-            let msg = format!(
-                "columna desconocida: {} (integradas: {}; o plugin:<plugin>.<columna>)",
-                c.id.0,
-                BUILTIN_COLUMNS.join(", ")
+            let msg = fill(
+                tr("unknown column: {id} (built-in: {list}; or plugin:<plugin>.<column>)"),
+                &[("id", &c.id.0), ("list", &BUILTIN_COLUMNS.join(", "))],
             );
             errs.push(src.problem(line, msg));
         } else if !seen.insert(c.id.0.clone()) {
-            errs.push(src.problem(line, format!("columna repetida: {}", c.id.0)));
+            errs.push(src.problem(line, fill(tr("duplicate column: {id}"), &[("id", &c.id.0)])));
         } else if !(c.width.is_finite() && c.width >= 0.0) {
-            errs.push(src.problem(line, format!("el ancho de {} no puede ser negativo", c.id.0)));
+            errs.push(src.problem(line, fill(tr("the width of {id} cannot be negative"), &[("id", &c.id.0)])));
         }
     }
     for t in &l.toolbar {
@@ -207,7 +219,7 @@ pub(crate) fn layout(src: &mut Source) -> Result<Layout, Vec<ConfigProblem>> {
         {
             let q = format!("\"{}\"", t.action);
             errs.push(
-                src.problem(src.find(&q), format!("acción desconocida en la barra de herramientas: {}", t.action)),
+                src.problem(src.find(&q), fill(tr("unknown action in the toolbar: {a}"), &[("a", t.action.as_str())])),
             );
         }
     }
@@ -248,26 +260,27 @@ fn check_items(src: &mut Source, list: &str, items: &[MenuItem], errs: &mut Vec<
             .filter(|k| **k)
             .count();
         if n == 0 {
-            bad.push(format!("una entrada de {list} no tiene action, separator, submenu ni special"));
+            bad.push(fill(tr("an entry in {list} has no action, separator, submenu or special"), &[("list", list)]));
         } else if n > 1 {
-            bad.push(format!(
-                "una entrada de {list} mezcla action, separator, submenu o special: solo puede tener uno"
+            bad.push(fill(
+                tr("an entry in {list} mixes action, separator, submenu or special: it can only have one"),
+                &[("list", list)],
             ));
         }
         if let Some(a) = &it.action
             && !known_action(a.as_str())
         {
-            bad.push(format!("acción desconocida en el menú {list}: {a}"));
+            bad.push(fill(tr("unknown action in the {list} menu: {a}"), &[("list", list), ("a", a.as_str())]));
         }
         if let Some(s) = &it.special
             && !SPECIALS.contains(&s.as_str())
         {
-            bad.push(format!("special desconocido: {s} (válidos: {})", SPECIALS.join(", ")));
+            bad.push(fill(tr("unknown special: {s} (valid: {list})"), &[("s", s), ("list", &SPECIALS.join(", "))]));
         }
         if let Some(c) = it.when.as_ref().and_then(|w| w.count.as_deref())
             && !["1", "many", "any"].contains(&c)
         {
-            bad.push(format!("when.count debe ser \"1\", \"many\" o \"any\" (es \"{c}\")"));
+            bad.push(fill(tr("when.count must be \"1\", \"many\" or \"any\" (it is \"{c}\")"), &[("c", c)]));
         }
         if !bad.is_empty() {
             let line = needle.and_then(|n| src.find(&n)).or_else(|| src.find_key(list));
@@ -297,7 +310,10 @@ pub(crate) fn keymap(src: &mut Source) -> Result<KeymapFile, Vec<ConfigProblem>>
     for b in &f.bind {
         let aq = format!("\"{}\"", b.action);
         if !known_action(b.action.as_str()) {
-            errs.push(src.problem(src.find(&aq), format!("acción desconocida: {} (mira `nido actions`)", b.action)));
+            errs.push(src.problem(
+                src.find(&aq),
+                fill(tr("unknown action: {a} (see `nido actions`)"), &[("a", b.action.as_str())]),
+            ));
         }
         let when = b.when.unwrap_or(InputContext::List);
         let mut any = false;
@@ -307,18 +323,29 @@ pub(crate) fn keymap(src: &mut Source) -> Result<KeymapFile, Vec<ConfigProblem>>
             // Cada aparición avanza el contador de línea, haya duplicado o no.
             let line = src.find(&kq);
             match parse_chord(k) {
-                Err(e) => errs.push(src.problem(line, format!("atajo {k:?}: {e}"))),
+                Err(e) => {
+                    errs.push(src.problem(
+                        line,
+                        fill(tr("shortcut {k}: {e}"), &[("k", &format!("{k:?}")), ("e", &e.to_string())]),
+                    ))
+                }
                 Ok(norm) => {
                     if !seen.insert((norm, when)) {
-                        errs.push(
-                            src.problem(line, format!("atajo repetido: {k} ya está asignado en el contexto {when:?}")),
-                        );
+                        errs.push(src.problem(
+                            line,
+                            fill(
+                                tr("duplicate shortcut: {k} is already bound in the {when} context"),
+                                &[("k", k), ("when", &format!("{when:?}"))],
+                            ),
+                        ));
                     }
                 }
             }
         }
         if !any {
-            errs.push(src.problem(src.find(&aq), format!("el atajo de {} no tiene teclas", b.action)));
+            errs.push(
+                src.problem(src.find(&aq), fill(tr("the shortcut for {a} has no keys"), &[("a", b.action.as_str())])),
+            );
         }
     }
     for u in &f.unbind {
@@ -392,7 +419,7 @@ mod tests {
         assert_eq!(errs[1].line, Some(6));
         assert!(errs[1].message.contains("blah"));
         assert_eq!(errs[2].line, Some(10));
-        assert!(errs[2].message.contains("repetido"));
+        assert!(errs[2].message.contains("duplicate"));
     }
 
     #[test]

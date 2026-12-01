@@ -165,9 +165,12 @@ pub fn reload(dir: &Path, which: ConfigFile, current: &mut Loaded) -> Result<(),
 /// Un comentario por línea para que el archivo de ejemplo sea inerte: se descomenta lo que
 /// se quiera cambiar. Las líneas que ya eran comentario se dejan como están.
 fn commented(name: &str, text: &str) -> String {
-    let mut out = format!(
-        "# {name}: copia de los valores por defecto, todo comentado (creada por `nido config init`).\n\
-         # Descomenta y cambia solo lo que quieras; lo demás toma el valor por defecto.\n\n"
+    let mut out = nido_core::i18n::fill(
+        nido_core::i18n::tr(
+            "# {name}: copy of the defaults, all commented out (created by `nido config init`).\n\
+             # Uncomment and change only what you want; everything else keeps its default.\n\n",
+        ),
+        &[("name", name)],
     );
     for line in text.lines() {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {

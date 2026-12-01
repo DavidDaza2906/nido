@@ -33,7 +33,7 @@ end
 
 nido.action.register {
   id = "poner",
-  title = "Poner como fondo",
+  title = "Set as wallpaper",
   icon = "preferences-desktop-wallpaper",
   enabled = function(ctx)
     return #ctx.selection == 1 and es_imagen(ctx.selection[1])
@@ -45,10 +45,10 @@ nido.action.register {
       cwd = ctx.cwd,
       on_done = function(res)
         if res.status == 0 then
-          nido.notify("Fondo cambiado: " .. img.name)
+          nido.notify("Wallpaper changed: " .. img.name)
         else
-          local msg = res.stderr ~= "" and res.stderr or ("código " .. tostring(res.status))
-          nido.notify("No se pudo cambiar el fondo: " .. msg, "error")
+          local msg = res.stderr ~= "" and res.stderr or ("exit code " .. tostring(res.status))
+          nido.notify("Could not change the wallpaper: " .. msg, "error")
         end
       end,
     }
@@ -58,7 +58,7 @@ nido.action.register {
 nido.menu.add {
   context = "file",
   action = "plugin:fondo.poner",
-  label = "Poner como fondo",
+  label = "Set as wallpaper",
   icon = "preferences-desktop-wallpaper",
   when = { mime = { "image/*" }, count = "1" },
 }

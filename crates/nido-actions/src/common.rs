@@ -6,6 +6,7 @@ use nido_core::action::{ActionArgs, ActionError, ActionId, Ctx};
 use nido_core::command::{Command, CommandSink, JobSpec};
 use nido_core::config::expand_home;
 use nido_core::entry::Entry;
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{EntryId, JobId, TabId};
 use nido_core::location::Location;
 use nido_core::sort::Sort;
@@ -14,12 +15,12 @@ use std::path::PathBuf;
 
 pub(crate) type R = Result<(), ActionError>;
 
-pub(crate) fn bad(id: &'static str, arg: &str, why: &str) -> ActionError {
-    ActionError::BadArgs { action: ActionId::new(id), arg: arg.into(), why: why.into() }
+pub(crate) fn bad(id: &'static str, arg: &str, why: &'static str) -> ActionError {
+    ActionError::BadArgs { action: ActionId::new(id), arg: arg.into(), why: tr(why).into() }
 }
 
 pub(crate) fn no_pane(id: &'static str) -> ActionError {
-    ActionError::Failed(format!("{id}: no hay un panel de destino"))
+    ActionError::Failed(fill(tr("{id}: there is no target pane"), &[("id", id)]))
 }
 
 /// Las entradas sobre las que actúa una acción, en este orden:
@@ -150,11 +151,11 @@ pub(crate) fn push_modal(w: &mut Window, m: Modal) {
 /// Un nombre de archivo que se puede crear: sin `/`, sin NUL, ni `.` ni `..`.
 pub(crate) fn valid_name(n: &str) -> Result<(), &'static str> {
     if n.is_empty() {
-        Err("el nombre está vacío")
+        Err(tr("the name is empty"))
     } else if n == "." || n == ".." {
-        Err("el nombre no puede ser . ni ..")
+        Err(tr("the name cannot be . or .."))
     } else if n.contains('/') || n.contains('\0') {
-        Err("el nombre no puede contener / ni NUL")
+        Err(tr("the name cannot contain / or NUL"))
     } else {
         Ok(())
     }

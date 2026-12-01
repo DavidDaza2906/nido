@@ -32,6 +32,7 @@ use nido_core::command::CommandSink;
 use nido_core::config::{Config, Keymap, KeymapFile, MenuItem};
 use nido_core::entry::{Entry, Mime};
 use nido_core::event::{Event, EventSink, NoticeLevel, PreviewContent};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{ColumnId, JobId, PluginId, ReplyId, WindowId};
 use nido_core::location::Location;
 use nido_core::state::{ClipMode, JobKind, MenuContext, State};
@@ -158,8 +159,8 @@ impl Host {
     fn start(&self, name: &str, path: &Path, registry: &mut Registry) -> Slot {
         let id = PluginId(name.to_string());
         if name == RESERVED {
-            let note = format!("el nombre «{RESERVED}» está reservado");
-            self.warn(format!("Plugin «{name}» no se cargó: {note}"));
+            let note = fill(tr("the name “{name}” is reserved"), &[("name", RESERVED)]);
+            self.warn(fill(tr("Plugin “{name}” was not loaded: {note}"), &[("name", name), ("note", &note)]));
             return Slot { id, path: path.to_path_buf(), rt: None, note: Some(note) };
         }
         if self.disabled.iter().any(|d| d == name) {
@@ -172,7 +173,7 @@ impl Host {
         for spec in specs {
             let full = format!("plugin:{name}.{}", spec.id);
             if let Err(e) = registry.register(plugin_action(&rt, full, spec)) {
-                self.warn(format!("Plugin «{name}»: {e}"));
+                self.warn(fill(tr("Plugin “{name}”: {e}"), &[("name", name), ("e", &e.to_string())]));
             }
         }
         Slot { id, path: path.to_path_buf(), rt: Some(rt), note: None }
@@ -267,7 +268,7 @@ impl Host {
                     let Some((cb, window)) = lock(&rt.data).spawns.remove(reply) else { continue };
                     if let Some(cb) = cb {
                         rt.set_window(window);
-                        rt.guarded("on_done de nido.cmd.run", |lua| {
+                        rt.guarded(tr("on_done of nido.cmd.run"), |lua| {
                             let t = lua.create_table()?;
                             t.set("status", *status)?;
                             t.set("stdout", lua.create_string(stdout)?)?;
@@ -314,7 +315,7 @@ impl Host {
             let f = lock(&r.data).columns.iter().find(|c| &c.col.id == col).map(|c| c.value.clone());
             f.map(|f| (r.clone(), f))
         })?;
-        let v = rt.guarded(&format!("columna {}", col.0), |lua| {
+        let v = rt.guarded(&fill(tr("column {id}"), &[("id", &col.0.to_string())]), |lua| {
             let v: Value = f.call(entry_table(lua, e)?)?;
             Ok(convert::column_text(&v))
         })?;
@@ -366,7 +367,12 @@ impl Host {
                     return Some(PreviewContent::Pending);
                 }
                 Ok(Some(c)) => return Some(c),
-                Err(msg) => return Some(PreviewContent::Error(format!("plugin «{}»: {msg}", rt.name))),
+                Err(msg) => {
+                    return Some(PreviewContent::Error(fill(
+                        tr("plugin “{name}”: {msg}"),
+                        &[("name", &rt.name.to_string()), ("msg", &msg.to_string())],
+                    )));
+                }
             }
         }
         None
@@ -381,7 +387,10 @@ fn scan(dir: &Path, out: &EventSink) -> Vec<(String, PathBuf)> {
         Err(e) => {
             out.send(Event::Notice {
                 level: NoticeLevel::Warning,
-                text: format!("No se pudo leer la carpeta de plugins {}: {e}", dir.display()),
+                text: fill(
+                    tr("Could not read the plugins folder {path}: {e}"),
+                    &[("path", &dir.display().to_string()), ("e", &e.to_string())],
+                ),
             });
             return vec![];
         }
@@ -400,13 +409,16 @@ fn scan(dir: &Path, out: &EventSink) -> Vec<(String, PathBuf)> {
 
 /// La acción de un plugin, registrada en el `Registry`.
 fn plugin_action(rt: &Rc<Runtime>, full: String, spec: plugin::ActionSpec) -> FnAction {
-    let what = format!("acción {full}");
+    let what = fill(tr("action {id}"), &[("id", &full.to_string())]);
     let run_rt = rt.clone();
     let run = spec.run;
     let run_what = what.clone();
     let mut a = FnAction::new(full, spec.title, move |ctx, args| {
         if !run_rt.enabled() {
-            return Err(ActionError::Failed(format!("el plugin «{}» está desactivado", run_rt.name)));
+            return Err(ActionError::Failed(fill(
+                tr("the plugin “{name}” is disabled"),
+                &[("name", &run_rt.name.to_string())],
+            )));
         }
         run_rt.set_window(ctx.window);
         let q = ctx.query(args);
@@ -416,7 +428,7 @@ fn plugin_action(rt: &Rc<Runtime>, full: String, spec: plugin::ActionSpec) -> Fn
                 run.call::<()>((c, toml_table_to_lua(lua, &args.0)?))
             })
         });
-        r.ok_or_else(|| ActionError::Failed(run_rt.error().unwrap_or_else(|| "el plugin falló".into())))
+        r.ok_or_else(|| ActionError::Failed(run_rt.error().unwrap_or_else(|| tr("the plugin failed").into())))
     });
     let en_rt = rt.clone();
     let enabled = spec.enabled;
@@ -443,7 +455,7 @@ fn plugin_action(rt: &Rc<Runtime>, full: String, spec: plugin::ActionSpec) -> Fn
 
 /// `nido.clipboard.*` llega aquí por la cola de acciones.
 fn clipboard_action() -> FnAction {
-    FnAction::new(CLIPBOARD_ACTION, "Portapapeles (plugins)", |ctx, args| {
+    FnAction::new(CLIPBOARD_ACTION, tr("Clipboard (plugins)"), |ctx, args| {
         match args.str("text") {
             Some(t) => ctx.state.clipboard.set_text(t.to_string()),
             None => {

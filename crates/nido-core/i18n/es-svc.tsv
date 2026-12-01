@@ -1,0 +1,223 @@
+does not exist: {path}	no existe: {path}
+permission denied: {path}	permiso denegado: {path}
+already exists: {path}	ya existe: {path}
+no space left at the destination	no hay espacio en el destino
+read-only file system	sistema de archivos de solo lectura
+not a folder: {path}	no es una carpeta: {path}
+cannot move a folder into itself	no se puede mover una carpeta dentro de sí misma
+invalid name: {name}	nombre no válido: {name}
+cancelled	cancelado
+the device is not responding	el dispositivo no responde
+empty shortcut	atajo vacío
+unknown modifier: {name}	modificador desconocido: {name}
+unknown key: {name}	tecla desconocida: {name}
+unknown mouse button: {name}	botón del mouse desconocido: {name}
+unknown target: {name}	zona desconocida: {name}
+unknown action: {id}	acción desconocida: {id}
+action not available right now: {id}	acción no disponible ahora: {id}
+invalid argument {arg} for {action}: {why}	argumento {arg} no válido para {action}: {why}
+an action with id {id} is already registered	ya hay una acción registrada con el id {id}
+shortcut {keys}: {err}	atajo {keys}: {err}
+no pane	sin panel
+a table of menus	una tabla de menús
+Wrong password	Contraseña incorrecta
+1 item failed. {first}	1 elemento falló. {first}
+{n} items failed. {first}	{n} elementos fallaron. {first}
+, line {l}	, línea {l}
+could not connect to D-Bus: {e}	no se pudo conectar al bus D-Bus: {e}
+bus disabled	bus desactivado
+udisks2 is not available: {e}	udisks2 no está disponible: {e}
+mounted, but gvfs could not be read: {e}	montado, pero no se pudo leer gvfs: {e}
+gvfs mounted the address, but it exposes no folder (is gvfsd-fuse not running?)	gvfs montó la dirección, pero no expone una carpeta (¿gvfsd-fuse no está corriendo?)
+gio reported it mounted, but gvfs does not list it	gio dijo que montó, pero gvfs no lo lista
+“{label}” can now be safely removed	«{label}» ya se puede retirar
+Could not eject “{label}”: {e}	No se pudo expulsar «{label}»: {e}
+Could not unmount “{label}”: {e}	No se pudo desmontar «{label}»: {e}
+that device no longer exists	ese dispositivo ya no existe
+That device no longer exists	Ese dispositivo ya no existe
+vault: {e}	bóveda: {e}
+Internal error in devices ({name})	Error interno en devices ({name})
+devices does not handle {other}	devices no procesa {other}
+you are not authorized (polkit) for this operation	no tienes autorización (polkit) para esta operación
+the device is busy; close whatever is using it and try again	el dispositivo está en uso; cierra lo que lo use y reintenta
+operation cancelled	operación cancelada
+the drive is encrypted: a password is needed	el disco está cifrado: hace falta la contraseña
+wrong password	contraseña incorrecta
+it has no file system	no tiene un sistema de archivos
+it is a system mount	es un montaje del sistema
+this drive cannot be ejected	no es una unidad que se pueda expulsar
+the drive is not removable	la unidad no es extraíble
+the drive has system mounts	la unidad tiene montajes del sistema
+the drive does not support ejecting	la unidad no admite expulsión
+could not watch udisks2: {e}	no se pudo vigilar udisks2: {e}
+{dev} (encrypted)	{dev} cifrado
+Android phones and MTP players	teléfonos Android y reproductores MTP
+Windows/Samba shared folders (smb://)	carpetas compartidas de Windows/Samba (smb://)
+NFS shares (nfs://)	recursos NFS (nfs://)
+iPhones and iPads	iPhone y iPad
+cameras (PTP)	cámaras (PTP)
+{pkg} is missing: without it {what} are not shown. Install it with “sudo pacman -S {pkg}” and connect again.	Falta {pkg}: sin él no se ven {what}. Instálalo con «sudo pacman -S {pkg}» y vuelve a conectar.
+the address is empty	la dirección está vacía
+the address has invalid characters	la dirección tiene caracteres no válidos
+the protocol is missing, for example smb://server/share	falta el protocolo, por ejemplo smb://servidor/recurso
+the server is missing	falta el servidor
+unsupported protocol: {scheme}://	protocolo no admitido: {scheme}://
+could not run {prog}: {e}	no se pudo ejecutar {prog}: {e}
+could not create the thread: {e}	no se pudo crear el hilo: {e}
+timed out ({s} s)	se acabó el tiempo ({s} s)
+unknown error	error desconocido
+“{name}” already exists	ya existe «{name}»
+fusermount3 is missing (package fuse3)	falta fusermount3 (paquete fuse3)
+Could not close the vault: {e} (are files open inside it?)	No se pudo cerrar la bóveda: {e} (¿hay archivos abiertos adentro?)
+Encrypted vaults need gocryptfs to be installed	Para las bóvedas cifradas hace falta instalar gocryptfs
+XDG_RUNTIME_DIR is not set	falta XDG_RUNTIME_DIR
+{path} is not a folder	{path} no es una carpeta
+no free name to open the vault	no hay un nombre libre para abrir la bóveda
+failed	falló
+took too long	tardó demasiado
+could not create a thread: {e}	no se pudo crear un hilo: {e}
+cannot watch for changes (inotify): {e}	no se pueden vigilar cambios (inotify): {e}
+nido-fs only lists local folders	nido-fs solo lista carpetas locales
+could not read all of {path}: {e}	no se pudo leer entera {path}: {e}
+not watching for changes in {path}: {e}	no se vigilan cambios en {path}: {e}
+not watching for changes in {path}: {n} watches are awaiting a reply from the system (a hung network mount?)	no se vigilan cambios en {path}: hay {n} vigilancias sin respuesta del sistema (¿un montaje de red colgado?)
+require: invalid module name: {name}	require: nombre de módulo no válido: {name}
+require: {name} is outside the plugin folder	require: {name} está fuera de la carpeta del plugin
+module not found: {name} (only .lua files inside the plugin folder)	módulo no encontrado: {name} (solo archivos .lua dentro de la carpeta del plugin)
+nido: bytecode cannot be loaded	nido: no se puede cargar bytecode
+{path}: nido does not open FIFOs, sockets or devices from plugins	{path}: nido no abre FIFOs, sockets ni dispositivos desde plugins
+nido: load only accepts text	nido: load solo acepta texto
+out of memory: {s}	sin memoria: {s}
+could not create the interpreter: {e}	no se pudo crear el intérprete: {e}
+could not set up the API: {e}	no se pudo preparar la API: {e}
+could not read {path}: {e}	no se pudo leer {path}: {e}
+while loading	al cargar
+init.lua cannot be bytecode	init.lua no puede ser bytecode
+{what}: exceeded the limit of {ms} ms per call	{what}: pasó el límite de {ms} ms por llamada
+Plugin “{name}” disabled: {msg}	Plugin «{name}» desactivado: {msg}
+expected a string or a list of strings	se esperaba un texto o una lista de textos
+unknown menu context: {s}	contexto de menú desconocido: {s}
+unknown shortcut context: {s}	contexto de atajo desconocido: {s}
+{what} can only be called while init.lua is loading	{what} solo se puede llamar mientras carga init.lua
+invalid action id: {id}	id de acción no válido: {id}
+Plugin “{n}”: invalid shortcut {keys}: {e}	Plugin «{n}»: atajo {keys} no válido: {e}
+nido.preview.register needs `mime`	nido.preview.register necesita `mime`
+nido.cmd.run needs `argv` with at least the program	nido.cmd.run necesita `argv` con al menos el programa
+nido.cmd.run: {n} processes are already running	nido.cmd.run: ya hay {n} procesos en curso
+nido.run: {n} actions are already queued	nido.run: hay {n} acciones en cola sin despachar
+the name “{name}” is reserved	el nombre «{name}» está reservado
+Plugin “{name}” was not loaded: {note}	Plugin «{name}» no se cargó: {note}
+Plugin “{name}”: {e}	Plugin «{name}»: {e}
+on_done of nido.cmd.run	on_done de nido.cmd.run
+column {id}	columna {id}
+plugin “{name}”: {msg}	plugin «{name}»: {msg}
+Could not read the plugins folder {path}: {e}	No se pudo leer la carpeta de plugins {path}: {e}
+action {id}	acción {id}
+the plugin “{name}” is disabled	el plugin «{name}» está desactivado
+the plugin failed	el plugin falló
+Clipboard (plugins)	Portapapeles (plugins)
+the arguments have more than {n} values	los argumentos tienen más de {n} valores
+the arguments must be a table with string keys	los argumentos deben ser una tabla con claves de texto
+a preview must return a table, a string or nil	un preview debe devolver una tabla, un texto o nil
+image preview without `path`	preview de imagen sin `path`
+unknown preview kind: {k}	tipo de preview desconocido: {k}
+the preview is missing `kind`	al preview le falta `kind`
+type or application with invalid characters	tipo o aplicación con caracteres no válidos
+empty command	comando vacío
+open: internal error while handling a command	open: error interno al procesar un comando
+open: could not handle the command (thread down)	open: no se pudo atender el comando (hilo caído)
+Application “{app}” not found	No se encontró la aplicación «{app}»
+{app} is now the default application for {mime}	{app} es ahora la aplicación predeterminada para {mime}
+Could not save the default application: {e}	No se pudo guardar la aplicación predeterminada: {e}
+Cannot open {path}: it does not exist or cannot be read	No se puede abrir {path}: no existe o no se puede leer
+No application can open {path} ({mime})	No hay ninguna aplicación para abrir {path} ({mime})
+Could not launch {app}: {e}	No se pudo lanzar {app}: {e}
+Cannot open a terminal: {path} is not a folder	No se puede abrir una terminal: {path} no es una carpeta
+Could not open the terminal ({prog}): {e}	No se pudo abrir la terminal ({prog}): {e}
+spawn: empty command	spawn: comando vacío
+Could not run {prog}: {e}	No se pudo ejecutar {prog}: {e}
+a job with that id already exists	ya hay un trabajo con ese id
+could not create the job thread: {e}	no se pudo crear el hilo del trabajo: {e}
+the trash is handled by nido-trash	la papelera la atiende nido-trash
+That job is still finishing; try undoing in a moment.	Ese trabajo todavía está terminando; prueba deshacer en un momento.
+That can no longer be undone.	Eso ya no se puede deshacer.
+ops: command not handled here: {cmd}	ops: comando que no le corresponde: {cmd}
+internal error in the job (see the log)	error interno en el trabajo (ver el log)
+copy	copiar
+move	mover
+link	enlazar
+rename	renombrar
+create folder	crear carpeta
+create	crear
+extract	extraer
+compress	comprimir
+change permissions	cambiar permisos
+hide	ocultar
+download	descargar
+save	guardar
+operation	operación
+Undo {verb} “{name}”	Deshacer: {verb} «{name}»
+Undo {verb} {n} items	Deshacer: {verb} {n} elementos
+code {c}	código {c}
+interrupted	interrumpido
+{prog} failed ({code}): {tail}	{prog} falló ({code}): {tail}
+{path}: not a file	{path}: no es un archivo
+Nothing to extract with: install libarchive (bsdtar), or tar, unzip or 7zip.	No hay con qué extraer: instala libarchive (bsdtar), o tar, unzip o 7zip.
+{path}: it is empty	{path}: está vacío
+“{name}”: unknown format; use .zip, .7z, .tar, .tar.gz, .tar.xz, .tar.bz2 or .tar.zst	«{name}»: formato desconocido; usa .zip, .7z, .tar, .tar.gz, .tar.xz, .tar.bz2 o .tar.zst
+there is nothing to compress	no hay nada que comprimir
+Nothing to compress to that format with: install libarchive (bsdtar).	No hay con qué comprimir en ese formato: instala libarchive (bsdtar).
+only http, https or ftp addresses can be downloaded: {url}	solo se descargan direcciones http, https o ftp: {url}
+Downloading needs curl: install it (pacman -S curl).	Para descargar hace falta curl: instálalo (pacman -S curl).
+curl saved nothing from {url}	curl no guardó nada de {url}
+{path}: sockets, FIFOs and devices are not copied	{path}: no se copian sockets, FIFOs ni dispositivos
+{path}: its name was already taken, it was kept as {new}	{path}: su nombre ya estaba ocupado, quedó como {new}
+{path}: it has new files, left in place	{path}: tiene archivos nuevos, se deja
+{path}: the template is not a file	{path}: la plantilla no es un archivo
+no /proc: the folder cannot be walked safely	sin /proc: no se puede recorrer la carpeta con seguridad
+it changed while being worked on: its permissions are left alone	cambió mientras se trabajaba: no se tocan sus permisos
+not a regular file (FIFO, socket or device)	no es un archivo regular (FIFO, socket o dispositivo)
+there is already a request at that path	ya hay un pedido en esa ruta
+could not create the request object	no se pudo crear el objeto del pedido
+only the requester can close it	solo quien pidió puede cerrar
+nido-portal: could not create the thread: {e}	nido-portal: no se pudo crear el hilo: {e}
+nido-portal: the portal thread ended without connecting	nido-portal: el hilo del portal terminó sin conectarse
+nido-portal: could not connect to D-Bus: {e}	nido-portal: no se pudo conectar a D-Bus: {e}
+nido-portal: the portal and FileManager1 names already have an owner	nido-portal: los nombres del portal y de FileManager1 ya tienen dueño
+file	archivo
+Select	Seleccionar
+Open	Abrir
+Save	Guardar
+Choose folder	Elegir carpeta
+Open files	Abrir archivos
+Open file	Abrir archivo
+Save file	Guardar archivo
+Save files	Guardar archivos
+thumbs: could not create a thread: {e}	thumbs: no se pudo crear un hilo: {e}
+not a file	no es un archivo
+ffmpegthumbnailer is not installed	ffmpegthumbnailer no está instalado
+no private directory for the temporary file	sin directorio privado para el temporal
+inconsistent image	imagen inconsistente
+failure on record	fallo registrado
+{n} bytes: more than the maximum	{n} bytes: más que el máximo
+ffmpegthumbnailer took too long	ffmpegthumbnailer tardó demasiado
+ffmpegthumbnailer exited with {s}	ffmpegthumbnailer terminó con {s}
+no directory	sin directorio
+trash: cannot watch the trash: {e}	trash: no se puede vigilar la papelera: {e}
+could not watch any trash folder	no se pudo vigilar ninguna papelera
+trash: unexpected command: {cmd}	trash: comando inesperado: {cmd}
+trash: nothing to undo	trash: nada que deshacer
+Undo move 1 item to Trash	Deshacer: enviar 1 elemento a la papelera
+Undo move {n} items to Trash	Deshacer: enviar {n} elementos a la papelera
+unsupported job: {job}	trabajo no soportado: {job}
+the root cannot be moved to the trash	no se puede enviar la raíz a la papelera
+{path}: it is a mount point	{path}: es un punto de montaje
+{path}: it is already in the trash	{path}: ya está en la papelera
+{path}: it is on a different file system than its trash	{path}: está en otro sistema de archivos que su papelera
+{path}: it is not in a known trash	{path}: no está en una papelera conocida
+{path}: invalid .trashinfo	{path}: .trashinfo no válido
+{path}: the original location is not valid ({orig})	{path}: el lugar original no es válido ({orig})
+{path}: the original is on a different file system	{path}: el original está en otro sistema de archivos
+{name}: no free name found in the trash	{name}: no se encontró un nombre libre en la papelera
+{path}: there is no trash for this file system	{path}: no hay papelera para este sistema de archivos
+{path}: not a folder of your own (a link or another user's)	{path}: no es una carpeta propia (enlace o de otro usuario)

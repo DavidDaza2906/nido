@@ -3,6 +3,7 @@
 //! Todo es puro salvo [`mtime`], que pregunta la zona horaria a la libc.
 
 use nido_core::entry::{Entry, EntryKind};
+use nido_core::i18n::{fill, tr};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// `532 B`, `12,4 kB`, `3,1 MB`, `120 GB` (unidades SI, coma decimal).
@@ -19,7 +20,17 @@ pub fn size(bytes: u64) -> String {
         u += 1;
     }
     let s = if v >= 100.0 { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {}", s.replace('.', ","), UNITS[u])
+    format!("{} {}", local_decimal(s), UNITS[u])
+}
+
+/// En español la coma decimal; en inglés, el punto.
+pub fn local_decimal(s: String) -> String {
+    if nido_core::i18n::lang() == nido_core::i18n::Lang::Es { s.replace('.', ",") } else { s }
+}
+
+/// El separador de miles del idioma: `,` en inglés, `.` en español.
+pub fn thousands_sep() -> char {
+    if nido_core::i18n::lang() == nido_core::i18n::Lang::Es { '.' } else { ',' }
 }
 
 /// Lo que va en la columna de tamaño. Las carpetas no tienen (se calcula aparte, si se pide).
@@ -96,49 +107,47 @@ pub fn mtime_cell(e: &Entry) -> String {
 /// Nombre legible del tipo: `Carpeta`, `Imagen PNG`, `Documento PDF`, `Texto`.
 pub fn kind_cell(e: &Entry) -> String {
     match &e.kind {
-        EntryKind::Dir => return "Carpeta".into(),
-        EntryKind::Symlink { broken: true, .. } => return "Enlace roto".into(),
-        EntryKind::Symlink { target_kind: Some(k), .. } if k.is_dir_like() => return "Enlace a carpeta".into(),
-        EntryKind::Other => return "Especial".into(),
+        EntryKind::Dir => return tr("Folder").into(),
+        EntryKind::Symlink { broken: true, .. } => return tr("Broken link").into(),
+        EntryKind::Symlink { target_kind: Some(k), .. } if k.is_dir_like() => return tr("Link to folder").into(),
+        EntryKind::Other => return tr("Special").into(),
         _ => {}
     }
     match &e.mime {
         Some(m) => mime_label(&m.0),
-        None => "Archivo".into(),
+        None => tr("File").into(),
     }
 }
 
 /// `image/png` → `Imagen PNG`; `application/pdf` → `Documento PDF`.
 pub fn mime_label(m: &str) -> String {
     let known = match m {
-        "inode/directory" => Some("Carpeta"),
-        "text/plain" => Some("Texto"),
-        "application/pdf" => Some("Documento PDF"),
-        "application/zip" => Some("Archivo ZIP"),
-        "application/x-tar" => Some("Archivo TAR"),
-        "application/gzip" | "application/x-gzip" => Some("Archivo GZIP"),
-        "application/x-7z-compressed" => Some("Archivo 7z"),
-        "application/vnd.rar" | "application/x-rar" => Some("Archivo RAR"),
+        "inode/directory" => Some("Folder"),
+        "text/plain" => Some("Text"),
+        "application/pdf" => Some("PDF document"),
+        "application/zip" => Some("ZIP archive"),
+        "application/x-tar" => Some("TAR archive"),
+        "application/gzip" | "application/x-gzip" => Some("GZIP archive"),
+        "application/x-7z-compressed" => Some("7z archive"),
+        "application/vnd.rar" | "application/x-rar" => Some("RAR archive"),
         "application/json" => Some("JSON"),
-        "application/x-executable" | "application/x-pie-executable" => Some("Ejecutable"),
-        "application/x-shellscript" => Some("Script de shell"),
-        "application/octet-stream" => Some("Binario"),
+        "application/x-executable" | "application/x-pie-executable" => Some("Executable"),
+        "application/x-shellscript" => Some("Shell script"),
+        "application/octet-stream" => Some("Binary"),
         "text/markdown" => Some("Markdown"),
-        "text/html" => Some("Página HTML"),
-        "text/x-rust" => Some("Código Rust"),
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("Documento de Word"),
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("Hoja de cálculo de Excel"),
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
-            Some("Presentación de PowerPoint")
-        }
-        "application/vnd.oasis.opendocument.text" => Some("Documento ODF"),
-        "application/vnd.oasis.opendocument.spreadsheet" => Some("Hoja de cálculo ODF"),
-        "application/vnd.oasis.opendocument.presentation" => Some("Presentación ODF"),
-        "inode/symlink" => Some("Enlace"),
+        "text/html" => Some("HTML page"),
+        "text/x-rust" => Some("Rust source code"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("Word document"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("Excel spreadsheet"),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some("PowerPoint presentation"),
+        "application/vnd.oasis.opendocument.text" => Some("ODF document"),
+        "application/vnd.oasis.opendocument.spreadsheet" => Some("ODF spreadsheet"),
+        "application/vnd.oasis.opendocument.presentation" => Some("ODF presentation"),
+        "inode/symlink" => Some("Link"),
         _ => None,
     };
     if let Some(k) = known {
-        return k.into();
+        return tr(k).into();
     }
     let (top, sub) = m.split_once('/').unwrap_or((m, ""));
     let sub = sub.trim_start_matches("x-").trim_start_matches("vnd.");
@@ -146,20 +155,25 @@ pub fn mime_label(m: &str) -> String {
     // `vnd.empresa.formato.algo` → `algo`: lo último suele ser lo que dice qué es.
     let sub = sub.rsplit('.').next().unwrap_or(sub);
     let sub = if sub.len() <= 5 { sub.to_uppercase() } else { sub.to_string() };
-    let top = match top {
-        "image" => "Imagen",
-        "video" => "Vídeo",
-        "audio" => "Audio",
-        "text" => "Texto",
-        "font" => "Fuente",
-        "application" => "",
-        other => other,
+    // (nombre solo, plantilla con el subtipo)
+    let (bare, with_sub): (String, String) = match top {
+        "image" => (tr("Image").into(), tr("{sub} image").into()),
+        "video" => (tr("Video").into(), tr("{sub} video").into()),
+        "audio" => (tr("Audio").into(), tr("{sub} audio").into()),
+        "text" => (tr("Text").into(), tr("{sub} text").into()),
+        "font" => (tr("Font").into(), tr("{sub} font").into()),
+        "application" => (String::new(), String::new()),
+        other => (other.into(), format!("{other} {{sub}}")),
     };
-    match (top.is_empty(), sub.is_empty()) {
-        (true, true) => "Archivo".into(),
+    match (bare.is_empty(), sub.is_empty()) {
+        (true, true) => tr("File").into(),
         (true, false) => sub,
-        (false, true) => top.into(),
-        (false, false) => format!("{top} {sub}"),
+        (false, true) => bare,
+        (false, false) => {
+            let mut c = sub.chars();
+            let first = c.next().map(|f| f.to_uppercase().collect::<String>()).unwrap_or_default();
+            fill(&with_sub, &[("sub", &format!("{first}{}", c.as_str()))])
+        }
     }
 }
 
@@ -190,12 +204,12 @@ mod tests {
     fn tamanos() {
         assert_eq!(size(0), "0 B");
         assert_eq!(size(999), "999 B");
-        assert_eq!(size(1000), "1,0 kB");
-        assert_eq!(size(12_400), "12,4 kB");
-        assert_eq!(size(3_100_000), "3,1 MB");
+        assert_eq!(size(1000), "1.0 kB");
+        assert_eq!(size(12_400), "12.4 kB");
+        assert_eq!(size(3_100_000), "3.1 MB");
         assert_eq!(size(120_000_000_000), "120 GB");
-        assert_eq!(size(999_999), "1,0 MB");
-        assert_eq!(size(u64::MAX), "18,4 EB");
+        assert_eq!(size(999_999), "1.0 MB");
+        assert_eq!(size(u64::MAX), "18.4 EB");
     }
 
     #[test]
@@ -212,13 +226,13 @@ mod tests {
 
     #[test]
     fn tipos() {
-        assert_eq!(mime_label("image/png"), "Imagen PNG");
-        assert_eq!(mime_label("application/pdf"), "Documento PDF");
-        assert_eq!(mime_label("video/x-matroska"), "Vídeo matroska");
-        assert_eq!(mime_label("application/vnd.oasis.opendocument.text"), "Documento ODF");
+        assert_eq!(mime_label("image/png"), "PNG image");
+        assert_eq!(mime_label("application/pdf"), "PDF document");
+        assert_eq!(mime_label("video/x-matroska"), "Matroska video");
+        assert_eq!(mime_label("application/vnd.oasis.opendocument.text"), "ODF document");
         assert_eq!(mime_label("application/vnd.ms-excel.sheet.macroenabled.12"), "12");
         assert_eq!(mime_label("application/vnd.android.package-archive"), "package-archive");
-        assert_eq!(mime_label("audio/mpeg"), "Audio MPEG");
+        assert_eq!(mime_label("audio/mpeg"), "MPEG audio");
         assert_eq!(mime_label("raro"), "raro");
     }
 }

@@ -31,7 +31,7 @@ end
 
 nido.column.register {
   id = "lineas",
-  title = "Líneas",
+  title = "Lines",
   width = 70,
   value = function(e)
     if e.kind ~= "file" or e.size == nil or e.size > MAX or binarios[e.path] then

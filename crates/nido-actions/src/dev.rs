@@ -7,11 +7,11 @@ use nido_core::command::{Command, Secret};
 use nido_core::state::{Device, DeviceKind, Modal, State};
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act_if("dev.mount", "Montar", "media-mount", mount, mount_ok));
-    r.replace(act_if("dev.unlock", "Desbloquear", "unlock", unlock, unlock_ok).hidden_from_palette());
-    r.replace(act_if("dev.unmount", "Desmontar", "media-eject", unmount, unmount_ok));
-    r.replace(act_if("dev.eject", "Expulsar", "media-eject", eject, eject_ok));
-    r.replace(act("dev.connect", "Conectar a un servidor…", "network-server", connect));
+    r.replace(act_if("dev.mount", "Mount", "media-mount", mount, mount_ok));
+    r.replace(act_if("dev.unlock", "Unlock", "unlock", unlock, unlock_ok).hidden_from_palette());
+    r.replace(act_if("dev.unmount", "Unmount", "media-eject", unmount, unmount_ok));
+    r.replace(act_if("dev.eject", "Eject", "media-eject", eject, eject_ok));
+    r.replace(act("dev.connect", "Connect to server…", "network-server", connect));
 }
 
 fn device<'a>(st: &'a State, args: &ActionArgs) -> Option<&'a Device> {
@@ -36,7 +36,7 @@ fn eject_ok(q: &Query) -> bool {
 }
 
 fn dev_id(args: &ActionArgs, id: &'static str) -> Result<nido_core::DeviceId, nido_core::ActionError> {
-    args.device().ok_or_else(|| bad(id, "device", "falta el dispositivo"))
+    args.device().ok_or_else(|| bad(id, "device", "missing device"))
 }
 
 /// Monta. Una dirección de red guardada como dispositivo se conecta por su URL. Si es un disco
@@ -56,7 +56,7 @@ fn mount(ctx: &mut Ctx, args: &ActionArgs) -> R {
 /// hasta que llega `Mounted` (lo cierra) o `MountFailed` (muestra el error).
 fn unlock(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let device = dev_id(args, "dev.unlock")?;
-    let pass = args.str("passphrase").ok_or_else(|| bad("dev.unlock", "passphrase", "falta la contraseña"))?;
+    let pass = args.str("passphrase").ok_or_else(|| bad("dev.unlock", "passphrase", "missing password"))?;
     ctx.send(Command::Unlock { device, passphrase: Secret(pass.to_string()) });
     Ok(())
 }
@@ -76,7 +76,7 @@ fn connect(ctx: &mut Ctx, args: &ActionArgs) -> R {
     match args.str("url").map(str::trim) {
         Some(url) if !url.is_empty() => {
             if !url.contains("://") {
-                return Err(bad("dev.connect", "url", "debe tener la forma esquema://servidor/ruta"));
+                return Err(bad("dev.connect", "url", "must have the form scheme://server/path"));
             }
             let wid = ctx.window;
             if let Some(w) = ctx.state.window_mut(wid) {
@@ -84,7 +84,7 @@ fn connect(ctx: &mut Ctx, args: &ActionArgs) -> R {
             }
             ctx.send(Command::Connect { url: url.to_string() });
         }
-        Some(_) => return Err(bad("dev.connect", "url", "la dirección está vacía")),
+        Some(_) => return Err(bad("dev.connect", "url", "the address is empty")),
         None => {
             let wid = ctx.window;
             if let Some(w) = ctx.state.window_mut(wid) {

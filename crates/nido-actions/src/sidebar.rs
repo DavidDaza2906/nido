@@ -21,16 +21,16 @@ use nido_core::state::{DeviceKind, Modal, SidebarSection};
 
 pub(crate) fn register(r: &mut Registry) {
     r.replace(
-        act_if("sidebar.toggle_section", "Plegar o desplegar la sección", "", toggle_section, section_ok)
+        act_if("sidebar.toggle_section", "Collapse or expand section", "", toggle_section, section_ok)
             .hidden_from_palette(),
     );
-    r.replace(act_if("sidebar.move_place", "Mover el lugar", "", move_place, move_ok).hidden_from_palette());
-    r.replace(act_if("sidebar.hide_place", "Ocultar el lugar", "", hide_place, hide_ok).hidden_from_palette());
-    r.replace(act_if("sidebar.show_hidden", "Mostrar lugares ocultos", "view-visible", show_hidden, |q| {
+    r.replace(act_if("sidebar.move_place", "Move place", "", move_place, move_ok).hidden_from_palette());
+    r.replace(act_if("sidebar.hide_place", "Hide place", "", hide_place, hide_ok).hidden_from_palette());
+    r.replace(act_if("sidebar.show_hidden", "Show hidden places", "view-visible", show_hidden, |q| {
         q.state.config.places.iter().any(|p| p.hidden)
     }));
-    r.replace(act_if("sidebar.rename", "Cambiar nombre", "edit-rename", rename, rename_ok).hidden_from_palette());
-    r.replace(act_if("sidebar.set_name", "Poner nombre", "", set_name, set_name_ok).hidden_from_palette());
+    r.replace(act_if("sidebar.rename", "Rename", "edit-rename", rename, rename_ok).hidden_from_palette());
+    r.replace(act_if("sidebar.set_name", "Set name", "", set_name, set_name_ok).hidden_from_palette());
 }
 
 fn save(ctx: &mut Ctx) {
@@ -70,7 +70,7 @@ fn rename(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let place = args.int("place").and_then(|i| usize::try_from(i).ok()).filter(|i| *i < n);
     let url = if place.is_some() { None } else { server_url(ctx.state, args) };
     if place.is_none() && url.is_none() {
-        return Err(bad("sidebar.rename", "place", "ni un lugar ni un servidor"));
+        return Err(bad("sidebar.rename", "place", "neither a place nor a server"));
     }
     let w = ctx.win_mut().ok_or_else(|| no_pane("sidebar.rename"))?;
     push_modal(w, Modal::RenameSidebar { place, url });
@@ -84,23 +84,22 @@ fn set_name_ok(q: &Query) -> bool {
 /// Pone el nombre `name` al lugar `place` o al servidor `url`. En un servidor, un nombre vacío
 /// vuelve al que da el sistema; un lugar no puede quedar sin nombre.
 fn set_name(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let name = args.str("name").ok_or_else(|| bad("sidebar.set_name", "name", "falta el nombre"))?.trim().to_string();
+    let name = args.str("name").ok_or_else(|| bad("sidebar.set_name", "name", "missing name"))?.trim().to_string();
     let n = ctx.state.config.places.len();
     if let Some(i) = args.int("place") {
         let i = usize::try_from(i)
             .ok()
             .filter(|i| *i < n)
-            .ok_or_else(|| bad("sidebar.set_name", "place", "ese lugar no existe"))?;
+            .ok_or_else(|| bad("sidebar.set_name", "place", "that place does not exist"))?;
         if name.is_empty() {
-            return Err(bad("sidebar.set_name", "name", "un lugar necesita un nombre"));
+            return Err(bad("sidebar.set_name", "name", "a place needs a name"));
         }
         if ctx.state.config.places[i].label == name {
             return Ok(());
         }
         ctx.state.config.places[i].label = name;
     } else {
-        let url =
-            args.str("url").ok_or_else(|| bad("sidebar.set_name", "url", "falta el lugar o el servidor"))?.to_string();
+        let url = args.str("url").ok_or_else(|| bad("sidebar.set_name", "url", "missing place or server"))?.to_string();
         let names = &mut ctx.state.config.server_names;
         let before = names.get(&url).cloned();
         if name.is_empty() {
@@ -133,7 +132,7 @@ fn section_ok(q: &Query) -> bool {
 /// Pliega o despliega una sección. `on = true` la pliega, `on = false` la despliega; sin `on`
 /// la alterna.
 fn toggle_section(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let s = section(args).ok_or_else(|| bad("sidebar.toggle_section", "section", "places, devices o network"))?;
+    let s = section(args).ok_or_else(|| bad("sidebar.toggle_section", "section", "places, devices or network"))?;
     let w = ctx.win_mut().ok_or_else(|| no_pane("sidebar.toggle_section"))?;
     let now = w.sidebar.collapsed.contains(&s);
     let fold = args.bool("on").unwrap_or(!now);
@@ -160,10 +159,10 @@ fn move_ok(q: &Query) -> bool {
 fn move_place(ctx: &mut Ctx, args: &ActionArgs) -> R {
     let n = ctx.state.config.places.len();
     let idx = |k: &str| usize::try_from(args.int(k)?).ok().filter(|i| *i < n);
-    let place = idx("place").ok_or_else(|| bad("sidebar.move_place", "place", "ese lugar no existe"))?;
+    let place = idx("place").ok_or_else(|| bad("sidebar.move_place", "place", "that place does not exist"))?;
     let before = match args.int("before") {
         None => None,
-        Some(_) => Some(idx("before").ok_or_else(|| bad("sidebar.move_place", "before", "ese lugar no existe"))?),
+        Some(_) => Some(idx("before").ok_or_else(|| bad("sidebar.move_place", "before", "that place does not exist"))?),
     };
     let w = ctx.win_mut().ok_or_else(|| no_pane("sidebar.move_place"))?;
     let mut order = w.sidebar.order(n);
@@ -188,7 +187,7 @@ fn hide_place(ctx: &mut Ctx, args: &ActionArgs) -> R {
         .int("place")
         .and_then(|i| usize::try_from(i).ok())
         .filter(|i| *i < n)
-        .ok_or_else(|| bad("sidebar.hide_place", "place", "ese lugar no existe"))?;
+        .ok_or_else(|| bad("sidebar.hide_place", "place", "that place does not exist"))?;
     let p = &mut ctx.state.config.places[i];
     p.hidden = args.bool("on").unwrap_or(!p.hidden);
     ctx.send(Command::Plugin {

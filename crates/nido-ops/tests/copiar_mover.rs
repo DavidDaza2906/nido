@@ -217,7 +217,7 @@ fn deshacer_una_copia_borra_solo_lo_copiado() {
     // Algo nuevo dentro de lo copiado no se borra al deshacer.
     write(&d.join("dest/dir/nuevo.txt"), b"nuevo");
     let r = h.undo(job);
-    assert!(matches!(r, JobResult::Failed(FsError::Other(ref m)) if m.contains("archivos nuevos")), "{r:?}");
+    assert!(matches!(r, JobResult::Failed(FsError::Other(ref m)) if m.contains("new files")), "{r:?}");
     assert_eq!(tree(&d.join("dest")), ["dir", "dir/nuevo.txt", "ya-estaba.txt"]);
     assert_eq!(tree(&d.join("o")), ["a.txt", "dir", "dir/b.txt"]);
 }

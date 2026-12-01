@@ -526,15 +526,15 @@ mod tests {
 
         menu_at(&mut app, w, on_entry(1));
         let png = labels(&app, w, 0);
-        assert!(png.iter().any(|l| l == "Poner como fondo"), "menú del .png: {png:?}");
+        assert!(png.iter().any(|l| l == "Set as wallpaper"), "menú del .png: {png:?}");
         snapshot(&mut app, w, "menu-archivo");
         key(&mut app, w, "escape");
         assert!(app.mods.menus.menu(w).is_none(), "escape cierra el menú");
 
         menu_at(&mut app, w, on_entry(2));
         let txt = labels(&app, w, 0);
-        assert!(!txt.iter().any(|l| l == "Poner como fondo"), "menú del .txt: {txt:?}");
-        assert!(txt.iter().any(|l| l == "Copiar"), "el resto del menú sigue: {txt:?}");
+        assert!(!txt.iter().any(|l| l == "Set as wallpaper"), "menú del .txt: {txt:?}");
+        assert!(txt.iter().any(|l| l == "Copy"), "el resto del menú sigue: {txt:?}");
     }
 
     #[test]
@@ -543,16 +543,16 @@ mod tests {
         let (mut app, w) = app_with(&tmp, Location::local(tmp.0.join("d")), false, files());
         menu_at(&mut app, w, on_entry(3));
         let l = labels(&app, w, 0);
-        assert!(l.iter().any(|x| x == "Abrir en pestaña nueva"), "{l:?}");
-        assert!(!l.iter().any(|x| x == "Abrir con"), "las carpetas no tienen «Abrir con»: {l:?}");
+        assert!(l.iter().any(|x| x == "Open in new tab"), "{l:?}");
+        assert!(!l.iter().any(|x| x == "Open with"), "las carpetas no tienen «Abrir con»: {l:?}");
         snapshot(&mut app, w, "menu-carpeta");
         key(&mut app, w, "escape");
 
         menu_at(&mut app, w, ActionArgs::new().with("empty", true));
         let l = labels(&app, w, 0);
-        assert!(l.iter().any(|x| x == "Nuevo"), "{l:?}");
-        assert!(l.iter().any(|x| x == "Ver") && l.iter().any(|x| x == "Ordenar por"), "{l:?}");
-        assert!(!l.iter().any(|x| x == "Pegar"), "sin portapapeles no hay Pegar: {l:?}");
+        assert!(l.iter().any(|x| x == "New"), "{l:?}");
+        assert!(l.iter().any(|x| x == "View") && l.iter().any(|x| x == "Sort by"), "{l:?}");
+        assert!(!l.iter().any(|x| x == "Paste"), "sin portapapeles no hay Pegar: {l:?}");
         snapshot(&mut app, w, "menu-vacio");
     }
 
@@ -602,7 +602,7 @@ mod tests {
             MenuRow::Submenu { rows, .. } => rows.iter().map(|r| r.label().to_string()).collect(),
             other => panic!("se esperaba el submenú: {other:?}"),
         };
-        assert_eq!(before, ["Otra aplicación…"]);
+        assert_eq!(before, ["Other application…"]);
         let apps = vec![
             AppInfo { id: AppId("org.gimp.desktop".into()), name: "GIMP".into(), icon: None, exec: "gimp %U".into() },
             AppInfo {
@@ -618,7 +618,7 @@ mod tests {
         key(&mut app, w, "down");
         key(&mut app, w, "down");
         key(&mut app, w, "right");
-        assert_eq!(labels(&app, w, 1), ["Visor", "GIMP", "", "Otra aplicación…"], "la predeterminada primero");
+        assert_eq!(labels(&app, w, 1), ["Visor", "GIMP", "", "Other application…"], "la predeterminada primero");
         // Un popup hijo del nivel 0 con el ancla relativa a él (RFC 0003).
         let hijo = app.plat.calls().iter().find_map(|c| match c {
             Call::OpenPopup { key, parent: Some(p), anchor, .. } if *key == MENU_POPUP_BASE + 1 => Some((*p, *anchor)),
@@ -656,7 +656,7 @@ mod tests {
         e.trash = Some(TrashInfo { original: "/home/u/viejo.txt".into(), deleted: None });
         let (mut app, w) = app_with(&tmp, Location::Trash, false, vec![e]);
         menu_at(&mut app, w, on_entry(1));
-        assert_eq!(labels(&app, w, 0), ["Restaurar", "Borrar para siempre", "", "Vaciar papelera"]);
+        assert_eq!(labels(&app, w, 0), ["Restore", "Delete permanently", "", "Empty Trash"]);
         {
             let m = app.mods.menus.menu(w).expect("menú");
             assert!(
@@ -714,7 +714,7 @@ mod tests {
         menu_at(&mut app, w, ActionArgs::new().with("empty", true));
         key(&mut app, w, "down");
         key(&mut app, w, "right");
-        assert_eq!(labels(&app, w, 1), ["Carpeta", "Archivo vacío", "Bóveda cifrada…", "", "Informe", "Nota"]);
+        assert_eq!(labels(&app, w, 1), ["Folder", "Empty file", "Encrypted vault…", "", "Informe", "Nota"]);
         let m = app.mods.menus.menu(w).expect("menú");
         let fila = m.0.borrow().rows(1)[4].clone();
         let MenuRow::Action { action, args, .. } = fila else { panic!("fila de plantilla") };

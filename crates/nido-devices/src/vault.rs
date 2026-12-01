@@ -9,6 +9,7 @@
 //! - Sin shell y con `--` antes de las rutas.
 
 use nido_core::event::{Event, EventSink};
+use nido_core::i18n::{fill, tr};
 use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ pub fn create(cipher: PathBuf, pass: String, out: &EventSink) {
     let r = (|| {
         let prog = program()?;
         if cipher.exists() {
-            return Err(format!("ya existe «{}»", name_of(&cipher)));
+            return Err(fill(tr("“{name}” already exists"), &[("name", &name_of(&cipher).to_string())]));
         }
         std::fs::DirBuilder::new().mode(0o700).create(&cipher).map_err(|e| e.to_string())?;
         let init = run(Command::new(&prog).args(["-init", "-q", "-passfile", "/dev/stdin", "--"]).arg(&cipher), &pass);
@@ -66,7 +67,7 @@ pub fn close(mount: PathBuf, out: &EventSink) {
     let prog = ["fusermount3", "fusermount"].into_iter().find_map(nido_open_path);
     let r = match prog {
         Some(p) => run(Command::new(p).args(["-u", "--"]).arg(&mount), "").map_err(|e| e.1),
-        None => Err("falta fusermount3 (paquete fuse3)".into()),
+        None => Err(tr("fusermount3 is missing (package fuse3)").into()),
     };
     match r {
         Ok(()) => {
@@ -76,14 +77,14 @@ pub fn close(mount: PathBuf, out: &EventSink) {
         Err(e) => out.send(Event::MountFailed {
             device: None,
             url: None,
-            err: format!("No se pudo cerrar la bóveda: {e} (¿hay archivos abiertos adentro?)"),
+            err: fill(tr("Could not close the vault: {e} (are files open inside it?)"), &[("e", &e.to_string())]),
             needs_password: false,
         }),
     }
 }
 
 fn program() -> Result<PathBuf, String> {
-    nido_open_path("gocryptfs").ok_or_else(|| "Para las bóvedas cifradas hace falta instalar gocryptfs".into())
+    nido_open_path("gocryptfs").ok_or_else(|| tr("Encrypted vaults need gocryptfs to be installed").into())
 }
 
 fn nido_open_path(name: &str) -> Option<PathBuf> {
@@ -103,7 +104,7 @@ fn mountpoint(cipher: &Path) -> Result<PathBuf, String> {
     let run = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_dir())
-        .ok_or("falta XDG_RUNTIME_DIR")?;
+        .ok_or(tr("XDG_RUNTIME_DIR is not set"))?;
     let base = run.join("nido-bovedas");
     match std::fs::DirBuilder::new().mode(0o700).create(&base) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.to_string()),
@@ -111,7 +112,7 @@ fn mountpoint(cipher: &Path) -> Result<PathBuf, String> {
     }
     let md = std::fs::symlink_metadata(&base).map_err(|e| e.to_string())?;
     if !md.is_dir() {
-        return Err(format!("{} no es una carpeta", base.display()));
+        return Err(fill(tr("{path} is not a folder"), &[("path", &base.display().to_string())]));
     }
     let name = name_of(cipher);
     let name = if name.is_empty() { "boveda".to_string() } else { name };
@@ -123,7 +124,7 @@ fn mountpoint(cipher: &Path) -> Result<PathBuf, String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("no hay un nombre libre para abrir la bóveda".into())
+    Err(tr("no free name to open the vault").into())
 }
 
 /// Si ya está abierta (de esta sesión o de antes de abrir nido), dónde.
@@ -179,13 +180,13 @@ fn run(cmd: &mut Command, input: &str) -> Result<(), (Option<i32>, String)> {
                 if let Some(mut e) = ch.stderr.take() {
                     let _ = std::io::Read::read_to_string(&mut std::io::Read::take(&mut e, 4096), &mut err);
                 }
-                let err = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("falló").trim().to_string();
+                let err = err.lines().find(|l| !l.trim().is_empty()).unwrap_or(tr("failed")).trim().to_string();
                 return Err((st.code(), err));
             }
             Ok(None) if start.elapsed() > TIMEOUT => {
                 let _ = ch.kill();
                 let _ = ch.wait();
-                return Err((None, "tardó demasiado".into()));
+                return Err((None, tr("took too long").into()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(30)),
             Err(e) => return Err((None, e.to_string())),

@@ -19,6 +19,7 @@
 
 use mlua::chunk::ChunkMode;
 use mlua::{HookTriggers, Lua, LuaOptions, StdLib, Value, VmState};
+use nido_core::i18n::{fill, tr};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,10 +39,10 @@ pub(crate) const MEMORY_LIMIT: usize = 128 * 1024 * 1024;
 const MAX_NATIVE_STACK: usize = 1024 * 1024;
 
 /// El texto del error de pila agotada.
-pub const STACK_MSG: &str = "nido: demasiada recursión a través de funciones de C";
+pub const STACK_MSG: &str = "nido: too much recursion through C functions";
 
 /// El texto del error de tiempo agotado (se reconoce en [`Guard`]).
-pub const TIMEOUT_MSG: &str = "nido: la llamada pasó el tiempo máximo";
+pub const TIMEOUT_MSG: &str = "nido: the call exceeded the time limit";
 
 /// El reloj de una llamada. El hook de instrucciones lo consulta; si pasó el plazo, levanta un
 /// error, y lo sigue levantando aunque el plugin lo atrape con `pcall` (ver el preludio).
@@ -319,7 +320,7 @@ io = {
   open = function(path, mode)
     mode = mode or "r"
     if mode ~= "r" and mode ~= "rb" then
-      return nil, "nido: io.open solo se permite en lectura"
+      return nil, "nido: io.open is only allowed for reading"
     end
     local ok, e = openable(path)
     if not ok then return nil, e end
@@ -327,7 +328,7 @@ io = {
   end,
   lines = function(path, ...)
     -- Sin ruta, io.lines leería la entrada estándar de nido (y se quedaría esperando).
-    if type(path) ~= "string" then err("nido: io.lines necesita una ruta", 2) end
+    if type(path) ~= "string" then err("nido: io.lines needs a path", 2) end
     local ok, e = openable(path)
     if not ok then err(e, 2) end
     return raw_lines(path, ...)
@@ -338,7 +339,7 @@ io = {
 -- require: solo archivos .lua de la carpeta del plugin.
 local loaded = {}
 require = function(name)
-  if type(name) ~= "string" then err("require: el nombre debe ser texto", 2) end
+  if type(name) ~= "string" then err("require: the name must be a string", 2) end
   local v = loaded[name]
   if v ~= nil then return v end
   local src, chunk = find(name)
@@ -360,19 +361,19 @@ fn find_module(dir: &Path, name: &str) -> Result<(Vec<u8>, String), String> {
         && !name.starts_with('.')
         && !name.contains("..");
     if !ok {
-        return Err(format!("require: nombre de módulo no válido: {name:?}"));
+        return Err(fill(tr("require: invalid module name: {name}"), &[("name", &format!("{name:?}"))]));
     }
     let rel = name.replace('.', "/");
     let root = std::fs::canonicalize(dir).map_err(|e| format!("require: {e}"))?;
     for cand in [root.join(format!("{rel}.lua")), root.join(&rel).join("init.lua")] {
         let Ok(real) = std::fs::canonicalize(&cand) else { continue };
         if !real.starts_with(&root) {
-            return Err(format!("require: {name} está fuera de la carpeta del plugin"));
+            return Err(fill(tr("require: {name} is outside the plugin folder"), &[("name", name)]));
         }
         let src = std::fs::read(&real).map_err(|e| format!("require {name}: {e}"))?;
         return Ok((src, format!("@{}", cand.display())));
     }
-    Err(format!("módulo no encontrado: {name} (solo archivos .lua dentro de la carpeta del plugin)"))
+    Err(fill(tr("module not found: {name} (only .lua files inside the plugin folder)"), &[("name", name)]))
 }
 
 /// Si se puede abrir `path` para leer sin colgar el hilo: abrir un FIFO sin escritor, leer un
@@ -381,9 +382,10 @@ fn find_module(dir: &Path, name: &str) -> Result<(Vec<u8>, String), String> {
 /// normales y carpetas. Los que no existen pasan (el error lo da la apertura).
 pub fn openable(path: &Path) -> Result<(), String> {
     match std::fs::metadata(path) {
-        Ok(md) if !(md.is_file() || md.is_dir()) => {
-            Err(format!("{}: nido no abre FIFOs, sockets ni dispositivos desde plugins", path.display()))
-        }
+        Ok(md) if !(md.is_file() || md.is_dir()) => Err(fill(
+            tr("{path}: nido does not open FIFOs, sockets or devices from plugins"),
+            &[("path", &path.display().to_string())],
+        )),
         _ => Ok(()),
     }
 }
@@ -391,7 +393,7 @@ pub fn openable(path: &Path) -> Result<(), String> {
 /// Carga texto Lua (nunca bytecode).
 fn load_text(lua: &Lua, src: &[u8], name: &str, env: Option<mlua::Table>) -> mlua::Result<mlua::Function> {
     if src.first() == Some(&0x1b) {
-        return Err(mlua::Error::runtime("nido: no se puede cargar bytecode"));
+        return Err(mlua::Error::runtime(tr("nido: bytecode cannot be loaded")));
     }
     let mut chunk = lua.load(src).set_name(name).set_mode(ChunkMode::Text);
     if let Some(env) = env {
@@ -444,7 +446,7 @@ pub fn new_state(dir: &Path) -> mlua::Result<(Lua, Arc<Guard>)> {
     let load = lua.create_function(
         |lua, (chunk, name, _mode, env): (Value, Option<String>, Option<String>, Option<mlua::Table>)| {
             let Value::String(s) = chunk else {
-                return Ok((Value::Nil, Some("nido: load solo acepta texto".to_string())));
+                return Ok((Value::Nil, Some(tr("nido: load only accepts text").to_string())));
             };
             match load_text(lua, &s.as_bytes(), name.as_deref().unwrap_or("=(load)"), env) {
                 Ok(f) => Ok((Value::Function(f), None)),

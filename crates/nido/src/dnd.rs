@@ -686,7 +686,7 @@ mod tests {
         app.flush();
         assert_eq!(
             jobs(&mut app)[0].0,
-            JobSpec::WriteData { bytes, name: "Imagen soltada.png".into(), dest: d.0.clone() }
+            JobSpec::WriteData { bytes, name: "Dropped image.png".into(), dest: d.0.clone() }
         );
     }
 

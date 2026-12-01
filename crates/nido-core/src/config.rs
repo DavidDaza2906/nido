@@ -511,7 +511,7 @@ pub struct Keymap {
 }
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
-#[error("atajo {keys:?}: {err}")]
+#[error("{}", crate::i18n::fill(crate::i18n::tr("shortcut {keys}: {err}"), &[("keys", &format!("{:?}", .keys)), ("err", &.err.to_string())]))]
 pub struct BindError {
     pub keys: String,
     pub err: ChordError,
@@ -648,7 +648,7 @@ impl<'de> Deserialize<'de> for Menus {
         impl<'de> serde::de::Visitor<'de> for V {
             type Value = Menus;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("una tabla de menús")
+                f.write_str(crate::i18n::tr("a table of menus"))
             }
             fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Menus, A::Error> {
                 const CAMPOS: [&str; 7] = ["file", "dir", "empty", "sidebar", "tab", "trash", "header"];

@@ -27,7 +27,7 @@ end
 
 nido.action.register {
   id = "copiar",                       -- queda como plugin:copiar-nombre.copiar
-  title = "Copiar nombre",
+  title = "Copy name",
   icon = "edit-copy",
   enabled = hay_algo,
   run = function(ctx, args)
@@ -39,9 +39,9 @@ nido.action.register {
     end
     nido.clipboard.set_text(table.concat(nombres, "\n"))
     if #nombres == 1 then
-      nido.notify("Copiado: " .. nombres[1])
+      nido.notify("Copied: " .. nombres[1])
     else
-      nido.notify("Copiados " .. #nombres .. " nombres")
+      nido.notify("Copied " .. #nombres .. " names")
     end
   end,
 }
@@ -51,7 +51,7 @@ for _, contexto in ipairs { "file", "dir" } do
   nido.menu.add {
     context = contexto,
     action = "plugin:copiar-nombre.copiar",
-    label = "Copiar nombre",
+    label = "Copy name",
     icon = "edit-copy",
   }
 end
@@ -59,7 +59,7 @@ nido.menu.add {
   context = "file",
   action = "plugin:copiar-nombre.copiar",
   args = { extension = true },
-  label = "Copiar nombre con extensión",
+  label = "Copy name with extension",
   icon = "edit-copy",
   when = { count = "any" },
 }

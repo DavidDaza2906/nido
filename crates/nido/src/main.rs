@@ -21,12 +21,13 @@ use nido::shot::{ShotOptions, shot};
 use nido_core::action::BUILTIN;
 use nido_core::config::{DEFAULT_CONFIG, DEFAULT_KEYMAP, DEFAULT_LAYOUT, DEFAULT_MENUS};
 use nido_core::geom::Size;
+use nido_core::i18n::{fill, set_language, tr};
 use nido_core::location::Location;
 use nido_core::state::{Pick, PickMode, PickResult};
 use std::path::PathBuf;
 use std::time::Instant;
 
-const USO: &str = "uso: nido [CARPETA…] | --pick open|save|dir | --portal | shot | actions | defaults <archivo> | config init | --version";
+const USO: &str = "usage: nido [FOLDER…] | --pick open|save|dir | --portal | shot | actions | defaults <file> | config init | --version";
 
 fn main() {
     let started = Instant::now();
@@ -42,9 +43,12 @@ fn main() {
 }
 
 fn cli(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
+    // El idioma de los mensajes de la línea de órdenes y del botón de `--pick`; la ventana lo
+    // vuelve a aplicar al cargar y al recargar la configuración.
+    set_language(&nido_config::load(&nido_config::config_dir()).0.config.general.language);
     match args.first().map(String::as_str) {
         Some("--version" | "-V") => println!("nido {}", env!("CARGO_PKG_VERSION")),
-        Some("--help" | "-h") => println!("{USO}"),
+        Some("--help" | "-h") => println!("{}", tr(USO)),
         Some("actions") => {
             for a in BUILTIN {
                 println!("{a}");
@@ -58,21 +62,27 @@ fn cli(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
                 "menus" | "menus.toml" => DEFAULT_MENUS,
                 "layout" | "layout.toml" => DEFAULT_LAYOUT,
                 "theme" | "theme.toml" => nido_theme::DEFAULT_THEME,
-                _ => anyhow::bail!("uso: nido defaults config|keymap|menus|layout|theme"),
+                _ => anyhow::bail!("{}", tr("usage: nido defaults config|keymap|menus|layout|theme")),
             };
             print!("{text}");
         }
         Some("config") => {
             if args.get(1).map(String::as_str) != Some("init") {
-                anyhow::bail!("uso: nido config init");
+                anyhow::bail!("{}", tr("usage: nido config init"));
             }
             let dir = nido_config::config_dir();
             let written = nido_config::write_examples(&dir)?;
             if written.is_empty() {
-                println!("{}: ya estaban todos los archivos, no se tocó nada", dir.display());
+                println!(
+                    "{}",
+                    fill(
+                        tr("{dir}: all files already exist, nothing was changed"),
+                        &[("dir", &dir.display().to_string())]
+                    )
+                );
             }
             for f in written {
-                println!("escrito {}", f.display());
+                println!("{}", fill(tr("wrote {file}"), &[("file", &f.display().to_string())]));
             }
         }
         Some("shot") => {
@@ -85,7 +95,9 @@ fn cli(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
 
 fn value<'a>(args: &'a [String], i: &mut usize, flag: &str) -> anyhow::Result<&'a str> {
     *i += 1;
-    args.get(*i).map(String::as_str).ok_or_else(|| anyhow::anyhow!("falta el valor de {flag}"))
+    args.get(*i)
+        .map(String::as_str)
+        .ok_or_else(|| anyhow::anyhow!("{}", fill(tr("missing value for {flag}"), &[("flag", flag)])))
 }
 
 fn shot_options(args: &[String]) -> anyhow::Result<ShotOptions> {
@@ -110,23 +122,27 @@ fn shot_options(args: &[String]) -> anyhow::Result<ShotOptions> {
             "--save-state" => o.save_state = Some(value(args, &mut i, "--save-state")?.into()),
             "--accion" => {
                 let a = value(args, &mut i, "--accion")?;
-                o.actions.push(nido::shot::parse_action(a).ok_or_else(|| anyhow::anyhow!("acción inválida: {a}"))?);
+                o.actions.push(
+                    nido::shot::parse_action(a)
+                        .ok_or_else(|| anyhow::anyhow!("{}", fill(tr("invalid action: {a}"), &[("a", a)])))?,
+                );
             }
             "--size" => {
                 let v = value(args, &mut i, "--size")?;
-                let (w, h) = v.split_once('x').ok_or_else(|| anyhow::anyhow!("--size espera ANCHOxALTO"))?;
+                let (w, h) =
+                    v.split_once('x').ok_or_else(|| anyhow::anyhow!("{}", tr("--size expects WIDTHxHEIGHT")))?;
                 o.size = Size::new(w.parse()?, h.parse()?);
             }
             "--scale" => o.scale = value(args, &mut i, "--scale")?.parse()?,
-            other => anyhow::bail!("opción desconocida para shot: {other}"),
+            other => anyhow::bail!("{}", fill(tr("unknown option for shot: {other}"), &[("other", other)])),
         }
         i += 1;
     }
     if o.state.is_none() && o.dir.is_none() {
-        anyhow::bail!("uso: nido shot (--state F.toml | --dir CARPETA) -o X.png [--size WxH] [--scale S]");
+        anyhow::bail!("{}", tr("usage: nido shot (--state F.toml | --dir FOLDER) -o X.png [--size WxH] [--scale S]"));
     }
     if !(o.scale.is_finite() && o.scale > 0.0 && o.scale <= 4.0) || o.size.w < 100.0 || o.size.h < 100.0 {
-        anyhow::bail!("tamaño o escala fuera de rango");
+        anyhow::bail!("{}", tr("size or scale out of range"));
     }
     Ok(o)
 }
@@ -145,12 +161,12 @@ fn window(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
                     "open" => PickMode::Open,
                     "save" => PickMode::Save,
                     "dir" => PickMode::Dir,
-                    m => anyhow::bail!("modo de --pick desconocido: {m} (open|save|dir)"),
+                    m => anyhow::bail!("{}", fill(tr("unknown --pick mode: {m} (open|save|dir)"), &[("m", m)])),
                 };
                 let accept = match mode {
-                    PickMode::Open => "Abrir",
-                    PickMode::Save => "Guardar",
-                    PickMode::Dir => "Elegir",
+                    PickMode::Open => tr("Open"),
+                    PickMode::Save => tr("Save"),
+                    PickMode::Dir => tr("Select"),
                 };
                 pick = Some(Pick {
                     mode,
@@ -183,7 +199,7 @@ fn window(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
             }
             "--portal" => portal = true,
             "--salir-tras" => quit_after = Some(value(&args, &mut i, "--salir-tras")?.parse::<u64>()?),
-            a if a.starts_with('-') => anyhow::bail!("opción desconocida: {a}\n{USO}"),
+            a if a.starts_with('-') => anyhow::bail!("{}\n{}", fill(tr("unknown option: {a}"), &[("a", a)]), tr(USO)),
             a => locs.push(location(a)),
         }
         i += 1;

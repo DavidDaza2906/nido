@@ -39,6 +39,7 @@ pub use info::{decode_path, encode_path, format_date, parse_date};
 
 use jobs::Shared;
 use nido_core::event::{Event, NoticeLevel};
+use nido_core::i18n::{fill, tr};
 use nido_core::{Command, EventSink, FsError, Location, Service};
 use std::sync::Arc;
 
@@ -120,7 +121,7 @@ impl Service for TrashService {
                     out.send(Event::ListError {
                         pane,
                         loc: Location::Trash,
-                        err: FsError::Other(format!("no se pudo crear el hilo: {e}")),
+                        err: FsError::Other(fill(tr("could not create the thread: {e}"), &[("e", &e.to_string())])),
                     });
                 }
             }
@@ -130,7 +131,7 @@ impl Service for TrashService {
                         Ok(w) => self.watcher = Some(w),
                         Err(e) => out.send(Event::Notice {
                             level: NoticeLevel::Warning,
-                            text: format!("trash: no se puede vigilar la papelera: {e}"),
+                            text: fill(tr("trash: cannot watch the trash: {e}"), &[("e", &e.to_string())]),
                         }),
                     }
                 }
@@ -144,7 +145,7 @@ impl Service for TrashService {
             Command::Undo(job) => self.shared.undo(job, out),
             other => out.send(Event::Notice {
                 level: NoticeLevel::Warning,
-                text: format!("trash: comando inesperado: {other:?}"),
+                text: fill(tr("trash: unexpected command: {cmd}"), &[("cmd", &format!("{other:?}"))]),
             }),
         }
     }

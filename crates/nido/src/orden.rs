@@ -22,7 +22,8 @@ pub fn leer(dir: &Path) -> Option<Sort> {
 pub fn guardar(dir: PathBuf, sort: Sort) {
     let r = std::thread::Builder::new().name("nido-orden".into()).spawn(move || {
         let Ok(t) = toml::to_string(&Orden { sort }) else { return };
-        let texto = format!("# Lo escribe nido al cambiar el orden; se puede borrar.\n{t}");
+        let texto =
+            format!("{}\n{t}", nido_core::i18n::tr("# Written by nido when the order changes; safe to delete."));
         let (dst, tmp) = (dir.join(ARCHIVO), dir.join("orden.toml.nido-tmp"));
         let r = std::fs::create_dir_all(&dir)
             .and_then(|()| std::fs::write(&tmp, texto))

@@ -65,7 +65,7 @@ type Run = fn(&mut Ctx, &ActionArgs) -> R;
 
 /// Una acción con título e icono (nombre del tema freedesktop; vacío = sin icono).
 pub(crate) fn act(id: &'static str, title: &'static str, icon: &'static str, run: Run) -> FnAction {
-    let a = FnAction::new(id, title, run);
+    let a = FnAction::new(id, nido_core::i18n::tr(title), run);
     if icon.is_empty() { a } else { a.icon(icon) }
 }
 

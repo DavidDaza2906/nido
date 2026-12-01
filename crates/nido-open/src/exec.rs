@@ -1,6 +1,7 @@
 //! Expansión de `Exec=` según la Desktop Entry Specification y lanzamiento sin shell.
 
 use crate::apps::DesktopEntry;
+use nido_core::i18n::tr;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::CommandExt;
@@ -215,7 +216,7 @@ pub struct Launch<'a> {
 /// stdin cerrado. El llamador debe esperar al hijo ([`reap`]) para no dejar zombis.
 pub fn launch(l: &Launch<'_>) -> std::io::Result<Child> {
     let Some((prog, args)) = l.argv.split_first() else {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "comando vacío"));
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tr("empty command")));
     };
     let mut c = Command::new(prog);
     c.args(args).stdin(Stdio::null()).process_group(0);

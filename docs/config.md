@@ -54,7 +54,7 @@ comentado** (no pisa los que ya existan); se descomenta solo lo que se quiere ca
 | `width`, `height` | número ≥ 100 | `1060.0`, `680.0` | tamaño inicial de la ventana (píxeles lógicos) |
 | `drag_same_fs` | `"move"` \| `"copy"` \| `"ask"` | `"move"` | qué hace arrastrar y soltar entre carpetas del **mismo disco** |
 | `drag_other_fs` | `"move"` \| `"copy"` \| `"ask"` | `"copy"` | lo mismo hacia **otro disco** |
-| `language` | texto | `""` | idioma de la interfaz (`es`, `en`); vacío = el del sistema. **Reservada: por ahora no tiene efecto**, la interfaz está solo en español |
+| `language` | texto | `""` | idioma de la interfaz: `en` (inglés) o `es` (español); vacío = el del sistema (`LC_ALL`, `LC_MESSAGES`, `LANG`), y cualquier otro idioma cae en inglés. Cambiarlo se aplica al recargar la configuración |
 | `background_opacity` | número | `1.0` | opacidad del fondo de la ventana, 0.3…1, como `background_opacity` de kitty: menos de 1 deja ver lo de atrás; el texto y los iconos siguen opacos. Va aquí y no en `theme.toml` para que matugen no la pise al regenerar el tema |
 | `inner_radius` | `"auto"` o número ≥ 0 | `"auto"` | radio de las esquinas del área de archivos. `"auto"` usa el de las ventanas de Hyprland (`decoration:rounding`) si nido corre en Hyprland, y si no 10. Wayland no dice el radio de las ventanas, así que en otros compositores se pone a mano |
 | `sidebar_opacity` | número | `0.93` | opacidad de la barra lateral (0.3…1); con menos de 1 el compositor (Hyprland con blur) desenfoca lo que hay detrás. `1.0` la deja opaca |

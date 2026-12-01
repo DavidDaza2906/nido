@@ -35,6 +35,7 @@ use nido_core::action::{ActionArgs, ActionError, ActionId, Ctx};
 use nido_core::command::{Command, CommandSink};
 use nido_core::event::{ConfigFile, Event, EventSink, JobResult, NoticeLevel};
 use nido_core::geom::{Rect, Size};
+use nido_core::i18n::{fill, tr};
 use nido_core::ids::{JobId, SurfaceId, WindowId};
 use nido_core::input::UiEvent;
 use nido_core::location::Location;
@@ -97,6 +98,8 @@ pub struct Options {
     pub started: Instant,
     /// Imprimir tiempos en stderr (`NIDO_TIEMPOS=1`).
     pub timings: bool,
+    /// Aplicar `general.language` al arrancar y al recargar (global del proceso: las pruebas no).
+    pub language: bool,
 }
 
 impl Default for Options {
@@ -108,6 +111,7 @@ impl Default for Options {
             portal: false,
             pick_stdout: false,
             started: Instant::now(),
+            language: false,
             timings: false,
         }
     }
@@ -245,6 +249,9 @@ impl App {
             Some(d) => nido_config::load(d),
             None => (nido_config::Loaded::default(), vec![]),
         };
+        if opts.language {
+            nido_core::i18n::set_language(&loaded.config.general.language);
+        }
         // El último orden que se eligió (Ordenar por, ascendente/descendente) manda sobre el
         // de `config.toml`.
         let saved_sort = opts.config_dir.as_deref().and_then(crate::orden::leer);
@@ -930,6 +937,14 @@ impl App {
             self.loaded.config.general.sort = s.clone();
         }
         let l = &self.loaded;
+        if self.opts.language {
+            let antes = nido_core::i18n::lang();
+            nido_core::i18n::set_language(&l.config.general.language);
+            if nido_core::i18n::lang() != antes {
+                // Los títulos de las acciones se traducen al registrarlas.
+                nido_actions::register_builtin(&mut self.registry);
+            }
+        }
         let theme = l
             .theme
             .clone()
@@ -1119,7 +1134,8 @@ impl App {
             if let Err(e) = self.plat.open_window(id, opts) {
                 log::error!("no se pudo abrir la ventana: {e}");
                 self.state.windows.retain(|w| w.id != id);
-                self.state.notice(NoticeLevel::Error, format!("No se pudo abrir la ventana: {e}"));
+                self.state
+                    .notice(NoticeLevel::Error, fill(tr("Could not open the window: {e}"), &[("e", &e.to_string())]));
                 continue;
             }
             let now = self.now();
@@ -1398,7 +1414,7 @@ impl App {
                     self.plat.present(s, &[], &damage, false);
                 }
                 if self.opts.timings && self.first_frame.is_none() {
-                    eprintln!("nido: pintar el primer cuadro {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+                    eprintln!("nido: painting the first frame {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
                 }
                 if self.first_listed.is_none()
                     && s == SurfaceId::Window(id)
@@ -1407,14 +1423,14 @@ impl App {
                     let t = self.opts.started.elapsed();
                     self.first_listed = Some(t);
                     if self.opts.timings {
-                        eprintln!("nido: primer cuadro con entradas en {:.1} ms", t.as_secs_f64() * 1000.0);
+                        eprintln!("nido: first frame with entries in {:.1} ms", t.as_secs_f64() * 1000.0);
                     }
                 }
                 if self.first_frame.is_none() {
                     let t = self.opts.started.elapsed();
                     self.first_frame = Some(t);
                     if self.opts.timings {
-                        eprintln!("nido: primer cuadro en {:.1} ms", t.as_secs_f64() * 1000.0);
+                        eprintln!("nido: first frame in {:.1} ms", t.as_secs_f64() * 1000.0);
                     }
                     if real && t.as_millis() > FIRST_FRAME_BUDGET_MS {
                         log::info!("primer cuadro en {} ms (presupuesto {FIRST_FRAME_BUDGET_MS} ms)", t.as_millis());
@@ -1448,7 +1464,7 @@ fn title_of(w: &Window) -> String {
             p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
         }
         Location::Trash => "Papelera".into(),
-        Location::Search { query, .. } => format!("Buscar «{query}»"),
+        Location::Search { query, .. } => fill(tr("Search “{query}”"), &[("query", query)]),
         other => format!("{other:?}"),
     };
     match &w.pick {

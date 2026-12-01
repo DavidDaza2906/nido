@@ -332,6 +332,6 @@ fn hora_local_con_formato() {
 
 #[test]
 fn detalles_bajo_la_vista_previa() {
-    assert_eq!(super::grouped(2345678), "2.345.678");
+    assert_eq!(super::grouped(2345678), "2,345,678");
     assert_eq!(super::perms(0o754), "rwxr-xr--");
 }

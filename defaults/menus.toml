@@ -9,20 +9,20 @@
 #                          clipboard = true, writable = true }
 
 file = [
-  { action = "nav.open", label = "Abrir" },
-  { label = "Abrir con", submenu = [{ special = "open_with" }, { separator = true }, { action = "open.with_dialog", label = "Otra aplicación…" }] },
+  { action = "nav.open", label = "Open" },
+  { label = "Open with", submenu = [{ special = "open_with" }, { separator = true }, { action = "open.with_dialog", label = "Other application…" }] },
   { separator = true },
   { action = "ops.cut" },
   { action = "ops.copy" },
-  { action = "ops.copy_path", label = "Copiar ruta" },
+  { action = "ops.copy_path", label = "Copy path" },
   { action = "ops.duplicate", when = { count = "1" } },
   { separator = true },
   { action = "ops.rename", when = { count = "1" } },
-  { action = "ops.rename_many", label = "Renombrar…", when = { count = "many" } },
-  { action = "ops.compress", label = "Comprimir…" },
+  { action = "ops.rename_many", label = "Rename…", when = { count = "many" } },
+  { action = "ops.compress", label = "Compress…" },
   { action = "ops.hide", when = { enabled = true } },
   { action = "ops.unhide", when = { enabled = true } },
-  { action = "ops.extract", label = "Extraer aquí", when = { mime = ["application/zip", "application/x-tar", "application/x-compressed-tar", "application/x-7z-compressed", "application/vnd.rar", "application/x-xz-compressed-tar", "application/zstd"] } },
+  { action = "ops.extract", label = "Extract here", when = { mime = ["application/zip", "application/x-tar", "application/x-compressed-tar", "application/x-7z-compressed", "application/vnd.rar", "application/x-xz-compressed-tar", "application/zstd"] } },
   { special = "plugins" },
   { separator = true },
   { action = "ops.trash" },
@@ -31,17 +31,17 @@ file = [
 ]
 
 dir = [
-  { action = "nav.open", label = "Abrir" },
-  { action = "nav.open_new_tab", label = "Abrir en pestaña nueva" },
-  { action = "open.terminal", label = "Abrir terminal aquí" },
+  { action = "nav.open", label = "Open" },
+  { action = "nav.open_new_tab", label = "Open in new tab" },
+  { action = "open.terminal", label = "Open terminal here" },
   { separator = true },
   { action = "ops.cut" },
   { action = "ops.copy" },
-  { action = "ops.paste", label = "Pegar dentro", when = { clipboard = true } },
-  { action = "ops.copy_path", label = "Copiar ruta" },
+  { action = "ops.paste", label = "Paste into", when = { clipboard = true } },
+  { action = "ops.copy_path", label = "Copy path" },
   { separator = true },
   { action = "ops.rename", when = { count = "1" } },
-  { action = "ops.compress", label = "Comprimir…" },
+  { action = "ops.compress", label = "Compress…" },
   { action = "ops.hide", when = { enabled = true } },
   { action = "ops.unhide", when = { enabled = true } },
   { special = "plugins" },
@@ -52,29 +52,29 @@ dir = [
 ]
 
 empty = [
-  { label = "Nuevo", submenu = [{ action = "ops.mkdir", label = "Carpeta" }, { action = "ops.touch", label = "Archivo vacío" }, { action = "vault.new", label = "Bóveda cifrada…" }, { separator = true }, { special = "templates" }], when = { writable = true } },
+  { label = "New", submenu = [{ action = "ops.mkdir", label = "Folder" }, { action = "ops.touch", label = "Empty file" }, { action = "vault.new", label = "Encrypted vault…" }, { separator = true }, { special = "templates" }], when = { writable = true } },
   { action = "ops.paste", when = { clipboard = true, writable = true } },
   { action = "vault.close", when = { enabled = true } },
   { separator = true },
-  { action = "open.terminal", label = "Abrir terminal aquí" },
+  { action = "open.terminal", label = "Open terminal here" },
   { action = "sel.all" },
   { separator = true },
-  { label = "Ver", submenu = [{ action = "view.grid" }, { action = "view.list" }, { separator = true }, { action = "view.toggle_hidden" }, { action = "view.toggle_folders_first" }] },
-  { label = "Ordenar por", submenu = [{ action = "view.sort", label = "Nombre", args = { key = "name" } }, { action = "view.sort", label = "Tamaño", args = { key = "size" } }, { action = "view.sort", label = "Fecha", args = { key = "mtime" } }, { action = "view.sort", label = "Tipo", args = { key = "kind" } }, { separator = true }, { action = "view.sort_desc", label = "Descendente" }] },
+  { label = "View", submenu = [{ action = "view.grid" }, { action = "view.list" }, { separator = true }, { action = "view.toggle_hidden" }, { action = "view.toggle_folders_first" }] },
+  { label = "Sort by", submenu = [{ action = "view.sort", label = "Name", args = { key = "name" } }, { action = "view.sort", label = "Size", args = { key = "size" } }, { action = "view.sort", label = "Date", args = { key = "mtime" } }, { action = "view.sort", label = "Kind", args = { key = "kind" } }, { separator = true }, { action = "view.sort_desc", label = "Descending" }] },
   { special = "plugins" },
   { separator = true },
   { action = "open.properties" },
 ]
 
 sidebar = [
-  { action = "nav.open", label = "Abrir" },
-  { action = "nav.open_new_tab", label = "Abrir en pestaña nueva" },
+  { action = "nav.open", label = "Open" },
+  { action = "nav.open_new_tab", label = "Open in new tab" },
   { separator = true },
-  { action = "dev.unmount", label = "Desmontar" },
-  { action = "dev.eject", label = "Expulsar" },
+  { action = "dev.unmount", label = "Unmount" },
+  { action = "dev.eject", label = "Eject" },
   { separator = true },
-  { action = "sidebar.rename", label = "Cambiar nombre…" },
-  { action = "sidebar.hide_place", label = "Ocultar", args = { on = true } },
+  { action = "sidebar.rename", label = "Rename…" },
+  { action = "sidebar.hide_place", label = "Hide", args = { on = true } },
   { action = "sidebar.show_hidden" },
   { separator = true },
   { action = "open.properties" },
@@ -90,22 +90,22 @@ tab = [
 ]
 
 trash = [
-  { action = "ops.restore", label = "Restaurar" },
-  { action = "ops.delete", label = "Borrar para siempre" },
+  { action = "ops.restore", label = "Restore" },
+  { action = "ops.delete", label = "Delete permanently" },
   { separator = true },
-  { action = "ops.empty_trash", label = "Vaciar papelera" },
+  { action = "ops.empty_trash", label = "Empty Trash" },
 ]
 
 # Clic derecho sobre el encabezado de columnas de la vista de lista (RFC 0010).
 # El menú agrega solo `column` (la columna bajo el puntero) y `pane`.
 header = [
-  { action = "view.sort", label = "Ordenar por esta columna" },
-  { action = "view.sort_desc", label = "Orden descendente" },
+  { action = "view.sort", label = "Sort by this column" },
+  { action = "view.sort_desc", label = "Descending order" },
   { separator = true },
-  { label = "Columnas", submenu = [
-    { action = "view.toggle_column", label = "Tamaño", args = { column = "size" } },
-    { action = "view.toggle_column", label = "Modificado", args = { column = "mtime" } },
-    { action = "view.toggle_column", label = "Tipo", args = { column = "kind" } },
-    { action = "view.toggle_column", label = "Permisos", args = { column = "perms" } },
+  { label = "Columns", submenu = [
+    { action = "view.toggle_column", label = "Size", args = { column = "size" } },
+    { action = "view.toggle_column", label = "Modified", args = { column = "mtime" } },
+    { action = "view.toggle_column", label = "Kind", args = { column = "kind" } },
+    { action = "view.toggle_column", label = "Permissions", args = { column = "perms" } },
   ] },
 ]

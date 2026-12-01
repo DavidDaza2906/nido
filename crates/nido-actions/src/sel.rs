@@ -9,26 +9,24 @@ use nido_core::sort::fold_str;
 use nido_core::state::{Pane, ViewMode};
 
 pub(crate) fn register(r: &mut Registry) {
-    r.replace(act_if("sel.all", "Seleccionar todo", "edit-select-all", all, some_ok));
-    r.replace(act("sel.none", "Quitar la selección", "edit-select-none", clear));
-    r.replace(act_if("sel.invert", "Invertir la selección", "edit-select-invert", invert, some_ok));
-    r.replace(act("sel.set", "Seleccionar", "", set).hidden_from_palette());
-    r.replace(act("sel.toggle", "Alternar selección", "", toggle).hidden_from_palette());
-    r.replace(act("sel.range", "Seleccionar hasta aquí", "", range).hidden_from_palette());
-    r.replace(act("sel.rect", "Seleccionar rectángulo", "", rect).hidden_from_palette());
-    r.replace(act_if("sel.next", "Siguiente", "", next, listing_ok).hidden_from_palette());
-    r.replace(act_if("sel.prev", "Anterior", "", prev, listing_ok).hidden_from_palette());
-    r.replace(act_if("sel.left", "Izquierda", "", left, grid_ok).hidden_from_palette());
-    r.replace(act_if("sel.right", "Derecha", "", right, grid_ok).hidden_from_palette());
-    r.replace(act_if("sel.page_down", "Página abajo", "", page_down, listing_ok).hidden_from_palette());
-    r.replace(act_if("sel.page_up", "Página arriba", "", page_up, listing_ok).hidden_from_palette());
-    r.replace(act_if("sel.first", "Primero", "", first, listing_ok).hidden_from_palette());
-    r.replace(act_if("sel.last", "Último", "", last, listing_ok).hidden_from_palette());
-    r.replace(act_if("sel.extend_next", "Extender selección abajo", "", extend_next, listing_ok).hidden_from_palette());
-    r.replace(
-        act_if("sel.extend_prev", "Extender selección arriba", "", extend_prev, listing_ok).hidden_from_palette(),
-    );
-    r.replace(act("sel.type_ahead", "Saltar por nombre", "", type_ahead).hidden_from_palette());
+    r.replace(act_if("sel.all", "Select all", "edit-select-all", all, some_ok));
+    r.replace(act("sel.none", "Select none", "edit-select-none", clear));
+    r.replace(act_if("sel.invert", "Invert selection", "edit-select-invert", invert, some_ok));
+    r.replace(act("sel.set", "Select", "", set).hidden_from_palette());
+    r.replace(act("sel.toggle", "Toggle selection", "", toggle).hidden_from_palette());
+    r.replace(act("sel.range", "Select up to here", "", range).hidden_from_palette());
+    r.replace(act("sel.rect", "Select rectangle", "", rect).hidden_from_palette());
+    r.replace(act_if("sel.next", "Next", "", next, listing_ok).hidden_from_palette());
+    r.replace(act_if("sel.prev", "Previous", "", prev, listing_ok).hidden_from_palette());
+    r.replace(act_if("sel.left", "Left", "", left, grid_ok).hidden_from_palette());
+    r.replace(act_if("sel.right", "Right", "", right, grid_ok).hidden_from_palette());
+    r.replace(act_if("sel.page_down", "Page down", "", page_down, listing_ok).hidden_from_palette());
+    r.replace(act_if("sel.page_up", "Page up", "", page_up, listing_ok).hidden_from_palette());
+    r.replace(act_if("sel.first", "First", "", first, listing_ok).hidden_from_palette());
+    r.replace(act_if("sel.last", "Last", "", last, listing_ok).hidden_from_palette());
+    r.replace(act_if("sel.extend_next", "Extend selection down", "", extend_next, listing_ok).hidden_from_palette());
+    r.replace(act_if("sel.extend_prev", "Extend selection up", "", extend_prev, listing_ok).hidden_from_palette());
+    r.replace(act("sel.type_ahead", "Jump by name", "", type_ahead).hidden_from_palette());
 }
 
 fn some_ok(q: &Query) -> bool {
@@ -110,8 +108,8 @@ fn with_pane(ctx: &mut Ctx, args: &ActionArgs, id: &'static str, f: impl FnOnce(
 }
 
 fn entry_arg(p: &Pane, args: &ActionArgs, id: &'static str) -> Result<EntryId, nido_core::ActionError> {
-    let e = args.entry("entry").ok_or_else(|| bad(id, "entry", "falta la entrada"))?;
-    p.entry(e).map(|e| e.id).ok_or_else(|| bad(id, "entry", "esa entrada no está en el listado"))
+    let e = args.entry("entry").ok_or_else(|| bad(id, "entry", "missing entry"))?;
+    p.entry(e).map(|e| e.id).ok_or_else(|| bad(id, "entry", "that entry is not in the listing"))
 }
 
 // ---------------------------------------------------------------- acciones
@@ -230,7 +228,7 @@ fn extend_prev(ctx: &mut Ctx, args: &ActionArgs) -> R {
 /// Salta a la primera entrada visible cuyo nombre empieza con `text` (sin distinguir
 /// mayúsculas ni acentos), buscando desde el cursor (inclusive) y dando la vuelta.
 fn type_ahead(ctx: &mut Ctx, args: &ActionArgs) -> R {
-    let text = fold_str(args.str("text").ok_or_else(|| bad("sel.type_ahead", "text", "falta el texto"))?);
+    let text = fold_str(args.str("text").ok_or_else(|| bad("sel.type_ahead", "text", "missing text"))?);
     if text.is_empty() {
         return Ok(());
     }
