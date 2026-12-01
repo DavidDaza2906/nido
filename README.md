@@ -1,148 +1,137 @@
 # nido
 
-Explorador de archivos para Wayland, escrito en Rust y **sin toolkit**: dibuja él mismo, por
-software, en memoria compartida. Pesa pocos MB, no gasta CPU cuando está quieto, se maneja igual
-de bien con mouse que con teclado y se personaliza entero con archivos TOML y plugins en Lua.
+A file manager for Wayland, written in Rust with **no GUI toolkit**: it draws everything itself,
+in software, into shared memory. It is a single ~12 MB binary, uses no CPU while idle, works as
+well from the keyboard as with the mouse, and is fully customizable through TOML files and Lua
+plugins.
 
-![nido con vista dividida y pestañas](docs/shots/ola-3/W3-3-app-split-foco-derecha.png)
+> **Heads-up:** the interface is currently **Spanish only**. Configuration keys, action names and
+> this README are in English; translations are welcome.
 
-- **Pestañas y vista dividida** (dos paneles), con copiar y mover de un panel al otro.
-- **Cuadrícula con miniaturas o lista con columnas**, con zoom, orden y filtro.
-- **Barra lateral** con lugares, discos, teléfonos y servidores de red (udisks2 y gvfs).
-- **Panel de vista previa**: imágenes, texto con resaltado, Markdown, carpetas y tablas.
-- **Portapapeles, arrastrar y soltar y papelera** estándar de freedesktop.org, compartidos con
-  las demás aplicaciones.
-- **Operaciones en segundo plano** con panel de trabajos, conflictos de nombres, deshacer,
-  renombrar varios, comprimir y extraer.
-- **Menús contextuales y atajos totalmente configurables**; todo lo que hace nido es una
-  *acción* que se puede poner en un atajo, un menú, un botón o un plugin.
-- **Diálogo de archivos** para las demás aplicaciones (`xdg-desktop-portal`) y `nido --pick`
-  para scripts.
-- **Plugins en Lua**: acciones, atajos, entradas de menú, columnas, vistas previas.
+![nido with a split view](docs/shots/readme/split.png)
 
-| Menú contextual | Vista previa de Markdown |
-|---|---|
-| ![menú contextual](docs/shots/ola-3/W3-7-menu-archivo.png) | ![vista previa](docs/shots/ola-3/W3-8-app-markdown.png) |
+- **Tabs and split view** (two panes), with copy and move from one pane to the other.
+- **Icon grid with thumbnails or a list with columns**, with zoom, sorting and filtering.
+- **Sidebar** with places, drives, phones and network servers (udisks2 and gvfs).
+- **Preview panel**: images, syntax-highlighted text, Markdown, folders and tables.
+- **Clipboard, drag and drop and trash** following the freedesktop.org standards, shared with
+  other applications.
+- **Background operations** with a jobs panel, name-conflict handling, undo, bulk rename,
+  compress and extract.
+- **Hide files** without renaming them (the `.hidden` list used by Nautilus and Dolphin).
+- **Encrypted vaults**: password-protected folders backed by
+  [gocryptfs](https://github.com/rfjakob/gocryptfs).
+- **Fully configurable menus and shortcuts**: everything nido does is an *action* that can be
+  bound to a key, a menu entry, a toolbar button or a plugin.
+- **File chooser** for other apps (`xdg-desktop-portal`) and `nido --pick` for scripts.
+- **Lua plugins**: actions, shortcuts, menu entries, list columns and previews.
 
-## Compilar y correr
+| List view | Context menu | Markdown preview |
+|---|---|---|
+| ![list view](docs/shots/readme/list.png) | ![context menu](docs/shots/ola-3/W3-7-menu-archivo.png) | ![preview](docs/shots/ola-3/W3-8-app-markdown.png) |
 
-Necesitas Rust 1.89 o más nuevo y, como bibliotecas del sistema, **LuaJIT** (con `pkg-config`:
-paquete `luajit`) y un compositor **Wayland**. Para los discos y la red, `udisks2` y `gvfs` (y
-`gvfs-mtp` para teléfonos y cámaras); sin ellos, esas partes avisan y el resto funciona.
+## Build and run
+
+You need Rust 1.89 or newer, **LuaJIT** (found through `pkg-config`; package `luajit`) and a
+**Wayland** compositor. For drives and network locations, `udisks2` and `gvfs` (plus `gvfs-mtp`
+for phones and cameras); without them those features say so and everything else works. Vaults
+need `gocryptfs`.
 
 ```sh
-cargo build --release -p nido      # deja el binario en target/release/nido
-target/release/nido                # una ventana en la carpeta actual
-target/release/nido ~ ~/Descargas  # una pestaña por carpeta
+cargo build --release -p nido      # binary at target/release/nido
+target/release/nido                # one window in the current folder
+target/release/nido ~ ~/Downloads  # one tab per folder
 ```
 
-Instalar en el sistema (stow, atajos del compositor, `mimeapps.list`, portal) está en
-[`docs/instalar.md`](docs/instalar.md). Para probar sin instalar nada basta con correr el
-binario desde `target/release/`.
+System installation (stow, compositor shortcuts, `mimeapps.list`, portal) is described in
+[`docs/instalar.md`](docs/instalar.md) (Spanish). To try nido you only need to run the binary
+from `target/release/`.
 
-### Línea de comandos
+### Command line
 
 ```text
-nido [CARPETA…]                         una ventana, una pestaña por carpeta
-nido --pick open|save|dir [opciones]    diálogo para scripts: imprime las rutas elegidas
-     [--multiple] [--title T] [--name N] [CARPETA]
-nido --portal                           backend del portal de archivos y de FileManager1
-nido actions                            lista las acciones integradas
-nido defaults <archivo>                 imprime un archivo de configuración por defecto
-                                        (config, keymap, menus, layout o theme)
-nido config init                        escribe ejemplos comentados en ~/.config/nido
-nido shot --dir D -o x.png              dibuja la ventana a un PNG, sin Wayland
+nido [FOLDER…]                          one window, one tab per folder
+nido --pick open|save|dir [options]     chooser for scripts: prints the chosen paths
+     [--multiple] [--title T] [--name N] [FOLDER]
+nido --portal                           file-chooser portal and FileManager1 backend
+nido actions                            list built-in actions
+nido defaults <file>                    print a default config file
+                                        (config, keymap, menus, layout or theme)
+nido config init                        write commented examples to ~/.config/nido
+nido shot --dir D -o x.png              render a window to a PNG, without Wayland
 nido --version
 ```
 
-Para desarrollar: `./check.sh` corre formato, clippy, tests y el presupuesto de tamaño del
-binario. `RUST_LOG=nido=debug nido` muestra el log.
+For development, `./check.sh` runs rustfmt, clippy, the tests and the binary-size budget.
+`RUST_LOG=nido=debug nido` shows the log.
 
-## Atajos principales
+## Main shortcuts
 
-Son los de por defecto; `F1` (`win.help`) los muestra dentro de nido y `ctrl+p` abre la paleta
-de comandos con todas las acciones. Se cambian en `keymap.toml` (ver
-[`docs/config.md`](docs/config.md#keymaptoml)). Las letras sin modificadores, en el listado,
-buscan por nombre.
+These are the defaults. `F1` (`win.help`) shows them inside nido and `ctrl+p` opens a command
+palette with every action. Change them in `keymap.toml` (see
+[`docs/config.md`](docs/config.md#keymaptoml)). Typing plain letters in a listing jumps to
+matching names.
 
-| Atajo | Acción | Qué hace |
+| Shortcut | Action | What it does |
 |---|---|---|
-| `alt+up` | `nav.up` | subir una carpeta (también `backspace`) |
-| `alt+left` | `nav.back` | atrás (también el botón lateral del mouse) |
-| `alt+right` | `nav.forward` | adelante |
-| `alt+home` | `nav.home` | carpeta personal |
-| `return` | `nav.open` | abrir (también doble clic) |
-| `ctrl+return` | `nav.open_new_tab` | abrir en pestaña nueva (también clic medio) |
-| `ctrl+l` | `nav.edit_path` | escribir la ruta |
-| `ctrl+f` | `nav.search` | buscar en la carpeta |
-| `alt+1` | `nav.place` | ir al primer lugar de la barra lateral (`alt+2` … `alt+9`, los siguientes) |
-| `f5` | `nav.refresh` | actualizar (también `ctrl+r`) |
-| `ctrl+a` | `sel.all` | seleccionar todo |
-| `ctrl+i` | `sel.invert` | invertir la selección |
-| `ctrl+c` | `ops.copy` | copiar |
-| `ctrl+x` | `ops.cut` | cortar |
-| `ctrl+v` | `ops.paste` | pegar |
-| `ctrl+shift+c` | `ops.copy_path` | copiar la ruta como texto |
-| `delete` | `ops.trash` | mover a la papelera |
-| `shift+delete` | `ops.delete` | borrar para siempre |
-| `f2` | `ops.rename` | renombrar |
-| `ctrl+shift+n` | `ops.mkdir` | carpeta nueva |
-| `ctrl+alt+n` | `ops.touch` | archivo nuevo |
-| `ctrl+d` | `ops.duplicate` | duplicar |
-| `ctrl+z` | `ops.undo` | deshacer |
-| `f4` | `open.terminal` | abrir una terminal aquí |
-| `ctrl+shift+o` | `open.with_dialog` | abrir con otra aplicación |
-| `alt+return` | `open.properties` | propiedades |
-| `ctrl+h` | `view.toggle_hidden` | mostrar u ocultar los archivos ocultos (también `alt+period`) |
-| `ctrl+1` | `view.grid` | vista de iconos |
-| `ctrl+2` | `view.list` | vista de lista |
-| `ctrl+equal` | `view.zoom_in` | acercar (`ctrl+minus` aleja, `ctrl+0` restablece; también `ctrl` y la rueda) |
-| `f9` | `view.toggle_sidebar` | barra lateral |
-| `f11` | `view.toggle_preview` | panel de vista previa |
-| `ctrl+t` | `tab.new` | pestaña nueva |
-| `ctrl+w` | `tab.close` | cerrar la pestaña |
-| `ctrl+tab` | `tab.next` | pestaña siguiente (`ctrl+shift+tab` la anterior) |
-| `ctrl+shift+t` | `tab.reopen` | reabrir la última pestaña cerrada |
-| `f3` | `pane.toggle_split` | vista dividida |
-| `tab` | `pane.focus_other` | pasar el foco al otro panel |
-| `f7` | `pane.copy_to_other` | copiar al otro panel |
-| `f8` | `pane.move_to_other` | mover al otro panel |
-| `ctrl+n` | `win.new` | ventana nueva |
-| `ctrl+q` | `win.close` | cerrar la ventana |
-| `ctrl+p` | `win.palette` | paleta de comandos |
-| `f1` | `win.help` | ayuda y atajos |
-| `ctrl+shift+r` | `win.reload_config` | recargar la configuración |
-| `escape` | `win.escape` | cerrar menú, diálogo o filtro |
+| `alt+up` | `nav.up` | parent folder (also `backspace`) |
+| `alt+left` / `alt+right` | `nav.back` / `nav.forward` | back / forward (also the mouse side buttons) |
+| `alt+home` | `nav.home` | home folder |
+| `return` | `nav.open` | open (also double click) |
+| `ctrl+return` | `nav.open_new_tab` | open in a new tab (also middle click) |
+| `ctrl+l` | `nav.edit_path` | type a path |
+| `ctrl+f` | `nav.search` | search in the folder |
+| `f5` | `nav.refresh` | refresh (also `ctrl+r`) |
+| `ctrl+a` / `ctrl+i` | `sel.all` / `sel.invert` | select all / invert selection |
+| `ctrl+c` / `ctrl+x` / `ctrl+v` | `ops.copy` / `ops.cut` / `ops.paste` | copy / cut / paste |
+| `ctrl+shift+c` | `ops.copy_path` | copy the path as text |
+| `delete` | `ops.trash` | move to trash |
+| `shift+delete` | `ops.delete` | delete permanently |
+| `f2` | `ops.rename` | rename |
+| `ctrl+shift+n` | `ops.mkdir` | new folder |
+| `ctrl+z` | `ops.undo` | undo |
+| `f4` | `open.terminal` | open a terminal here |
+| `alt+return` | `open.properties` | properties |
+| `ctrl+h` | `view.toggle_hidden` | show or hide hidden files |
+| `ctrl+1` / `ctrl+2` | `view.grid` / `view.list` | icon view / list view |
+| `ctrl+equal` / `ctrl+minus` | `view.zoom_in` / `view.zoom_out` | zoom (also `ctrl` + wheel) |
+| `f9` | `view.toggle_sidebar` | sidebar |
+| `f11` | `view.toggle_preview` | preview panel |
+| `ctrl+t` / `ctrl+w` | `tab.new` / `tab.close` | new tab / close tab |
+| `ctrl+shift+t` | `tab.reopen` | reopen the last closed tab |
+| `f3` | `pane.toggle_split` | split view |
+| `tab` | `pane.focus_other` | focus the other pane |
+| `f7` / `f8` | `pane.copy_to_other` / `pane.move_to_other` | copy / move to the other pane |
+| `ctrl+p` | `win.palette` | command palette |
+| `f1` | `win.help` | help and shortcuts |
 
-Con el mouse: clic derecho abre el menú contextual (sobre un archivo, una carpeta, el espacio
-vacío, la barra lateral o una pestaña), clic medio sobre una carpeta la abre en una pestaña
-nueva, arrastrar con el botón izquierdo en un espacio vacío dibuja el rectángulo de selección, y
-arrastrar archivos los copia o mueve (configurable con `drag_same_fs` y `drag_other_fs`).
+With the mouse: right click opens the context menu (on a file, a folder, empty space, the
+sidebar or a tab), dragging on empty space draws a selection rectangle, and dragging files copies
+or moves them (configurable with `drag_same_fs` and `drag_other_fs`).
 
-## Cómo se configura
+## Configuration
 
-Todo es opcional y está en `~/.config/nido/` (o `$XDG_CONFIG_HOME/nido/`). Lo que no escribas
-toma el valor por defecto. Los cambios se aplican **en vivo** al guardar el archivo, y un error
-nunca tumba la app: nido avisa con el archivo y la línea y se queda con la última versión
-válida.
+Everything is optional and lives in `~/.config/nido/` (or `$XDG_CONFIG_HOME/nido/`). Whatever you
+leave out takes its default value. Changes apply **live** when you save the file, and a mistake
+never crashes the app: nido reports the file and line and keeps the last valid version.
 
-| Archivo | Qué configura |
+| File | What it configures |
 |---|---|
-| `config.toml` | vista inicial, orden, archivos ocultos, un clic, terminal, miniaturas, plugins, lugares de la barra lateral |
-| `keymap.toml` | atajos de teclado y de mouse |
-| `layout.toml` | partes de la ventana, columnas de la lista, barra de herramientas |
-| `menus.toml` | menús contextuales |
-| `theme.toml` | colores, medidas y fuente; lo genera [matugen](docs/matugen.md) |
-| `plugins/<nombre>/init.lua` | plugins en Lua |
+| `config.toml` | startup view, sorting, hidden files, single click, terminal, thumbnails, scrolling, plugins, sidebar places |
+| `keymap.toml` | keyboard and mouse shortcuts |
+| `layout.toml` | window parts, list columns, toolbar |
+| `menus.toml` | context menus |
+| `theme.toml` | colors, sizes and font; can be generated by [matugen](docs/matugen.md) |
+| `plugins/<name>/init.lua` | Lua plugins |
 
 ```sh
-nido config init      # copia comentada de los valores por defecto en ~/.config/nido
-nido defaults keymap  # imprime los atajos por defecto
-nido actions          # lista las acciones disponibles
+nido config init      # commented copy of the defaults in ~/.config/nido
+nido defaults keymap  # print the default shortcuts
+nido actions          # list the available actions
 ```
 
-Cada clave, con su tipo, su valor por defecto, ejemplos y la lista completa de acciones con sus
-argumentos, está en **[`docs/config.md`](docs/config.md)**. Un ejemplo mínimo de
+Every key, with its type, default and examples, plus the full list of actions and their
+arguments, is in **[`docs/config.md`](docs/config.md)** (Spanish). A minimal
 `~/.config/nido/config.toml`:
 
 ```toml
@@ -152,70 +141,62 @@ show_hidden = true
 terminal = ["foot", "--working-directory", "{dir}"]
 ```
 
-## Cómo se escriben plugins
+## Writing plugins
 
-Un plugin es una carpeta `~/.config/nido/plugins/<nombre>/` con un `init.lua`. Corre en LuaJIT,
-dentro de un sandbox (no escribe archivos ni lanza procesos por su cuenta) y con un límite de
-tiempo por llamada, de modo que un plugin que falla se desactiva sin afectar a nido. Puede
-registrar acciones, atajos, entradas de menú (también solo para ciertos tipos de archivo),
-columnas para la lista y vistas previas.
+A plugin is a folder `~/.config/nido/plugins/<name>/` with an `init.lua`. It runs on LuaJIT inside
+a sandbox (it cannot write files or start processes on its own) with a time limit per call, so a
+failing plugin is disabled without affecting nido. Plugins run with your user's permissions for
+what the API allows, so only install plugins you trust.
 
 ```lua
--- ~/.config/nido/plugins/copiar-nombre/init.lua
+-- ~/.config/nido/plugins/copy-name/init.lua
 nido.action.register {
-  id = "copiar",
-  title = "Copiar nombre",
+  id = "copy",
+  title = "Copy name",
   enabled = function(ctx) return #ctx.selection == 1 end,
   run = function(ctx)
     nido.clipboard.set_text(ctx.selection[1].name)
-    nido.notify("Copiado: " .. ctx.selection[1].name)
+    nido.notify("Copied: " .. ctx.selection[1].name)
   end,
 }
-nido.menu.add { context = "file", action = "plugin:copiar-nombre.copiar" }
-nido.keymap.bind("ctrl+alt+c", "plugin:copiar-nombre.copiar")
+nido.menu.add { context = "file", action = "plugin:copy-name.copy" }
+nido.keymap.bind("ctrl+alt+c", "plugin:copy-name.copy")
 ```
 
-- La referencia completa de la API, sus límites y el sandbox: **[`docs/lua-api.md`](docs/lua-api.md)**.
-- Cuatro plugins de ejemplo, comentados línea por línea, en
-  [`examples/plugins/`](examples/plugins/): `fondo` (poner una imagen de fondo desde el menú),
-  `preview-md` (vista previa de Markdown), `lineas` (columna con la cantidad de líneas) y
-  `copiar-nombre` (acción, atajo y menú). Para usar uno, copia su carpeta a
-  `~/.config/nido/plugins/`.
+- Full API reference, limits and sandbox: **[`docs/lua-api.md`](docs/lua-api.md)** (Spanish).
+- Example plugins in [`examples/plugins/`](examples/plugins/): `fondo` (set a wallpaper from
+  the menu), `preview-md` (Markdown preview), `lineas` (line-count column), `copiar-nombre`
+  (action, shortcut and menu) and `carpetas-color` (folder colors). Copy a folder into
+  `~/.config/nido/plugins/` to use it.
 
-## Limitaciones conocidas
+## Known limitations
 
-- **Solo Linux con Wayland.** No hay versión para X11, Windows ni macOS, ni modo de terminal.
-  Tampoco hay búsqueda indexada, etiquetas ni sincronización con la nube.
-- **Dibuja por software.** No usa la GPU: es lo que mantiene el binario pequeño y sin
-  dependencias de gráficos, a costa de usar CPU al redibujar (solo las regiones que cambian).
-- **Presupuestos de rendimiento todavía ajustándose.** Al cerrar la ola 3 el binario release
-  pesa 12,99 MB (tope 13 MB), la memoria en reposo es de unos 47 MB con una ventana de 1000×680
-  en `$HOME` (tope 50 MB) y el primer cuadro con entradas tarda entre 122 y 141 ms en caliente
-  (meta: 100 ms). Ver `PLAN.md`, §1.
-- **Teléfonos, cámaras y red dependen de gvfs.** Sin `gvfs-mtp` (o el backend del protocolo
-  que uses) nido lo avisa y no puede montarlos. Desbloquear discos cifrados necesita `udisks2`.
-- **Los plugins son de solo lectura**: no pueden escribir archivos ni lanzar procesos directamente
-  (para eso tienen `nido.cmd.run`, sin shell y asíncrono, y `nido.run` para ejecutar acciones).
-  Cada llamada se corta a los 200 ms por defecto, y la carpeta `plugins/` tiene que existir al
-  arrancar nido.
-- **Los atajos son por posición física de la tecla** (con los nombres de una distribución US):
-  `ctrl+c` funciona igual en cualquier teclado, pero en `keymap.toml` una tecla se escribe por
-  el nombre que tendría en un teclado US, no por la letra que imprime en el tuyo.
-- **La interfaz está solo en español.** La clave `language` de `config.toml` existe, pero por
-  ahora no cambia nada.
+- **Linux and Wayland only.** No X11, Windows, macOS or terminal mode. No indexed search, tags or
+  cloud sync.
+- **Software rendering.** nido does not use the GPU. That keeps the binary small and free of
+  graphics dependencies, at the cost of CPU time when redrawing (only the damaged regions).
+- **Phones, cameras and network locations depend on gvfs.** Without `gvfs-mtp` (or the backend
+  for your protocol) nido tells you and cannot mount them. Unlocking encrypted drives needs
+  `udisks2`.
+- **Shortcuts use physical key positions** (named after a US layout): `ctrl+c` works the same on
+  any keyboard, but in `keymap.toml` a key is written by its US name, not by the letter it
+  prints on yours.
+- **The interface is Spanish only.** The `language` key in `config.toml` exists but does nothing
+  yet.
 
-## Cómo está hecho
+## How it is built
 
-| Carpeta | |
+| Folder | |
 |---|---|
-| `crates/nido-core` | contratos: estado, acciones, comandos, eventos, configuración |
-| `crates/nido-*` | un crate por pieza (sistema de archivos, operaciones, papelera, miniaturas, discos, portal, Lua, interfaz, Wayland…); ver la tabla de la §3 de [`PLAN.md`](PLAN.md) |
-| `crates/nido` | el binario que las une; contrato de módulos en `crates/nido/src/README.md` |
-| `defaults/` | configuración por defecto (se compila dentro del binario) |
-| `docs/` | configuración, API de plugins, matugen e instalación |
-| `examples/plugins/` | plugins de ejemplo |
-| `templates/` | plantilla de matugen para el tema |
-| `rfcs/` | cómo proponer cambios a los contratos |
+| `crates/nido-core` | contracts: state, actions, commands, events, configuration |
+| `crates/nido-*` | one crate per piece (filesystem, operations, trash, thumbnails, drives, portal, Lua, UI, Wayland…) |
+| `crates/nido` | the binary that ties them together; module contract in `crates/nido/src/README.md` |
+| `defaults/` | default configuration (compiled into the binary) |
+| `docs/` | configuration, plugin API, matugen and installation |
+| `examples/plugins/` | example plugins |
+| `templates/` | matugen template for the theme |
+| `rfcs/` | how to propose changes to the contracts |
 
-El plan de construcción completo, con las decisiones técnicas y los presupuestos, está en
-[`PLAN.md`](PLAN.md).
+## License
+
+MIT. Icons from [Lucide](https://lucide.dev) (ISC); see [`NOTICE.md`](NOTICE.md).
