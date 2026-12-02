@@ -2,12 +2,14 @@
 Type=Application
 Version=1.0
 Name=nido
-GenericName=Explorador de archivos
-Comment=Explorador de archivos para Wayland
+GenericName=File Manager
+GenericName[es]=Explorador de archivos
+Comment=File manager for Wayland
+Comment[es]=Explorador de archivos para Wayland
 Exec=nido %U
 Icon=system-file-manager
 Terminal=false
 Categories=System;FileTools;FileManager;
 MimeType=inode/directory;
 StartupWMClass=nido
-Keywords=archivos;carpetas;files;folders;
+Keywords=files;folders;archivos;carpetas;

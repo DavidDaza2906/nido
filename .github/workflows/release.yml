@@ -1,0 +1,38 @@
+name: release
+
+# Al subir una etiqueta vX.Y.Z: compila en una distro con glibc viejo (el binario corre en
+# distros más nuevas) y publica el tarball en la release de GitHub.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libluajit-5.1-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev libudev-dev
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - name: Build
+        run: cargo build --release --locked -p nido
+      - name: Package
+        run: |
+          name="nido-${GITHUB_REF_NAME}-x86_64-linux"
+          mkdir "$name"
+          cp target/release/nido LICENSE NOTICE.md README.md dist/nido.desktop "$name/"
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" nido-*.tar.gz nido-*.sha256 \
+            --title "nido $GITHUB_REF_NAME" --generate-notes
