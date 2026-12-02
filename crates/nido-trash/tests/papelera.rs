@@ -730,3 +730,21 @@ fn restaurar_por_un_enlace_falla_y_no_escribe_fuera() {
     assert!(!fuera.join("x.desktop").exists(), "no debe escribir fuera del disco");
     assert!(item.exists(), "la entrada sigue en la papelera");
 }
+
+#[test]
+fn reemplazar_no_borra_una_fifo() {
+    // Hallazgo 5.11: «Reemplazar» sobre una FIFO la borraba como si fuera un archivo. Ahora lo
+    // restaurado queda al lado y la FIFO sigue ahí.
+    use std::os::unix::fs::FileTypeExt;
+    let mut f = Fixture::new();
+    let p = f.work.join("tubo");
+    fs::write(&p, "viejo").unwrap();
+    f.run(JobSpec::Trash { paths: vec![p.clone()] });
+    let st = std::process::Command::new("mkfifo").arg(&p).status().unwrap();
+    assert!(st.success());
+    let item = f.list().remove(0).path;
+    let r = restore_with(&mut f, &item, ConflictAnswer::Replace, false);
+    assert!(matches!(r, JobResult::Done { .. }), "{r:?}");
+    assert!(fs::symlink_metadata(&p).unwrap().file_type().is_fifo(), "la FIFO no se toca");
+    assert_eq!(fs::read_to_string(f.work.join("tubo (2)")).unwrap(), "viejo");
+}

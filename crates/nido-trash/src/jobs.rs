@@ -462,6 +462,16 @@ impl Worker {
             ConflictAnswer::Replace if fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) => {
                 Resolution::NewDest(unique_sibling(dst))
             }
+            // Una FIFO, un socket o un dispositivo no se borra como si fuera un archivo: lo
+            // restaurado queda al lado.
+            ConflictAnswer::Replace
+                if fs::symlink_metadata(dst).is_ok_and(|m| {
+                    let t = m.file_type();
+                    !(t.is_file() || t.is_symlink() || t.is_dir())
+                }) =>
+            {
+                Resolution::NewDest(unique_sibling(dst))
+            }
             ConflictAnswer::Replace => Resolution::Replace,
             ConflictAnswer::Skip => Resolution::Skip,
             ConflictAnswer::Cancel => return Err(FsError::Cancelled),
