@@ -189,6 +189,9 @@ struct Surf {
     viewport: Option<WpViewport>,
     frac: Option<WpFractionalScaleV1>,
     bufs: Vec<Buf>,
+    /// Buffers de un tamaño anterior que el compositor todavía mostraba al cambiar de tamaño:
+    /// se devuelven sus páginas cuando los suelta (si no, quedarían residentes para siempre).
+    retired: Vec<Buf>,
     /// El último buffer presentado (el único al día con todos los cuadros).
     last: Option<usize>,
     /// Reintentos de [`WlState::release_spare`] desde el último cuadro presentado.
@@ -568,6 +571,7 @@ impl WlState {
             bufs: Vec::new(),
             last: None,
             spare_tries: 0,
+            retired: Vec::new(),
             buf_size: (0, 0),
             configured: false,
             frame_pending: false,
@@ -719,8 +723,9 @@ impl WlState {
         }
         let Some(pool) = self.pool.as_mut() else { return Presented::Busy };
         let s = &mut self.surfaces[i];
+        sweep_retired(pool, &mut s.retired);
         if s.buf_size != (w, h) {
-            free_bufs(pool, &mut s.bufs);
+            retire_bufs(pool, &mut s.bufs, &mut s.retired);
             s.last = None;
             s.buf_size = (w, h);
         }
@@ -830,10 +835,11 @@ impl WlState {
     pub fn release_spare(&mut self, sid: SurfaceId) {
         let (Some(i), Some(pool)) = (self.idx(sid), self.pool.as_mut()) else { return };
         let s = &mut self.surfaces[i];
+        sweep_retired(pool, &mut s.retired);
         if s.frame_pending {
             return;
         }
-        let mut busy = false;
+        let mut busy = !s.retired.is_empty();
         for (j, b) in s.bufs.iter_mut().enumerate() {
             if Some(j) == s.last || !b.resident {
                 continue;
@@ -859,6 +865,35 @@ impl WlState {
 
 /// Suelta `bufs` devolviendo antes sus páginas (las que el compositor no está leyendo): el pool
 /// reutiliza el espacio de un buffer suelto, pero sus páginas quedarían residentes.
+/// Como [`free_bufs`], pero los que el compositor todavía lee pasan a `retired` en vez de
+/// soltarse con las páginas puestas.
+fn retire_bufs(pool: &mut SlotPool, bufs: &mut Vec<Buf>, retired: &mut Vec<Buf>) {
+    for mut b in bufs.drain(..) {
+        if !b.resident {
+            continue;
+        }
+        if b.buf.canvas(pool).is_some() {
+            let slot = b.buf.slot();
+            buffer::release_pages(pool.raw_data_mut(&slot));
+        } else {
+            b.stale = Stale::full();
+            retired.push(b);
+        }
+    }
+}
+
+/// Devuelve las páginas de los buffers retirados que el compositor ya soltó.
+fn sweep_retired(pool: &mut SlotPool, retired: &mut Vec<Buf>) {
+    retired.retain_mut(|b| {
+        if b.buf.canvas(pool).is_none() {
+            return true;
+        }
+        let slot = b.buf.slot();
+        buffer::release_pages(pool.raw_data_mut(&slot));
+        false
+    });
+}
+
 fn free_bufs(pool: &mut SlotPool, bufs: &mut Vec<Buf>) {
     for b in bufs.iter_mut() {
         if b.resident && b.buf.canvas(pool).is_some() {
@@ -984,6 +1019,7 @@ impl WlState {
             bufs: Vec::new(),
             last: None,
             spare_tries: 0,
+            retired: Vec::new(),
             buf_size: (0, 0),
             configured: false,
             frame_pending: false,

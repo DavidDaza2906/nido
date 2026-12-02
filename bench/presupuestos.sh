@@ -148,7 +148,7 @@ if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
       done
     fi
     wait "$p" || true
-    v=$(sed -n 's/.*primer cuadro con entradas a los \([0-9.]*\) ms.*/\1/p' "$tmp/cuadro-$i.log" | tail -n1)
+    v=$(sed -n 's/.*first frame with entries \([0-9.]*\) ms.*/\1/p' "$tmp/cuadro-$i.log" | tail -n1)
     if [[ $i == 0 ]]; then
       echo "   calentamiento: ${v:-?} ms"
     else
