@@ -252,3 +252,4 @@ Unpin from sidebar	Quitar de la barra lateral
 # Folder colors, written by nido when one changes; safe to delete.	# Colores de carpetas, escrito por nido cuando cambia uno; se puede borrar.
 must be "#rrggbb" or empty	debe ser "#rrggbb" o vacío
 not a place added by the user	no es un lugar agregado por la persona
+… (showing the first {shown})\n	… (se muestran los primeros {shown})\n

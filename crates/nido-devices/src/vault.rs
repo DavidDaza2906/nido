@@ -42,15 +42,25 @@ pub fn create(cipher: PathBuf, pass: String, out: &EventSink) {
 }
 
 pub fn open(cipher: PathBuf, pass: String, out: &EventSink) {
+    abrir_con(program(), cipher, pass, out)
+}
+
+fn abrir_con(prog: Result<PathBuf, String>, cipher: PathBuf, pass: String, out: &EventSink) {
     if let Some(mount) = mounted_at(&cipher) {
         out.send(Event::VaultOpened { cipher, mount });
         return;
     }
     let r = (|| {
-        let prog = program().map_err(|e| (false, e))?;
+        let prog = prog.map_err(|e| (false, e))?;
         let mount = mountpoint(&cipher).map_err(|e| (false, e))?;
         match run(Command::new(&prog).args(["-q", "-passfile", "/dev/stdin", "--"]).arg(&cipher).arg(&mount), &pass) {
-            Ok(()) => Ok(mount),
+            // Salir con 0 no basta: solo cuenta como abierta si el montaje aparece de verdad
+            // donde se pidió.
+            Ok(()) if mounted_at(&cipher).as_deref() == Some(mount.as_path()) => Ok(mount),
+            Ok(()) => {
+                let _ = std::fs::remove_dir(&mount);
+                Err((false, tr("the vault did not appear mounted").into()))
+            }
             Err((code, e)) => {
                 let _ = std::fs::remove_dir(&mount);
                 Err((code == Some(WRONG_PASSWORD), e))
@@ -87,11 +97,24 @@ fn program() -> Result<PathBuf, String> {
     nido_open_path("gocryptfs").ok_or_else(|| tr("Encrypted vaults need gocryptfs to be installed").into())
 }
 
+/// Carpetas de sistema donde se buscan `gocryptfs`, `fusermount3` y `gio`. No se usa `PATH`:
+/// un `~/bin/gocryptfs` puesto ahí por otro programa recibiría la contraseña por stdin.
+const CONFIABLES: &[&str] = &["/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin", "/sbin"];
+
 fn nido_open_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    herramienta(name, CONFIABLES)
+}
+
+/// La ruta absoluta de `name` en la primera de `dirs` donde es un ejecutable de root que nadie
+/// más puede cambiar (ni él ni su carpeta escribibles por grupo u otros).
+pub(crate) fn herramienta(name: &str, dirs: &[&str]) -> Option<PathBuf> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let de_root = |m: &std::fs::Metadata| m.uid() == 0 && m.permissions().mode() & 0o022 == 0;
+    dirs.iter().map(Path::new).filter(|d| d.is_absolute()).find_map(|d| {
+        let p = d.join(name);
+        let dm = std::fs::metadata(d).ok()?;
+        let m = std::fs::metadata(&p).ok()?;
+        (de_root(&dm) && de_root(&m) && m.is_file() && m.permissions().mode() & 0o111 != 0).then_some(p)
     })
 }
 
@@ -202,6 +225,34 @@ mod tests {
     fn mountinfo_con_escapes() {
         assert_eq!(unescape(r"/home/u/mi\040boveda"), "/home/u/mi boveda");
         assert_eq!(unescape("/a/b"), "/a/b");
+    }
+
+    #[test]
+    fn herramientas_solo_de_carpetas_de_root() {
+        // Un `gocryptfs` falso en una carpeta del usuario (la de `PATH` de un atacante) no sirve.
+        let d = std::env::temp_dir().join(format!("nido-herr-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let falso = d.join("gocryptfs");
+        std::fs::write(&falso, "#!/bin/sh\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&falso, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ds = d.to_str().unwrap();
+        assert_eq!(herramienta("gocryptfs", &[ds]), None);
+        assert_eq!(herramienta("sh", &["relativa", "/bin"]), Some(PathBuf::from("/bin/sh")));
+
+        // Y si aun así se colara uno que sale con 0 sin montar nada, la bóveda no se da por
+        // abierta ni queda el punto de montaje.
+        if std::env::var_os("XDG_RUNTIME_DIR").is_some() {
+            let cipher = d.join("Boveda-falsa");
+            std::fs::create_dir_all(&cipher).unwrap();
+            let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let g = got.clone();
+            let out = EventSink::new(move |e| g.lock().unwrap().push(e));
+            abrir_con(Ok(falso.clone()), cipher, "x".into(), &out);
+            let ev = got.lock().unwrap().pop().expect("un evento");
+            assert!(matches!(ev, Event::VaultFailed { wrong_password: false, .. }), "{ev:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

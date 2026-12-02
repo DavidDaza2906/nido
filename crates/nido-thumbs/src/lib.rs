@@ -336,7 +336,7 @@ fn procesar(t: &Trabajo, c: &Compartido, cfg: &Config) -> Result<Rgba, Fallo> {
                 return Err(Fallo::Temporal(e.to_string()));
             }
             let tmp = dir.join(format!(".nido-video-{}-{:?}.png", std::process::id(), std::thread::current().id()));
-            generar::video(ruta, mime, tier.px(), prog, &tmp, &cancelado)
+            generar::video(ruta, mime, tier.px(), prog, &tmp, &cancelado, t.urgente)
         }
         None if meta.len() > cfg.max_bytes => {
             return Err(Fallo::Temporal(fill(

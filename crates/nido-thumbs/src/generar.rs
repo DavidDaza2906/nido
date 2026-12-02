@@ -199,12 +199,17 @@ pub fn buscar_en_path(nombre: &str) -> Option<PathBuf> {
 }
 
 const TIEMPO_MAX_VIDEO: Duration = Duration::from_secs(30);
+/// En el carril urgente (la vista previa) un video no puede tener ocupado el único hilo que
+/// atiende lo urgente medio minuto: se corta antes y queda como fallo temporal (sin anotarse),
+/// así que la cuadrícula lo vuelve a intentar con el tope normal.
+pub const TIEMPO_MAX_VIDEO_URGENTE: Duration = Duration::from_secs(4);
 /// Lo más que puede pesar el PNG que deja `ffmpegthumbnailer` (una miniatura pesa KB).
 const MAX_SALIDA_VIDEO: u64 = 32 << 20;
 
 /// Un fotograma del video con `ffmpegthumbnailer` (proceso aparte, sin shell). `temporal` es
 /// un archivo PNG que este hilo posee y que se borra al terminar. Si `cancelado()` pasa a
-/// verdadero mientras corre, mata el proceso.
+/// verdadero mientras corre, mata el proceso. Con `urgente`, el tope es
+/// [`TIEMPO_MAX_VIDEO_URGENTE`] y pasarse es un fallo temporal.
 pub fn video(
     ruta: &Path,
     mime: &'static str,
@@ -212,10 +217,12 @@ pub fn video(
     programa: &Path,
     temporal: &Path,
     cancelado: &dyn Fn() -> bool,
+    urgente: bool,
 ) -> Result<Generada, Fallo> {
     // Un resto de una ejecución anterior no debe pasar por la salida de esta.
     let _ = std::fs::remove_file(temporal);
-    let r = video_con_tope(ruta, max, programa, temporal, cancelado, TIEMPO_MAX_VIDEO);
+    let tope = if urgente { TIEMPO_MAX_VIDEO_URGENTE } else { TIEMPO_MAX_VIDEO };
+    let r = video_con_tope(ruta, max, programa, temporal, cancelado, tope, urgente);
     // El temporal se borra pase lo que pase.
     let _ = std::fs::remove_file(temporal);
     let img = r?.to_rgba8();
@@ -241,6 +248,7 @@ fn video_con_tope(
     temporal: &Path,
     cancelado: &dyn Fn() -> bool,
     tiempo_max: Duration,
+    vencer_es_temporal: bool,
 ) -> Result<DynamicImage, Fallo> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
@@ -283,7 +291,13 @@ fn video_con_tope(
         let gordo = std::fs::metadata(temporal).is_ok_and(|m| m.len() > MAX_SALIDA_VIDEO);
         if cancelar || gordo || inicio.elapsed() > tiempo_max {
             matar_grupo(&mut hijo);
-            return Err(if cancelar { Fallo::Cancelado } else { demasiado() });
+            return Err(if cancelar {
+                Fallo::Cancelado
+            } else if !gordo && vencer_es_temporal {
+                Fallo::Temporal(tr("ffmpegthumbnailer took too long").into())
+            } else {
+                demasiado()
+            });
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -382,10 +396,33 @@ mod tests {
         // $4 es la ruta de -o.
         let prog = falso("basura", "head -c 40000000 /dev/zero > \"$4\"");
         let tmp = std::env::temp_dir().join(format!("nido-ffmpeg-basura-{}.png", std::process::id()));
-        let r = video(Path::new("x.mp4"), "video/mp4", 128, &prog, &tmp, &|| false);
+        let r = video(Path::new("x.mp4"), "video/mp4", 128, &prog, &tmp, &|| false, false);
         let _ = std::fs::remove_file(&prog);
         assert!(matches!(r, Err(Fallo::Permanente(_))));
         assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn video_urgente_corta_pronto_y_mata_al_grupo() {
+        // Un video lento no tiene medio minuto el hilo de la vista previa: se corta con el tope
+        // urgente, como fallo temporal (no se anota) y sin dejar nietos.
+        let pidf = std::env::temp_dir().join(format!("nido-ffmpeg-urg-{}.pid", std::process::id()));
+        let prog = falso("urgente", &format!("sleep 300 &\necho $! > '{}'\nwait", pidf.display()));
+        let tmp = std::env::temp_dir().join(format!("nido-ffmpeg-urg-{}.png", std::process::id()));
+        let inicio = Instant::now();
+        let r = video(Path::new("x.mp4"), "video/mp4", 128, &prog, &tmp, &|| false, true);
+        let tardo = inicio.elapsed();
+        let _ = std::fs::remove_file(&prog);
+        assert!(matches!(r, Err(Fallo::Temporal(_))), "{:?}", r.err());
+        assert!(tardo < TIEMPO_MAX_VIDEO_URGENTE + Duration::from_secs(2), "tardó {tardo:?}");
+        let pid: i32 = std::fs::read_to_string(&pidf).unwrap().trim().parse().unwrap();
+        let _ = std::fs::remove_file(&pidf);
+        let inicio = Instant::now();
+        // SAFETY: señal 0 solo pregunta si el proceso existe.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(inicio.elapsed() < Duration::from_secs(5), "el nieto {pid} sigue vivo");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
@@ -393,7 +430,7 @@ mod tests {
         let pidf = std::env::temp_dir().join(format!("nido-ffmpeg-nieto-{}.pid", std::process::id()));
         let prog = falso("nieto", &format!("sleep 300 &\necho $! > '{}'\nwait", pidf.display()));
         let tmp = std::env::temp_dir().join(format!("nido-ffmpeg-nieto-{}.png", std::process::id()));
-        let r = video_con_tope(Path::new("x.mp4"), 128, &prog, &tmp, &|| false, Duration::from_millis(500));
+        let r = video_con_tope(Path::new("x.mp4"), 128, &prog, &tmp, &|| false, Duration::from_millis(500), false);
         let _ = std::fs::remove_file(&prog);
         assert!(matches!(r, Err(Fallo::Permanente(_))));
         let pid: i32 = std::fs::read_to_string(&pidf).unwrap().trim().parse().unwrap();

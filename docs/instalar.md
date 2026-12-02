@@ -31,7 +31,7 @@ dist/instalar.sh --deshacer      # revierte desde la copia de seguridad
 | entrada de menú | `$XDG_DATA_HOME/applications/nido.desktop` |
 | «mostrar en carpeta» (`org.freedesktop.FileManager1`) | `$XDG_DATA_HOME/dbus-1/services/org.freedesktop.FileManager1.service` |
 | backend del portal | `$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.nido.service` y `$XDG_DATA_HOME/xdg-desktop-portal/portals/nido.portal` |
-| portal elegido para abrir/guardar | `$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf`: `org.freedesktop.impl.portal.FileChooser=nido` (si el archivo no existe se crea con `default=hyprland;gtk`, como trae Hyprland de fábrica) |
+| portal elegido para abrir/guardar | solo si el escritorio actual (`$XDG_CURRENT_DESKTOP`) está en `UseIn=` de `nido.portal` (hoy Hyprland): `$XDG_CONFIG_HOME/xdg-desktop-portal/<escritorio>-portals.conf` con `org.freedesktop.impl.portal.FileChooser=nido` (si no existe se parte de tu `portals.conf` o del de fábrica del escritorio). `portals.conf`, el de todos los escritorios, no se toca |
 | carpetas se abren con nido | `$XDG_CONFIG_HOME/mimeapps.list`: `[Default Applications]` `inode/directory=nido.desktop` |
 
 Los dos `.service` apuntan a `~/.local/bin/nido --portal`; D-Bus lo arranca al primer pedido y
@@ -59,7 +59,7 @@ deshacer no deja ningún archivo.
 
 ```text
 .config/mimeapps.list                                                  (inode/directory=nido.desktop)
-.config/xdg-desktop-portal/portals.conf                                (FileChooser=nido)
+.config/xdg-desktop-portal/hyprland-portals.conf                       (FileChooser=nido)
 .local/bin/nido
 .local/share/applications/nido.desktop
 .local/share/dbus-1/services/org.freedesktop.FileManager1.service
