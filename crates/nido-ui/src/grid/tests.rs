@@ -822,3 +822,45 @@ fn arrastrar_la_barra_desplaza() {
     g.event(&ev(PointerKind::Up(nido_core::input::Button::Left), 300.0), BOUNDS, &mut env.cx(&s));
     assert!(!g.event(&lejos, BOUNDS, &mut env.cx(&s)).consumed);
 }
+
+/// Carpetas con su color propio (`ops.folder_color`): cada una se pinta del suyo y las demás
+/// quedan neutras.
+#[test]
+fn carpetas_de_colores() {
+    let (mut s, pid) = state_with(10, 2);
+    let colores = ["#e5484d", "#f76b15", "#f5c400", "#30a46c", "#12a594", "#0090ff", "#8e4ec6", "#d6409f", "#8b8d98"];
+    let p = s.pane_mut(pid).unwrap();
+    for (i, e) in p.listing.entries.iter_mut().enumerate() {
+        e.kind = EntryKind::Dir;
+        e.name = format!("carpeta {i}").into();
+        e.path = PathBuf::from("/prueba").join(format!("carpeta {i}"));
+    }
+    p.listing.reindex();
+    for (i, c) in colores.iter().enumerate() {
+        s.folder_colors.insert(format!("/prueba/carpeta {i}"), (*c).into());
+    }
+    let mut env = Env::new();
+    let b = Rect::new(0.0, 0.0, 720.0, 300.0);
+    let mut g = ready(&mut env, &s, pid, b);
+    let mut cv = Canvas::new(Backend::Vello, 720, 300, 1.0);
+    frame(&mut g, &mut env, &s, &mut cv, b);
+    let f = shots_dir().join("carpetas-de-colores.png");
+    cv.save_png(&f).expect("guardar png");
+    // La celda de la primera carpeta tiene color fuerte; la de la última (sin color), no.
+    let geo = g.geometry().unwrap();
+    let px = cv.pixels();
+    let saturacion = |i: usize| {
+        let c = geo.cell(i);
+        let mut best = 0i32;
+        for y in c.y as usize..(c.bottom() as usize).min(300) {
+            for x in c.x as usize..(c.right() as usize).min(720) {
+                let k = (y * 720 + x) * 4;
+                let (a, b, c) = (px[k] as i32, px[k + 1] as i32, px[k + 2] as i32);
+                best = best.max(a.max(b).max(c) - a.min(b).min(c));
+            }
+        }
+        best
+    };
+    assert!(saturacion(0) > 100, "la carpeta roja: {}", saturacion(0));
+    assert!(saturacion(9) < 40, "la carpeta sin color: {}", saturacion(9));
+}

@@ -590,6 +590,7 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `ops.compress` | comprimir lo seleccionado | `dest` (ruta del archivo), `format` (`zip`, `7z`, `tar`, `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`). Sin `dest` ni `format` abre el diálogo |
 | `ops.restore` | restaurar desde la papelera | |
 | `ops.empty_trash` | vaciar la papelera | |
+| `ops.folder_color` | color propio de las carpetas elegidas (menú contextual → «Color»). Se guarda en `colores.toml`, junto a la configuración, por ruta absoluta; sigue a la carpeta si nido la renombra o la mueve, y las que ya no existen se descartan al abrir nido. Pesa más que `view.folder_color` y que el `folder` del tema | `color`: `"#rrggbb"` o vacío (quita el color); `path`/`paths` (opcional; sin ellos, las carpetas elegidas) |
 | `ops.drop` | soltar elementos (lo usa arrastrar y soltar) | `paths`, `uris`, `dest`, `action` (`copy`, `move`, `link` o `ask`; por defecto según `drag_same_fs`/`drag_other_fs`) |
 | `ops.answer_conflict` | responder a un conflicto de nombres (lo usa el diálogo) | `job`, `answer` (`replace`, `skip`, `rename`, `keep_both`, `merge`, `cancel`), `name` (con `rename`), `all` (booleano) |
 | `ops.cancel_job` | cancelar un trabajo en curso | `job` |
@@ -661,6 +662,8 @@ Sin ellos, la acción actúa sobre el panel con el foco y su selección (o el cu
 | `sidebar.show_hidden` | vuelve a mostrar todos los lugares ocultos (y lo guarda en `config.toml`) | — |
 | `sidebar.rename` | abre «Cambiar nombre» para un lugar o un servidor de la barra lateral | `place` o `device` |
 | `sidebar.set_name` | pone el nombre: en un lugar cambia su `label`; en un servidor lo guarda en `[server_names]` (vacío = el nombre de siempre) | `place` o `url`, `name` |
+| `sidebar.pin` | fija carpetas en la barra lateral (menú contextual de una carpeta → «Fijar en la barra lateral»): se agregan al final de los lugares y se guardan en `config.toml`; las que ya son un lugar no se repiten | `path`/`paths` (opcional; sin ellos, las carpetas elegidas) |
+| `sidebar.unpin` | quita de la barra lateral (y de `config.toml`) un lugar agregado; los de fábrica solo se pueden ocultar | `place` |
 
 ### Ventana
 

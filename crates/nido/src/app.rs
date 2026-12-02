@@ -216,6 +216,8 @@ pub struct App {
     saved_sort: Option<nido_core::sort::Sort>,
     /// El `State::folder_color` ya aplicado a los iconos.
     applied_folder_color: Option<String>,
+    /// Renombrados y movidos que se llevan el color de una carpeta.
+    colores: crate::colores::Seguimiento,
     t0: Instant,
     dirty: bool,
     /// Trabajos que avisaron `UndoPushed` (su dueño en el `Router` se recuerda para `Undo`).
@@ -344,6 +346,9 @@ impl App {
 
         let mut state = State::new(Location::local("/"), loaded.config.clone(), loaded.layout.clone());
         state.windows.clear();
+        if let Some(d) = opts.config_dir.as_deref() {
+            state.folder_colors = crate::colores::leer(d);
+        }
 
         let mut events = VecDeque::new();
         for p in problems {
@@ -368,6 +373,7 @@ impl App {
             loaded,
             saved_sort,
             applied_folder_color: None,
+            colores: Default::default(),
             t0,
             dirty: true,
             undoable: HashSet::new(),
@@ -496,6 +502,13 @@ impl App {
         self.saved_sort = Some(s.clone());
         self.state.config.general.sort = s.clone();
         crate::orden::guardar(dir, s);
+    }
+
+    /// Guarda `State::folder_colors` en `colores.toml`.
+    fn save_folder_colors(&mut self) {
+        if let Some(dir) = self.config_dir.clone() {
+            crate::colores::guardar(dir, self.state.folder_colors.clone());
+        }
     }
 
     fn focused_window(&self) -> Option<WindowId> {
@@ -862,6 +875,10 @@ impl App {
                 self.router.forget(*job);
             }
             Event::JobDone { job, kind, result } => {
+                if self.colores.done(*job, result, &mut self.state) {
+                    self.save_folder_colors();
+                    self.dirty = true;
+                }
                 if !self.undoable.contains(job) {
                     self.router.forget(*job);
                 }
@@ -1309,6 +1326,9 @@ impl App {
             c = m.command(x, &mut hx);
         }
         let Some(c) = c else { return };
+        if let Command::Job { id, spec, .. } = &c {
+            self.colores.job(*id, spec, &self.state.folder_colors);
+        }
         match c {
             Command::ReloadConfig => self.reload_all(),
             // Sin servicios (`nido shot --state`, tests): nada que avisar.
@@ -1323,6 +1343,9 @@ impl App {
                         self.out.clone(),
                     );
                 }
+            }
+            Command::Plugin { plugin, name, .. } if plugin.0 == "nido" && name == "save_folder_colors" => {
+                self.save_folder_colors();
             }
             Command::Plugin { plugin, name, payload } => self.on_event(Event::Plugin { plugin, name, payload }),
             c => {

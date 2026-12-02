@@ -7,10 +7,14 @@ use nido_core::entry::Entry;
 use nido_core::geom::{Point, Rect};
 use nido_px::{Align, Canvas, Color, Overflow, TextStyle, Weight};
 
-/// El color de las carpetas: el que puso un plugin con `view.folder_color` (`accent` o
-/// `#rrggbb`), el `folder` del tema, o uno neutro sacado del texto secundario.
-pub fn folder_color(cx: &Cx) -> Color {
+/// El color de la carpeta `path`: el suyo propio (`ops.folder_color`), el que puso un plugin
+/// con `view.folder_color` (`accent` o `#rrggbb`), el `folder` del tema, o uno neutro sacado
+/// del texto secundario.
+pub fn folder_color(cx: &Cx, path: &std::path::Path) -> Color {
     let k = &cx.theme.colors;
+    if let Some(c) = cx.state.folder_color_of(path).and_then(Color::parse) {
+        return c;
+    }
     match cx.state.folder_color.as_deref() {
         Some("accent") => k.accent,
         Some(s) => Color::parse(s).unwrap_or(k.fg_dim),

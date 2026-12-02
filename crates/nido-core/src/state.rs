@@ -44,6 +44,11 @@ pub struct State {
     /// tema, y lo sigue si cambia) o `None` para dejarlos como vienen del tema de iconos.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_color: Option<String>,
+    /// Color propio de cada carpeta (`ops.folder_color`), por ruta absoluta: `"#rrggbb"`. Pesa
+    /// más que `folder_color`. El binario lo guarda en `colores.toml` y lo mueve con la carpeta
+    /// cuando nido la renombra o la mueve.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub folder_colors: std::collections::BTreeMap<String, String>,
     /// Bóvedas cifradas abiertas en esta sesión.
     #[serde(default)]
     pub vaults: Vec<VaultMount>,
@@ -946,6 +951,31 @@ impl Window {
 }
 
 impl State {
+    /// El color propio de la carpeta `path`, si tiene uno.
+    pub fn folder_color_of(&self, path: &Path) -> Option<&str> {
+        self.folder_colors.get(path.to_str()?).map(String::as_str)
+    }
+
+    /// La carpeta `from` pasó a llamarse `to`: su color (y el de las de adentro) la sigue.
+    /// Devuelve si cambió algo.
+    pub fn folder_colors_moved(&mut self, from: &Path, to: &Path) -> bool {
+        let (Some(f), Some(t)) = (from.to_str(), to.to_str()) else { return false };
+        let f = f.trim_end_matches('/');
+        let mudar: Vec<String> = self
+            .folder_colors
+            .keys()
+            .filter(|k| k.as_str() == f || k.strip_prefix(f).is_some_and(|r| r.starts_with('/')))
+            .cloned()
+            .collect();
+        for k in &mudar {
+            if let Some(c) = self.folder_colors.remove(k) {
+                let nueva = format!("{}{}", t.trim_end_matches('/'), &k[f.len()..]);
+                self.folder_colors.insert(nueva, c);
+            }
+        }
+        !mudar.is_empty()
+    }
+
     /// Un estado con una ventana en `first`.
     pub fn new(first: Location, config: Config, layout: Layout) -> Self {
         let w = Window::new(first, &config, &layout);
@@ -959,6 +989,7 @@ impl State {
             layout,
             notices: vec![],
             folder_color: None,
+            folder_colors: Default::default(),
             vaults: vec![],
         }
     }

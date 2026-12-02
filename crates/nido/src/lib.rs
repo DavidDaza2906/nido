@@ -10,6 +10,7 @@
 pub mod app;
 pub mod chrome;
 pub mod clip;
+pub mod colores;
 pub mod corners;
 pub mod dialogs;
 pub mod dnd;

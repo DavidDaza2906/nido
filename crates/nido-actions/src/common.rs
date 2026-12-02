@@ -57,6 +57,25 @@ pub(crate) fn item_paths(pane: &Pane, args: &ActionArgs) -> Vec<PathBuf> {
     item_entries(pane, args).into_iter().map(|e| e.path.clone()).collect()
 }
 
+/// Las carpetas sobre las que actúa una acción de carpetas (color, fijar): `paths`/`path`
+/// explícitos o, si no, las entradas de [`item_entries`] que son carpetas de una ubicación real.
+pub(crate) fn dir_targets(pane: &Pane, args: &ActionArgs) -> Vec<PathBuf> {
+    let mut v = args.paths("paths");
+    if v.is_empty()
+        && let Some(p) = args.path("path")
+    {
+        v.push(p);
+    }
+    if !v.is_empty() {
+        return v;
+    }
+    if !matches!(pane.location, nido_core::location::Location::Local(_) | nido_core::location::Location::Search { .. })
+    {
+        return vec![];
+    }
+    item_entries(pane, args).into_iter().filter(|e| e.is_dir_like()).map(|e| e.path.clone()).collect()
+}
+
 /// Ids de las entradas visibles (filtro aplicado) en el orden de la vista.
 pub(crate) fn visible_ids(pane: &Pane) -> Vec<EntryId> {
     pane.visible_order().into_iter().map(|i| pane.listing.entries[i].id).collect()

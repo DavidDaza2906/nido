@@ -503,7 +503,14 @@ impl PreviewPane {
                 _ if e.is_dir_like() => "folder".into(),
                 _ => "text-x-generic".into(),
             };
-            let img = if e.is_dir_like() {
+            // Una carpeta con color propio se dibuja de ese color (como en la cuadrícula).
+            if e.is_dir_like() && cx.state.folder_color_of(&e.path).is_some() {
+                let c = crate::fileicon::folder_color(cx, &e.path);
+                crate::fileicon::paint_folder(canvas, Rect::new(body.x, y + (rh - side) / 2.0, side, side), c, 1.0);
+            }
+            let img = if e.is_dir_like() && cx.state.folder_color_of(&e.path).is_some() {
+                None
+            } else if e.is_dir_like() {
                 cx.icons.get("folder", (side * s).round() as u32)
             } else {
                 cx.icons.for_mime(&icon_name, (side * s).round() as u32)

@@ -31,6 +31,88 @@ pub(crate) fn register(r: &mut Registry) {
     }));
     r.replace(act_if("sidebar.rename", "Rename", "edit-rename", rename, rename_ok).hidden_from_palette());
     r.replace(act_if("sidebar.set_name", "Set name", "", set_name, set_name_ok).hidden_from_palette());
+    r.replace(act_if("sidebar.pin", "Pin to sidebar", "view-pin", pin, pin_ok));
+    r.replace(act_if("sidebar.unpin", "Unpin from sidebar", "window-unpin", unpin, unpin_ok).hidden_from_palette());
+}
+
+/// Las carpetas que `sidebar.pin` agregaría: las de destino que todavía no son un lugar.
+fn to_pin(q: &Query) -> Vec<std::path::PathBuf> {
+    let Some(p) = q.target_pane() else { return vec![] };
+    let ya: Vec<std::path::PathBuf> =
+        q.state.config.places.iter().map(|l| nido_core::config::expand_home(&l.path)).collect();
+    let mut v: Vec<std::path::PathBuf> = vec![];
+    for d in dir_targets(p, q.args) {
+        if d.is_absolute() && !ya.contains(&d) && !v.contains(&d) {
+            v.push(d);
+        }
+    }
+    v
+}
+
+fn pin_ok(q: &Query) -> bool {
+    !to_pin(q).is_empty()
+}
+
+/// Agrega las carpetas de destino a los lugares (al final; las que ya están no se repiten) y
+/// lo guarda en `config.toml`.
+fn pin(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let nuevas = to_pin(&ctx.query(args));
+    if nuevas.is_empty() {
+        return Ok(());
+    }
+    for d in nuevas {
+        let n = ctx.state.config.places.len();
+        let label = d.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|| d.display().to_string());
+        let Some(path) = d.to_str() else { continue };
+        ctx.state.config.places.push(nido_core::config::Place {
+            label,
+            path: path.to_string(),
+            icon: None,
+            hidden: false,
+        });
+        // Un orden propio sigue valiendo: el nuevo va al final.
+        for w in &mut ctx.state.windows {
+            if w.sidebar.place_order.len() == n {
+                w.sidebar.place_order.push(n);
+            }
+        }
+    }
+    save(ctx);
+    Ok(())
+}
+
+/// Un lugar que agregó la persona (no uno de fábrica): esos se pueden quitar.
+fn user_place(st: &nido_core::State, i: usize) -> bool {
+    let Some(p) = st.config.places.get(i) else { return false };
+    !nido_core::config::Config::default().places.iter().any(|d| d.path == p.path)
+}
+
+fn unpin_ok(q: &Query) -> bool {
+    place_arg(q, "place").is_some_and(|i| user_place(q.state, i))
+}
+
+/// Quita de la barra lateral (y de `config.toml`) el lugar `place`, si es uno agregado.
+fn unpin(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let i = args
+        .int("place")
+        .and_then(|i| usize::try_from(i).ok())
+        .filter(|i| user_place(ctx.state, *i))
+        .ok_or_else(|| bad("sidebar.unpin", "place", "not a place added by the user"))?;
+    let n = ctx.state.config.places.len();
+    ctx.state.config.places.remove(i);
+    for w in &mut ctx.state.windows {
+        let o = &mut w.sidebar.place_order;
+        if o.len() == n {
+            o.retain(|&k| k != i);
+            for k in o.iter_mut() {
+                if *k > i {
+                    *k -= 1;
+                }
+            }
+        }
+    }
+    save(ctx);
+    Ok(())
 }
 
 fn save(ctx: &mut Ctx) {
@@ -337,6 +419,37 @@ mod tests {
         // Un lugar no puede quedar sin nombre.
         assert!(f.run("sidebar.set_name", place(1).with("name", " ")).is_err());
         assert_eq!(f.s.config.places[1].label, "Mi escritorio");
+    }
+
+    #[test]
+    fn fijar_y_quitar_carpetas_sin_duplicar() {
+        let mut f = Fx::new("/home/usuario", &[]);
+        let n = f.s.config.places.len();
+        f.s.window_mut(f.win).unwrap().sidebar.place_order = (0..n).rev().collect();
+        let pin = || ActionArgs::new().with("path", "/home/usuario/Proyectos");
+        assert!(f.enabled("sidebar.pin", &pin()));
+        f.take();
+        f.ok("sidebar.pin", pin());
+        assert_eq!(f.s.config.places.len(), n + 1);
+        let p = f.s.config.places.last().unwrap().clone();
+        assert_eq!((p.label.as_str(), p.path.as_str()), ("Proyectos", "/home/usuario/Proyectos"));
+        assert_eq!(saves(&mut f), 1);
+        assert_eq!((order(&f)[0], *order(&f).last().unwrap()), (n - 1, n), "un orden propio sigue valiendo");
+        // Ya está: no se repite ni se guarda.
+        assert!(!f.enabled("sidebar.pin", &pin()));
+        assert!(f.run("sidebar.pin", pin()).is_err());
+        assert_eq!(f.s.config.places.len(), n + 1);
+        assert_eq!(saves(&mut f), 0);
+        assert_eq!(roundtrip(&f).config.places.len(), n + 1, "se persiste");
+        // Los de fábrica no se pueden quitar; el agregado sí.
+        assert!(!f.enabled("sidebar.unpin", &place(0)));
+        assert!(f.enabled("sidebar.unpin", &place(n as i64)));
+        f.ok("sidebar.unpin", place(n as i64));
+        assert_eq!(f.s.config.places.len(), n);
+        assert!(f.s.config.places.iter().all(|p| p.path != "/home/usuario/Proyectos"));
+        assert_eq!(order(&f), (0..n).rev().collect::<Vec<_>>());
+        assert_eq!(saves(&mut f), 1);
+        assert!(f.run("sidebar.unpin", place(0)).is_err());
     }
 
     #[test]

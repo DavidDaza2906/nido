@@ -32,12 +32,47 @@ pub(crate) fn register(r: &mut Registry) {
     r.replace(act_if("ops.compress", "Compress", "archive-insert", compress, compress_ok));
     r.replace(act_if("ops.restore", "Restore", "document-revert", restore, restore_ok));
     r.replace(act_if("ops.empty_trash", "Empty Trash", "trash-empty", empty_trash, empty_trash_ok));
+    r.replace(act_if("ops.folder_color", "Folder color", "color-management", folder_color, folder_color_ok));
     r.replace(act_if("ops.drop", "Drop here", "", drop_items, drop_ok).hidden_from_palette());
     r.replace(act_if("ops.answer_conflict", "Answer conflict", "", answer_conflict, job_arg_ok).hidden_from_palette());
     r.replace(act_if("ops.cancel_job", "Cancel job", "process-stop", cancel_job, job_arg_ok).hidden_from_palette());
 }
 
 // ---------------------------------------------------------------- condiciones
+
+fn folder_color_ok(q: &Query) -> bool {
+    q.target_pane().is_some_and(|p| !dir_targets(p, q.args).is_empty())
+}
+
+/// `color = "#rrggbb"` pinta las carpetas de destino de ese color; vacío (o sin dar) les quita
+/// el suyo. Se guarda aparte (`colores.toml`) con el `Command::Plugin` `nido` / `save_folder_colors`.
+fn folder_color(ctx: &mut Ctx, args: &ActionArgs) -> R {
+    let c = args.str("color").map(str::trim).unwrap_or("").to_ascii_lowercase();
+    let ok = c.is_empty() || (c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit()));
+    if !ok {
+        return Err(bad("ops.folder_color", "color", "must be \"#rrggbb\" or empty"));
+    }
+    let dirs = ctx.target_pane(args).map(|p| dir_targets(p, args)).unwrap_or_default();
+    let mut cambio = false;
+    for d in dirs {
+        let Some(k) = d.to_str().filter(|_| d.is_absolute()) else { continue };
+        let k = k.trim_end_matches('/').to_string();
+        let antes = if c.is_empty() {
+            ctx.state.folder_colors.remove(&k)
+        } else {
+            ctx.state.folder_colors.insert(k, c.clone())
+        };
+        cambio |= antes.as_deref() != (!c.is_empty()).then_some(c.as_str());
+    }
+    if cambio {
+        ctx.send(Command::Plugin {
+            plugin: nido_core::ids::PluginId("nido".into()),
+            name: "save_folder_colors".into(),
+            payload: toml::Value::Table(toml::Table::new()),
+        });
+    }
+    Ok(())
+}
 
 fn items(q: &Query) -> Vec<PathBuf> {
     q.target_pane().map(|p| item_paths(p, q.args)).unwrap_or_default()
@@ -794,6 +829,41 @@ mod tests {
 
     fn fx() -> Fx {
         Fx::new("/p", &["a.txt", "b.txt", "d/"])
+    }
+
+    #[test]
+    fn folder_color_pinta_solo_carpetas_y_se_quita() {
+        let mut f = Fx::new("/home/usuario", &["Fotos/", "Música/", "nota.txt"]);
+        f.select(&["Fotos", "Música", "nota.txt"]);
+        f.take();
+        let color = |c: &str| ActionArgs::new().with("color", c);
+        assert!(f.enabled("ops.folder_color", &color("#E5484D")));
+        f.ok("ops.folder_color", color("#E5484D"));
+        let c = |f: &Fx, p: &str| f.s.folder_color_of(Path::new(p)).map(str::to_string);
+        assert_eq!(c(&f, "/home/usuario/Fotos").as_deref(), Some("#e5484d"));
+        assert_eq!(c(&f, "/home/usuario/Música").as_deref(), Some("#e5484d"));
+        assert_eq!(f.s.folder_colors.len(), 2, "el archivo no lleva color");
+        let saves = |f: &Fx| {
+            f.take()
+                .iter()
+                .filter(|c| matches!(c, Command::Plugin { name, .. } if name == "save_folder_colors"))
+                .count()
+        };
+        assert_eq!(saves(&f), 1);
+        // El mismo color otra vez: nada que guardar. Un color mal escrito es un error.
+        f.ok("ops.folder_color", color("#e5484d"));
+        assert_eq!(saves(&f), 0);
+        assert!(f.run("ops.folder_color", color("rojo")).is_err());
+        // Persiste con el estado; «Sin color» lo quita.
+        let back: nido_core::State = toml::from_str(&toml::to_string(&f.s).unwrap()).unwrap();
+        assert_eq!(back.folder_colors, f.s.folder_colors);
+        f.ok("ops.folder_color", color("").with("path", "/home/usuario/Fotos"));
+        assert_eq!(c(&f, "/home/usuario/Fotos"), None);
+        assert_eq!(c(&f, "/home/usuario/Música").as_deref(), Some("#e5484d"));
+        assert_eq!(saves(&f), 1);
+        // Solo con un archivo elegido no aparece.
+        f.select(&["nota.txt"]);
+        assert!(!f.enabled("ops.folder_color", &color("#e5484d")));
     }
 
     #[test]

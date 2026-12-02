@@ -642,7 +642,18 @@ impl Menu {
                 (false, false) => t.dimmed(c.fg),
             };
             let dim = if hot && enabled { c.selection_fg.with_alpha(200) } else { c.fg_dim };
-            if let Some(name) = row.icon() {
+            // `color:#rrggbb`: una muestra redonda de ese color (el submenú «Color» de carpetas).
+            if let Some(c) = row.icon().and_then(|n| n.strip_prefix("color:")).and_then(nido_px::Color::parse) {
+                let d = ICON - 2.0;
+                let ir = Rect::new(r.x + pad + 1.0, y + (h - d) / 2.0, d, d);
+                let a = if enabled { 255 } else { 100 };
+                canvas.fill_rounded(
+                    ir.inset(-1.0),
+                    d / 2.0 + 1.0,
+                    c.mix(nido_px::Color::rgba(0, 0, 0, 255), 0.3).with_alpha(a),
+                );
+                canvas.fill_rounded(ir, d / 2.0, c.with_alpha(a));
+            } else if let Some(name) = row.icon() {
                 let px = (ICON * scale).round() as u32;
                 let ic = if hot && enabled { c.selection_fg } else { c.fg_dim };
                 if let Some(img) = cx.icons.get_mono(name, px, [ic.r, ic.g, ic.b]) {

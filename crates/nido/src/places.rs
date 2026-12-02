@@ -277,6 +277,34 @@ pub fn editar_lugares(texto: &str, places: &[nido_core::config::Place]) -> Optio
             out.push_str(tr("\n# Sidebar places (written by nido when one was hidden).\n"));
             out.push_str(&toml::to_string(&Lista { places }).ok()?);
         }
+        // Se fijó o se quitó un lugar: los bloques `[[places]]` se reescriben enteros al final
+        // (el resto del archivo queda igual).
+        Some(toml::Value::Array(a))
+            if a.len() != places.len()
+                || a.iter().zip(places).any(|(v, p)| v.get("path").and_then(toml::Value::as_str) != Some(&p.path)) =>
+        {
+            #[derive(serde::Serialize)]
+            struct Lista<'a> {
+                places: &'a [nido_core::config::Place],
+            }
+            let lineas: Vec<&str> = texto.split_inclusive('\n').collect();
+            if lineas.iter().filter(|l| es_places(l)).count() != a.len() {
+                return None;
+            }
+            let mut dentro = false;
+            for l in lineas {
+                if es_encabezado(l) {
+                    dentro = es_places(l);
+                }
+                if !dentro {
+                    out.push_str(l);
+                }
+            }
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&toml::to_string(&Lista { places }).ok()?);
+        }
         Some(toml::Value::Array(a)) if a.len() == places.len() => {
             let lineas: Vec<&str> = texto.split_inclusive('\n').collect();
             if lineas.iter().filter(|l| es_places(l)).count() != places.len() {
@@ -414,6 +442,28 @@ mod tests {
     }
 
     #[test]
+    fn fijar_y_quitar_un_lugar_reescribe_los_bloques_sin_duplicar() {
+        use std::collections::BTreeMap;
+        let texto = "# mi config\n[general]\nzoom = 3\n\n[[places]]\nlabel = \"Inicio\"\npath = \"~\"\n\n[server_names]\n\"sftp://a/\" = \"A\"\n";
+        let servers: BTreeMap<String, String> = [("sftp://a/".to_string(), "A".to_string())].into();
+        let mut places = vec![lugar("Inicio", "~", false), lugar("Proyectos", "/home/usuario/Proyectos", false)];
+        let fijado = editar_config(texto, &places, &servers).expect("se puede");
+        assert!(fijado.starts_with("# mi config\n[general]\nzoom = 3\n"), "{fijado}");
+        assert_eq!(fijado.matches("[[places]]").count(), 2, "{fijado}");
+        assert_eq!(fijado.matches("[server_names]").count(), 1);
+        let leido: nido_core::config::Config = toml::from_str(&fijado).expect("válido");
+        assert_eq!(leido.places, places);
+        assert_eq!(leido.server_names, servers);
+        // Lo mismo otra vez: igual. Quitarlo deja uno solo.
+        assert_eq!(editar_config(&fijado, &places, &servers).as_deref(), Some(fijado.as_str()));
+        places.pop();
+        let quitado = editar_config(&fijado, &places, &servers).unwrap();
+        let leido: nido_core::config::Config = toml::from_str(&quitado).expect("válido");
+        assert_eq!(leido.places, places);
+        assert!(!quitado.contains("Proyectos"), "{quitado}");
+    }
+
+    #[test]
     fn nombres_de_lugares_y_servidores_en_config() {
         use std::collections::BTreeMap;
         let texto = "# mi config\n[general]\nzoom = 3 # grande\n\n[[places]]\nlabel = \"Inicio\" # casa\npath = \"~\"\n\n[[places]]\nlabel = \"Tmp\"\npath = \"/tmp\"\n";
@@ -468,8 +518,10 @@ mod tests {
         let c: nido_core::config::Config = toml::from_str(&nuevo).expect("valida");
         assert_eq!(c.places, places);
         assert!(editar_lugares("", &places).is_some(), "sin archivo");
-        // Otra cantidad de lugares, otra forma de escribirlos o TOML roto: no se toca.
-        assert_eq!(editar_lugares("[[places]]\nlabel = \"a\"\npath = \"/a\"\n", &places), None);
+        // Otra cantidad de lugares (se fijó o se quitó uno): los bloques se reescriben.
+        let otra = editar_lugares("[[places]]\nlabel = \"a\"\npath = \"/a\"\n", &places).expect("se puede");
+        assert_eq!(toml::from_str::<nido_core::config::Config>(&otra).expect("valida").places, places);
+        // Otra forma de escribirlos o TOML roto: no se toca.
         assert_eq!(
             editar_lugares("places = [{ label = \"a\", path = \"/a\" }, { label = \"b\", path = \"/b\" }]\n", &places),
             None

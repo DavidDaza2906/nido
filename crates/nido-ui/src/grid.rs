@@ -880,7 +880,10 @@ impl Widget for GridView {
                 1.0
             };
             let img = if thumbable(e) { any_thumb(cx, &e.path, thumb) } else { None };
-            let page = img.is_none() && cx.state.config.general.icon_style == nido_core::config::IconStyle::Nido;
+            // Una carpeta con color propio se dibuja aunque se use el tema de iconos.
+            let page = img.is_none()
+                && (cx.state.config.general.icon_style == nido_core::config::IconStyle::Nido
+                    || (e.is_dir_like() && cx.state.folder_color_of(&e.path).is_some()));
             let img = match img {
                 Some(t) => Some(t),
                 None if page => None,
@@ -888,7 +891,7 @@ impl Widget for GridView {
             };
             if page {
                 if e.is_dir_like() {
-                    let c = crate::fileicon::folder_color(cx);
+                    let c = crate::fileicon::folder_color(cx, &e.path);
                     crate::fileicon::paint_folder(canvas, ibox, c, opacity);
                 } else {
                     crate::fileicon::paint_page(canvas, ibox, e, opacity, cx);

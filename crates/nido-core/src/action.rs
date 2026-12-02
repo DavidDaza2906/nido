@@ -482,6 +482,7 @@ pub const BUILTIN: &[&str] = &[
     "ops.compress",
     "ops.restore",
     "ops.empty_trash",
+    "ops.folder_color",    // args: color ("#rrggbb"; vacío quita el color), path/paths (opcional)
     "ops.drop",            // args: paths, uris, dest, action (copy|move|link|ask); data va aparte
     "ops.answer_conflict", // args: job, answer, name, all
     "ops.cancel_job",      // args: job
@@ -536,6 +537,8 @@ pub const BUILTIN: &[&str] = &[
     "sidebar.show_hidden",    // vuelve a mostrar todos los lugares ocultos
     "sidebar.rename",         // args: place o device (abre el diálogo «Cambiar nombre»)
     "sidebar.set_name",       // args: place o url, name (vacío en un servidor = su nombre de siempre)
+    "sidebar.pin",            // args: path/paths (opcional; sin ellos, las carpetas elegidas)
+    "sidebar.unpin",          // args: place (solo los agregados por la persona)
     // ventana
     "win.new",
     "win.close",

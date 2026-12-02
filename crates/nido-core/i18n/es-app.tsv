@@ -235,3 +235,20 @@ it is no longer a file	ya no es un archivo
 Could not open the window: {e}	No se pudo abrir la ventana: {e}
 not a regular file	no es un archivo común
 file too large	archivo demasiado grande
+Color	Color
+Red	Rojo
+Orange	Naranja
+Yellow	Amarillo
+Green	Verde
+Teal	Verde azulado
+Blue	Azul
+Purple	Morado
+Pink	Rosa
+Gray	Gris
+No color	Sin color
+Pin to sidebar	Fijar en la barra lateral
+Unpin	Quitar de la barra lateral
+Unpin from sidebar	Quitar de la barra lateral
+# Folder colors, written by nido when one changes; safe to delete.	# Colores de carpetas, escrito por nido cuando cambia uno; se puede borrar.
+must be "#rrggbb" or empty	debe ser "#rrggbb" o vacío
+not a place added by the user	no es un lugar agregado por la persona
