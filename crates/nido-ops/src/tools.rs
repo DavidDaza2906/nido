@@ -6,7 +6,7 @@
 //! temporal junto al destino y se pone en su lugar al final, así que cancelar no deja basura.
 
 use crate::names;
-use crate::run::{Fail, Mode, Place, R, Run, TmpDir, TmpFile, UndoOp, io_fail, other};
+use crate::run::{Fail, Mode, Place, R, Run, TmpDir, TmpFile, io_fail, other};
 use nido_core::i18n::{fill, tr};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, Permissions};
@@ -195,9 +195,16 @@ impl Run<'_> {
 
     /// Carpeta temporal oculta dentro de `dest` (mismo disco, así el `rename` final es atómico).
     fn temp_dir(&mut self, dest: &Path, hint: &OsStr) -> R<TmpDir> {
-        let tmp = self.temp(&dest.join(hint));
-        DirBuilder::new().mode(0o700).create(&tmp).map_err(|e| io_fail(&e, dest))?;
-        Ok(TmpDir(tmp))
+        // Si el nombre ya está ocupado (alguien lo preparó), se prueba otro.
+        for _ in 0..16 {
+            let tmp = self.temp(&dest.join(hint));
+            match DirBuilder::new().mode(0o700).create(&tmp) {
+                Ok(()) => return Ok(TmpDir(tmp)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(io_fail(&e, dest)),
+            }
+        }
+        Err(io_fail(&std::io::Error::from(std::io::ErrorKind::AlreadyExists), dest))
     }
 
     pub(crate) fn extract(&mut self, archive: &Path, dest: &Path) -> R {
@@ -209,13 +216,15 @@ impl Run<'_> {
         if !dm.is_dir() {
             return Err(Fail::Err(dest.into(), nido_core::FsError::NotADirectory(dest.into())));
         }
+        crate::run::clean_stale(dest);
         // El progreso es cuánto lleva leído el programa del archivo comprimido.
         self.set_totals(1, Some(am.len()));
         let archive = std::path::absolute(archive).map_err(|e| io_fail(&e, archive))?;
         let archive = fs::canonicalize(&archive).unwrap_or(archive);
         let name = archive.file_name().unwrap_or_default().to_owned();
         let lower = name.as_bytes().to_ascii_lowercase();
-        let stem = names::archive_stem(&archive);
+        // Nunca `..` ni vacío (`...zip`, `.zip`): la carpeta va siempre dentro de `dest`.
+        let stem = names::archive_dir_name(&archive);
         let tmp = self.temp_dir(dest, &stem)?;
         let a = arg(&archive);
         let t = tmp.0.clone().into_os_string();
@@ -365,7 +374,7 @@ impl Run<'_> {
         self.finalize(&tmp, &dst, place)?;
         guard.disarm();
         if place == Place::New {
-            self.journal.push(UndoOp::Created(dst.clone()));
+            self.note_created(&dst);
         }
         self.created.push(dst);
         self.add_item();
@@ -441,7 +450,7 @@ impl Run<'_> {
         };
         self.finalize(&src, &dst, place)?;
         if place == Place::New {
-            self.journal.push(UndoOp::Created(dst.clone()));
+            self.note_created(&dst);
         }
         self.created.push(dst);
         self.add_item();

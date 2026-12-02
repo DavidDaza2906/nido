@@ -39,20 +39,52 @@ const ARCHIVE_EXT: &[&str] = &[
 ];
 
 /// Ruta temporal junto a `dst` donde se escribe antes del `rename` final:
-/// `.nombre.<id>.nido-part`. Si el nombre es muy largo, `.nido-part-<id>-<n>`.
+/// `.nombre.<id>-<n>-<azar>.nido-part`. Si el nombre es muy largo, `.nido-part-<id>-<n>-<azar>`.
+/// La parte al azar impide adivinar el nombre (y prepararle un enlace o un archivo que lo ocupe).
 pub(crate) fn temp_for(dst: &Path, job: JobId, n: u64) -> PathBuf {
+    marked(dst, job, n, "nido-part")
+}
+
+/// Ruta donde se aparta algo del usuario mientras dura una operación (lo reemplazado, un
+/// renombrado en ciclo): `.nombre.<id>-<n>-<azar>.nido-aside`. Distinta de [`temp_for`] porque lo
+/// apartado puede ser el único ejemplar de algo y la limpieza de restos nunca lo toca.
+pub(crate) fn aside_for(dst: &Path, job: JobId, n: u64) -> PathBuf {
+    marked(dst, job, n, "nido-aside")
+}
+
+fn marked(dst: &Path, job: JobId, n: u64, mark: &str) -> PathBuf {
     let parent = dst.parent().unwrap_or(Path::new("."));
     let name = dst.file_name().map(OsStr::as_bytes).unwrap_or(b"");
-    let suffix = format!(".{:x}-{n}.nido-part", job.0);
+    let tag = format!("{:x}-{n}-{:08x}", job.0, azar());
+    let suffix = format!(".{tag}.{mark}");
     let mut out = Vec::with_capacity(name.len() + suffix.len() + 1);
     if name.len() + suffix.len() < 250 {
         out.push(b'.');
         out.extend_from_slice(name);
         out.extend_from_slice(suffix.as_bytes());
     } else {
-        out.extend_from_slice(format!(".nido-part-{:x}-{n}", job.0).as_bytes());
+        out.extend_from_slice(format!(".{mark}-{tag}").as_bytes());
     }
     parent.join(OsString::from_vec(out))
+}
+
+/// 32 bits al azar del núcleo (`getrandom`); si no hay, la hora y el pid mezclados.
+fn azar() -> u32 {
+    let mut b = [0u8; 4];
+    // SAFETY: `b` es un búfer propio de 4 bytes.
+    let r = unsafe { libc::getrandom(b.as_mut_ptr().cast(), b.len(), libc::GRND_NONBLOCK) };
+    if r == 4 {
+        return u32::from_ne_bytes(b);
+    }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    (t as u32) ^ ((t >> 32) as u32) ^ std::process::id().rotate_left(16)
+}
+
+/// Un nombre con forma de temporal de copia de nido (`.….nido-part` o `.nido-part-…`): lo único
+/// que la limpieza de restos puede borrar.
+pub(crate) fn is_temp_name(name: &OsStr) -> bool {
+    let b = name.as_bytes();
+    b.first() == Some(&b'.') && (b.ends_with(b".nido-part") || b.starts_with(b".nido-part-"))
 }
 
 /// Separa `foto.jpg` en (`foto`, `.jpg`). Las carpetas y los archivos ocultos sin extensión no
@@ -155,6 +187,18 @@ pub(crate) fn archive_stem(path: &Path) -> OsString {
     }
 }
 
+/// La raíz de un archivo comprimido convertida en un nombre de carpeta válido: `...zip` daría
+/// `..` (la carpeta padre) y `.zip` daría vacío; esos se vuelven `nombre.d`.
+pub(crate) fn archive_dir_name(path: &Path) -> OsString {
+    let stem = archive_stem(path);
+    if valid_name(&stem).is_ok() && stem.as_bytes() != b"." {
+        return stem;
+    }
+    let name = path.file_name().map(OsStr::as_bytes).unwrap_or(b"extraido");
+    let d = OsString::from_vec([name, b".d"].concat());
+    if valid_name(&d).is_ok() { d } else { OsString::from("extraido") }
+}
+
 /// Un argumento de ruta seguro para programas externos: si empieza con `-` se antepone `./`
 /// para que no se lea como opción.
 pub(crate) fn arg_path(p: &Path) -> OsString {
@@ -252,6 +296,20 @@ mod tests {
         assert_eq!(url_file_segment("https://x.org/"), None);
         assert_eq!(url_file_segment("https://x.org"), None);
         let t = temp_for(Path::new("/d/foto.jpg"), JobId(255), 1);
-        assert_eq!(t, Path::new("/d/.foto.jpg.ff-1.nido-part"));
+        let n = t.file_name().unwrap().to_str().unwrap();
+        assert!(n.starts_with(".foto.jpg.ff-1-") && n.ends_with(".nido-part"), "{n}");
+        assert!(is_temp_name(t.file_name().unwrap()));
+        // Dos temporales iguales no se repiten: no se puede adivinar el nombre.
+        assert_ne!(t, temp_for(Path::new("/d/foto.jpg"), JobId(255), 1));
+        let a = aside_for(Path::new("/d/foto.jpg"), JobId(255), 1);
+        assert!(!is_temp_name(a.file_name().unwrap()), "lo apartado no se limpia nunca");
+        assert!(!is_temp_name(OsStr::new("foto.nido-part")));
+    }
+
+    #[test]
+    fn raiz_de_extraccion_no_sale_de_la_carpeta() {
+        assert_eq!(archive_dir_name(Path::new("/a/...zip")), "...zip.d");
+        assert_eq!(archive_dir_name(Path::new("/a/..zip")), "..zip.d");
+        assert_eq!(archive_dir_name(Path::new("/a/fotos.zip")), "fotos");
     }
 }

@@ -228,3 +228,5 @@ network drive (thumbnails.local_only)	disco de red (thumbnails.local_only)
 could not remove all of the original; the full copy stays at {dst}	no se pudo borrar todo el original; la copia completa queda en {dst}
 the replaced item was kept as {path}	lo reemplazado se conservó como {path}
 {path}: a folder on the way is a link; nothing is restored there	{path}: una carpeta del camino es un enlace; no se restaura ahí
+{path}: it changed after the operation, left in place	{path}: cambió después de la operación, se deja
+{path}: the temporary file was replaced while copying; nothing was put in place	{path}: cambiaron el temporal mientras se copiaba; no se puso nada en su lugar

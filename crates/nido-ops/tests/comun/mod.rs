@@ -107,13 +107,15 @@ pub fn write(p: &Path, bytes: &[u8]) {
     fs::write(p, bytes).unwrap();
 }
 
-/// Busca restos `.nido-part` en un árbol.
+/// Busca restos `.nido-part` (temporales) y `.nido-aside` (apartados) en un árbol.
 pub fn leftovers(p: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(rd) = fs::read_dir(p) {
         for e in rd.flatten() {
             let path = e.path();
-            if e.file_name().to_string_lossy().contains("nido-part") {
+            if e.file_name().to_string_lossy().contains("nido-part")
+                || e.file_name().to_string_lossy().contains("nido-aside")
+            {
                 out.push(path.clone());
             }
             if e.file_type().is_ok_and(|t| t.is_dir()) {

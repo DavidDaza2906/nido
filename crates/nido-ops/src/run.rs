@@ -25,24 +25,62 @@ use std::time::{Duration, Instant};
 /// Tamaño de bloque al copiar: cada bloque es un punto de cancelación y de progreso.
 pub(crate) const CHUNK: usize = 1 << 20;
 
+/// Cuántos nombres de temporal se prueban si los anteriores ya están ocupados.
+const TEMP_TRIES: usize = 16;
+
+/// Un temporal `.nido-part` sin tocar desde hace esto ya no es de una copia en curso.
+const STALE: Duration = Duration::from_secs(3600);
+
 /// Una operación del diario de deshacer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum UndoOp {
-    /// Lo creó el trabajo: deshacer = borrarlo (una carpeta, solo si quedó vacía).
-    Created(PathBuf),
-    /// Se movió o renombró: deshacer = devolverlo a `from`.
-    Moved { from: PathBuf, to: PathBuf },
+    /// Lo creó el trabajo: deshacer = borrarlo (una carpeta, solo si quedó vacía). Con la
+    /// identidad que tenía al crearlo: si hoy ese nombre es otra cosa, no se toca.
+    Created(PathBuf, Option<Ident>),
+    /// Se movió o renombró: deshacer = devolverlo a `from` (solo si en `to` sigue lo mismo).
+    Moved { from: PathBuf, to: PathBuf, id: Option<Ident> },
     /// Al fusionar se borró la carpeta de origen, ya vacía: deshacer = volver a crearla.
     RemovedDir { path: PathBuf, mode: u32 },
     /// Se cambiaron los permisos: deshacer = poner `mode` (los de antes).
     Chmod { path: PathBuf, mode: u32 },
 }
 
+/// Qué era algo cuando el trabajo lo dejó: dispositivo e inodo y, para lo que no es carpeta,
+/// tamaño y fecha de modificación. Deshacer lo compara antes de borrar o mover, para no llevarse
+/// lo que otro puso después con el mismo nombre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Ident {
+    dev: u64,
+    ino: u64,
+    dir: bool,
+    size: u64,
+    mtime: (i64, i64),
+}
+
+impl Ident {
+    pub(crate) fn of(m: &Metadata) -> Ident {
+        Ident { dev: m.dev(), ino: m.ino(), dir: m.is_dir(), size: m.size(), mtime: (m.mtime(), m.mtime_nsec()) }
+    }
+
+    pub(crate) fn at(p: &Path) -> Option<Ident> {
+        fs::symlink_metadata(p).ok().map(|m| Ident::of(&m))
+    }
+
+    /// Lo mismo que se anotó. `full`: además tamaño y fecha (lo creado que no es carpeta).
+    fn matches(&self, m: &Metadata, full: bool) -> bool {
+        let now = Ident::of(m);
+        if now.dev != self.dev || now.ino != self.ino || now.dir != self.dir {
+            return false;
+        }
+        !full || self.dir || (now.size == self.size && now.mtime == self.mtime)
+    }
+}
+
 impl UndoOp {
     /// La ruta donde está hoy lo que hay que deshacer.
     pub(crate) fn path(&self) -> &Path {
         match self {
-            UndoOp::Created(p) => p,
+            UndoOp::Created(p, _) => p,
             UndoOp::Moved { to, .. } => to,
             UndoOp::RemovedDir { path, .. } | UndoOp::Chmod { path, .. } => path,
         }
@@ -74,6 +112,17 @@ pub(crate) fn io_fail(e: &io::Error, p: &Path) -> Fail {
 
 pub(crate) fn other(p: &Path, msg: impl Into<String>) -> Fail {
     Fail::Err(p.into(), FsError::Other(msg.into()))
+}
+
+/// El temporal de una copia dejó de ser el archivo que se estaba escribiendo.
+fn swapped(p: &Path) -> Fail {
+    let msg = tr("{path}: the temporary file was replaced while copying; nothing was put in place");
+    other(p, fill(msg, &[("path", &p.display().to_string())]))
+}
+
+/// Deshacer encontró otra cosa en el nombre que dejó el trabajo.
+fn changed(p: &Path) -> Fail {
+    other(p, fill(tr("{path}: it changed after the operation, left in place"), &[("path", &p.display().to_string())]))
 }
 
 /// Cómo se coloca algo en su destino, ya resuelto el conflicto.
@@ -291,6 +340,67 @@ impl<'a> Run<'a> {
         names::temp_for(dst, self.view.id, self.tmp_counter)
     }
 
+    /// Nombre para apartar algo del usuario un momento (ver [`names::aside_for`]).
+    pub(crate) fn aside(&mut self, dst: &Path) -> PathBuf {
+        self.tmp_counter += 1;
+        names::aside_for(dst, self.view.id, self.tmp_counter)
+    }
+
+    /// Crea un temporal nuevo junto a `dst`, sin seguir enlaces y sin abrir uno que ya exista
+    /// (`O_EXCL | O_NOFOLLOW`). Si el nombre ya está ocupado (alguien lo preparó), se prueba otro.
+    pub(crate) fn create_temp(&mut self, dst: &Path, mode: u32) -> R<(PathBuf, File)> {
+        let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
+        for _ in 0..TEMP_TRIES {
+            let tmp = self.temp(dst);
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(&tmp)
+            {
+                Ok(f) => return Ok((tmp, f)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = e,
+                Err(e) => return Err(io_fail(&e, dst)),
+            }
+        }
+        Err(io_fail(&last, dst))
+    }
+
+    /// Un enlace simbólico temporal junto a `dst`; si el nombre está ocupado, otro.
+    pub(crate) fn symlink_temp(&mut self, target: &Path, dst: &Path) -> R<PathBuf> {
+        let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
+        for _ in 0..TEMP_TRIES {
+            let tmp = self.temp(dst);
+            match std::os::unix::fs::symlink(target, &tmp) {
+                Ok(()) => return Ok(tmp),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = e,
+                Err(e) => return Err(io_fail(&e, dst)),
+            }
+        }
+        Err(io_fail(&last, dst))
+    }
+
+    /// Pone en su lugar un temporal escrito por `f`. Antes y después del renombre se comprueba
+    /// que el nombre sigue siendo el archivo del descriptor: si alguien lo cambió por un enlace
+    /// u otro archivo mientras se copiaba, no se deja eso en el destino.
+    pub(crate) fn finalize_file(&mut self, tmp: &Path, f: &File, dst: &Path, place: Place) -> R {
+        let mine = f.metadata().map_err(|e| io_fail(&e, dst))?;
+        let same = |p: &Path| {
+            fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.dev() == mine.dev() && m.ino() == mine.ino())
+        };
+        if !same(tmp) {
+            return Err(swapped(dst));
+        }
+        self.finalize(tmp, dst, place)?;
+        if !same(dst) {
+            // Lo que se acaba de poner con ese nombre no es lo copiado: se quita.
+            let _ = fs::remove_file(dst);
+            return Err(swapped(dst));
+        }
+        Ok(())
+    }
+
     /// Corre `f` sobre cada elemento de primer nivel. Si cancelan a mitad de uno, se deshace
     /// lo que ya se había hecho de ese elemento y se devuelve `Fail::Cancel`.
     pub(crate) fn top<T>(&mut self, items: Vec<T>, mut f: impl FnMut(&mut Self, T) -> R<Option<PathBuf>>) -> R {
@@ -391,6 +501,12 @@ impl<'a> Run<'a> {
             };
             match answer {
                 ConflictAnswer::Replace if both_dirs => return Ok(Some((dst, Place::Merge))),
+                // Una FIFO, un socket o un dispositivo no es un archivo que se pueda pisar: se
+                // dejan los dos (lo nuevo con otro nombre), como «Conservar ambos».
+                ConflictAnswer::Replace if is_special(&dmeta) => {
+                    let d = names::free_name(&dst, src_is_dir).map_err(|e| Fail::Err(dst.clone(), e))?;
+                    return Ok(Some((d, Place::New)));
+                }
                 ConflictAnswer::Replace => {
                     if src.starts_with(&dst) {
                         return Err(Fail::Err(src.into(), FsError::IntoItself));
@@ -463,7 +579,7 @@ impl<'a> Run<'a> {
                 }
                 // 0700 mientras se llena; los permisos de verdad se ponen al final.
                 DirBuilder::new().mode(0o700).create(dst).map_err(|e| io_fail(&e, dst))?;
-                self.journal.push(UndoOp::Created(dst.into()));
+                self.note_created(dst);
             }
             self.add_item();
             let pin = pin_dir(real).map_err(|e| io_fail(&e, src))?;
@@ -497,18 +613,17 @@ impl<'a> Run<'a> {
                 };
                 self.soft(r)?;
             }
-            if made && let Err(e) = apply_meta(dst, sm) {
+            if made && let Err(e) = apply_meta(real, dst, sm) {
                 log::warn!("ops: no se pudieron poner permisos/fechas a {}: {e}", dst.display());
             }
             Ok(())
         } else if ft.is_symlink() {
             let target = fs::read_link(real).map_err(|e| io_fail(&e, src))?;
-            let tmp = self.temp(dst);
-            std::os::unix::fs::symlink(&target, &tmp).map_err(|e| io_fail(&e, dst))?;
+            let tmp = self.symlink_temp(&target, dst)?;
             let _ = set_symlink_times(&tmp, sm);
             self.finalize(&tmp, dst, place)?;
             if place == Place::New {
-                self.journal.push(UndoOp::Created(dst.into()));
+                self.note_created(dst);
             }
             self.add_item();
             Ok(())
@@ -542,42 +657,92 @@ impl<'a> Run<'a> {
         // Tope: lo que medía al abrir. Un archivo que sigue creciendo (un log) no se persigue
         // hasta que el escritor pare; la copia es una foto consistente de lo que había. Con
         // tamaño 0 (procfs, sysfs) no hay tope: se lee hasta el final.
-        let limit = input.metadata().ok().map(|m| m.len()).filter(|&n| n > 0);
-        let tmp = self.temp(dst);
-        let mut output =
-            OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| io_fail(&e, dst))?;
+        let im = input.metadata().ok();
+        let limit = im.as_ref().map(|m| m.len()).filter(|&n| n > 0);
+        // Disperso: ocupa menos bloques que su tamaño. Se copia saltando los huecos.
+        let sparse = im.as_ref().is_some_and(|m| m.blocks().saturating_mul(512) < m.len());
+        let (tmp, mut output) = self.create_temp(dst, 0o600)?;
         let mut guard = TmpFile(Some(tmp.clone()));
-        self.pump(&mut input, &mut output, src, dst, limit)?;
-        // Sin setuid/setgid: no se conserva el dueño, así que tampoco esos bits.
-        output.set_permissions(Permissions::from_mode(sm.mode() & 0o1777)).map_err(|e| io_fail(&e, dst))?;
+        self.pump(&mut input, &mut output, src, dst, limit, sparse)?;
+        let mode = keep_mode(sm, &output);
+        output.set_permissions(Permissions::from_mode(mode)).map_err(|e| io_fail(&e, dst))?;
+        // Atributos extendidos y ACL. Si la ACL no se pudo poner, la copia no puede quedar más
+        // abierta que el original: solo el dueño.
+        if copy_xattrs(&input, &output) {
+            log::warn!("ops: no se pudo copiar la ACL de {}; la copia queda solo para el dueño", src.display());
+            output.set_permissions(Permissions::from_mode(mode & !0o077)).map_err(|e| io_fail(&e, dst))?;
+        }
         if keep_times {
             output.set_times(times_of(sm)).map_err(|e| io_fail(&e, dst))?;
         }
+        self.finalize_file(&tmp, &output, dst, place)?;
         drop(output);
-        self.finalize(&tmp, dst, place)?;
         guard.disarm();
         if place == Place::New {
-            self.journal.push(UndoOp::Created(dst.into()));
+            self.note_created(dst);
         }
         Ok(())
     }
 
     /// Pasa los bytes en bloques de `CHUNK`: `copy_file_range` si se puede, si no read/write.
-    fn pump(&mut self, input: &mut File, output: &mut File, src: &Path, dst: &Path, limit: Option<u64>) -> R {
-        let mut cfr = true;
+    /// Con `sparse` (y tope conocido) los huecos del original no se leen ni se escriben: se salta
+    /// a la siguiente zona con datos (`SEEK_DATA`) y los bloques de ceros quedan como huecos.
+    fn pump(
+        &mut self,
+        input: &mut File,
+        output: &mut File,
+        src: &Path,
+        dst: &Path,
+        limit: Option<u64>,
+        sparse: bool,
+    ) -> R {
+        let sparse = sparse && limit.is_some();
         let mut copied = 0u64;
+        let r = self.pump_inner(input, output, src, dst, limit, sparse, &mut copied);
+        if r.is_ok() && sparse {
+            // Un hueco al final no se escribió: el tamaño se pone aparte.
+            output.set_len(copied).map_err(|e| io_fail(&e, dst))?;
+        }
+        r
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pump_inner(
+        &mut self,
+        input: &mut File,
+        output: &mut File,
+        src: &Path,
+        dst: &Path,
+        limit: Option<u64>,
+        sparse: bool,
+        copied: &mut u64,
+    ) -> R {
+        use std::io::{Seek, SeekFrom};
+        let mut cfr = !sparse;
         loop {
             self.check()?;
+            if sparse && let Some(l) = limit {
+                // SAFETY: descriptor propio abierto; lseek no toca memoria.
+                let d = unsafe { libc::lseek(input.as_raw_fd(), *copied as libc::off_t, libc::SEEK_DATA) };
+                let next = if d < 0 { l } else { (d as u64).min(l) };
+                if next > *copied {
+                    self.add_bytes(next - *copied);
+                    *copied = next;
+                }
+                input.seek(SeekFrom::Start(*copied)).map_err(|e| io_fail(&e, src))?;
+                output.seek(SeekFrom::Start(*copied)).map_err(|e| io_fail(&e, dst))?;
+            }
+            let copied_now = *copied;
             // Cuánto falta hasta el tope (si lo hay) y de a cuánto leer.
             let want = match limit {
-                Some(l) if copied >= l => return Ok(()),
-                Some(l) => CHUNK.min((l - copied).min(CHUNK as u64) as usize),
+                Some(l) if copied_now >= l => return Ok(()),
+                Some(l) => CHUNK.min((l - copied_now).min(CHUNK as u64) as usize),
                 None => CHUNK,
             };
             let n = if cfr {
                 match copy_range(input, output, want) {
                     // Algunos FS (procfs, sysfs) dicen tamaño 0 pero sí tienen datos.
-                    Ok(0) if copied == 0 => {
+                    Ok(0) if copied_now == 0 => {
                         cfr = false;
                         continue;
                     }
@@ -603,13 +768,17 @@ impl<'a> Run<'a> {
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => return Err(io_fail(&e, src)),
                 };
-                output.write_all(&self.buf[..n]).map_err(|e| io_fail(&e, dst))?;
+                if sparse {
+                    write_sparse(output, &self.buf[..n]).map_err(|e| io_fail(&e, dst))?;
+                } else {
+                    output.write_all(&self.buf[..n]).map_err(|e| io_fail(&e, dst))?;
+                }
                 n
             };
             if n == 0 {
                 return Ok(());
             }
-            copied += n as u64;
+            *copied += n as u64;
             self.add_bytes(n as u64);
             if let Some(p) = self.cfg.chunk_pause {
                 std::thread::sleep(p);
@@ -699,7 +868,7 @@ impl<'a> Run<'a> {
             }
             Place::SameFile => {
                 fs::rename(src, dst).map_err(|e| io_fail(&e, src))?;
-                self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                self.note_moved(src, dst);
                 self.add_item();
                 Ok(())
             }
@@ -710,10 +879,11 @@ impl<'a> Run<'a> {
                 // Reemplazar algo de otro tipo: lo de antes se aparta a un temporal y se borra
                 // recién cuando el movimiento salió bien; si falla, vuelve a su lugar.
                 if place == Place::Replace && fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir() != sm.is_dir()) {
-                    let aside = self.temp(dst);
+                    let aside = self.aside(dst);
                     rename_noreplace(dst, &aside).map_err(|e| io_fail(&e, dst))?;
                     let (fails, mark) = (self.failed.len(), self.journal.len());
-                    let (r, src_touched) = self.move_into(src, sm, dst, place);
+                    // `dst` quedó libre: se ocupa sin pisar (si otro lo tomó entre medias, falla).
+                    let (r, src_touched) = self.move_into(src, sm, dst, Place::New);
                     if r.is_ok() && self.failed.len() == fails {
                         return self.clear_dst(&aside);
                     }
@@ -724,15 +894,11 @@ impl<'a> Run<'a> {
                         self.unhide_aside(&aside, dst);
                         return r;
                     }
-                    // Falló antes de tocar el origen (sigue entero): se quita la copia incompleta
-                    // y lo apartado vuelve a su nombre. Si no se puede, queda a la vista con otro
-                    // nombre y se avisa dónde.
-                    if fs::symlink_metadata(dst).is_ok() {
-                        self.journal.truncate(mark);
-                        self.shield += 1;
-                        let _ = self.remove_tree(dst, false);
-                        self.shield -= 1;
-                    }
+                    // Falló antes de tocar el origen (sigue entero): se deshace la copia incompleta
+                    // (solo lo que creó este trabajo, comprobando que sea lo mismo: lo que otro
+                    // proceso haya puesto en `dst` se queda) y lo apartado vuelve a su nombre. Si
+                    // no se puede, queda a la vista con otro nombre y se avisa dónde.
+                    self.rollback(mark);
                     if rename_noreplace(&aside, dst).is_err() {
                         self.unhide_aside(&aside, dst);
                     }
@@ -773,7 +939,7 @@ impl<'a> Run<'a> {
         let r = if place == Place::New { rename_noreplace(src, dst) } else { fs::rename(src, dst) };
         match r {
             Ok(()) => {
-                self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                self.note_moved(src, dst);
                 self.add_item();
                 (Ok(()), false)
             }
@@ -800,7 +966,7 @@ impl<'a> Run<'a> {
                 // El diario se reescribe recién ahora, con el estado final a la vista.
                 self.journal.truncate(mark);
                 if r.is_ok() && self.failed.len() == fails {
-                    self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                    self.note_moved(src, dst);
                 } else {
                     // El origen quedó a medias: lo que falta en él solo está en `dst`. Ni
                     // `Created` (deshacer borraría esos únicos ejemplares) ni `Moved` (el origen
@@ -870,12 +1036,11 @@ impl<'a> Run<'a> {
             })
             .collect();
         for op in &mut ops {
-            if let UndoOp::Moved { from, to } = op
+            if let UndoOp::Moved { from, to, .. } = op
                 && from != to
                 && tos.contains(from)
             {
-                self.tmp_counter += 1;
-                let tmp = names::temp_for(to, self.view.id, self.tmp_counter);
+                let tmp = self.aside(to);
                 if rename_noreplace(to, &tmp).is_ok() {
                     *to = tmp;
                 }
@@ -891,12 +1056,15 @@ impl<'a> Run<'a> {
 
     fn undo_op(&mut self, op: UndoOp, quiet: bool) -> R {
         match op {
-            UndoOp::Created(p) => {
+            UndoOp::Created(p, id) => {
                 let m = match fs::symlink_metadata(&p) {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
                     Err(e) => return Err(io_fail(&e, &p)),
                     Ok(m) => m,
                 };
+                if id.is_some_and(|i| !i.matches(&m, true)) {
+                    return Err(changed(&p));
+                }
                 match self.remove_created(&p, m.is_dir()) {
                     Ok(()) => {}
                     Err(e) if m.is_dir() && e.raw_os_error() == Some(libc::ENOTEMPTY) => {
@@ -910,8 +1078,11 @@ impl<'a> Run<'a> {
                 self.add_item();
                 Ok(())
             }
-            UndoOp::Moved { from, to } => {
+            UndoOp::Moved { from, to, id } => {
                 let m = fs::symlink_metadata(&to).map_err(|e| io_fail(&e, &to))?;
+                if id.is_some_and(|i| !i.matches(&m, false)) {
+                    return Err(changed(&to));
+                }
                 if fs::symlink_metadata(&from).is_ok() {
                     return Err(Fail::Err(from.clone(), FsError::AlreadyExists(from)));
                 }
@@ -939,9 +1110,18 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Anota en el diario algo que acaba de crear el trabajo, con su identidad de ahora.
+    pub(crate) fn note_created(&mut self, p: &Path) {
+        self.journal.push(UndoOp::Created(p.into(), Ident::at(p)));
+    }
+
+    fn note_moved(&mut self, from: &Path, to: &Path) {
+        self.journal.push(UndoOp::Moved { from: from.into(), to: to.into(), id: Ident::at(to) });
+    }
+
     fn note_ours(&mut self, ops: &[UndoOp]) {
         for op in ops {
-            if let UndoOp::Created(p) = op {
+            if let UndoOp::Created(p, _) = op {
                 self.ours.insert(p.clone());
             }
         }
@@ -990,14 +1170,14 @@ impl<'a> Run<'a> {
         for op in ops {
             match op {
                 UndoOp::Moved { to, .. } => self.record_tree(&to),
-                UndoOp::Created(p) => self.journal.push(UndoOp::Created(p)),
+                c @ UndoOp::Created(..) => self.journal.push(c),
                 UndoOp::RemovedDir { .. } | UndoOp::Chmod { .. } => {}
             }
         }
     }
 
     fn record_tree(&mut self, p: &Path) {
-        self.journal.push(UndoOp::Created(p.into()));
+        self.note_created(p);
         if fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
             && let Ok(rd) = fs::read_dir(p)
         {
@@ -1019,6 +1199,7 @@ impl<'a> Run<'a> {
 
     fn transfer(&mut self, sources: Vec<PathBuf>, dest: &Path, mode: Mode) -> R {
         let dm = Self::dest_dir(dest)?;
+        clean_stale(dest);
         let cdest = fs::canonicalize(dest).unwrap_or_else(|_| dest.into());
         let mut acc = (0, 0);
         for s in &sources {
@@ -1068,11 +1249,10 @@ impl<'a> Run<'a> {
                 run.add_item();
                 return Ok(None);
             };
-            let tmp = run.temp(&dst);
-            std::os::unix::fs::symlink(&abs, &tmp).map_err(|e| io_fail(&e, &dst))?;
+            let tmp = run.symlink_temp(&abs, &dst)?;
             run.finalize(&tmp, &dst, place)?;
             if place == Place::New {
-                run.journal.push(UndoOp::Created(dst.clone()));
+                run.note_created(&dst);
             }
             run.add_item();
             Ok(Some(dst))
@@ -1099,7 +1279,7 @@ impl<'a> Run<'a> {
         let mut staged = Vec::with_capacity(pairs.len());
         for (from, to) in pairs {
             if to != from && froms.contains(&to) {
-                let tmp = self.temp(&from);
+                let tmp = self.aside(&from);
                 match rename_noreplace(&from, &tmp) {
                     Ok(()) => staged.push((tmp, from, to)),
                     Err(e) => self.failed.push((from.clone(), FsError::from_io(&e, &from))),
@@ -1183,7 +1363,7 @@ impl<'a> Run<'a> {
         names::valid_name(name).map_err(|e| Fail::Err(path.into(), e))?;
         self.set_totals(1, None);
         DirBuilder::new().create(path).map_err(|e| io_fail(&e, path))?;
-        self.journal.push(UndoOp::Created(path.into()));
+        self.note_created(path);
         self.created.push(path.into());
         self.add_item();
         Ok(())
@@ -1201,7 +1381,7 @@ impl<'a> Run<'a> {
                     .mode(0o666)
                     .open(path)
                     .map_err(|e| io_fail(&e, path))?;
-                self.journal.push(UndoOp::Created(path.into()));
+                self.note_created(path);
             }
             Some(t) => {
                 let tm = fs::metadata(t).map_err(|e| io_fail(&e, t))?;
@@ -1233,7 +1413,12 @@ impl<'a> Run<'a> {
         for p in &paths {
             let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { continue };
             // Los que empiezan con punto ya están ocultos y no se pueden mostrar sin renombrar.
-            if name.as_bytes().first() == Some(&b'.') || name.as_bytes().contains(&b'\n') {
+            if name.as_bytes().contains(&b'\n') {
+                // `.hidden` es una lista por líneas: ese nombre no se puede anotar.
+                self.failed.push((p.clone(), FsError::InvalidName(name.to_string_lossy().into_owned())));
+                continue;
+            }
+            if name.as_bytes().first() == Some(&b'.') {
                 continue;
             }
             by_dir.entry(dir.to_path_buf()).or_default().push(name.to_os_string());
@@ -1267,18 +1452,11 @@ impl<'a> Run<'a> {
             } else {
                 let mut data = lines.join(&b'\n');
                 data.push(b'\n');
-                let tmp = self.temp(&file);
+                let (tmp, mut out) = self.create_temp(&file, 0o644)?;
                 let mut guard = TmpFile(Some(tmp.clone()));
-                let mut out = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o644)
-                    .custom_flags(libc::O_NOFOLLOW)
-                    .open(&tmp)
-                    .map_err(|e| io_fail(&e, &file))?;
                 out.write_all(&data).map_err(|e| io_fail(&e, &file))?;
+                self.finalize_file(&tmp, &out, &file, Place::Replace)?;
                 drop(out);
-                fs::rename(&tmp, &file).map_err(|e| io_fail(&e, &file))?;
                 guard.0 = None;
             }
             for _ in &names {
@@ -1340,13 +1518,12 @@ impl<'a> Run<'a> {
     fn write_data(&mut self, bytes: &[u8], name: &str, dest: &Path) -> R {
         names::valid_name(OsStr::new(name)).map_err(|e| Fail::Err(dest.join(name), e))?;
         Self::dest_dir(dest)?;
+        clean_stale(dest);
         self.set_totals(1, Some(bytes.len() as u64));
         let Some((dst, place)) = self.resolve(Path::new(name), None, dest.join(name), Mode::Create)? else {
             return Ok(());
         };
-        let tmp = self.temp(&dst);
-        let mut f =
-            OpenOptions::new().write(true).create_new(true).mode(0o666).open(&tmp).map_err(|e| io_fail(&e, &dst))?;
+        let (tmp, mut f) = self.create_temp(&dst, 0o666)?;
         let mut guard = TmpFile(Some(tmp.clone()));
         for chunk in bytes.chunks(CHUNK) {
             self.check()?;
@@ -1355,11 +1532,11 @@ impl<'a> Run<'a> {
         }
         // Lo pegado suele ser el único ejemplar (una imagen del portapapeles).
         f.sync_all().map_err(|e| io_fail(&e, &dst))?;
+        self.finalize_file(&tmp, &f, &dst, place)?;
         drop(f);
-        self.finalize(&tmp, &dst, place)?;
         guard.disarm();
         if place == Place::New {
-            self.journal.push(UndoOp::Created(dst.clone()));
+            self.note_created(&dst);
         }
         self.created.push(dst);
         self.add_item();
@@ -1391,10 +1568,135 @@ fn times_of(m: &Metadata) -> FileTimes {
     t
 }
 
-/// Permisos y fechas de `sm` a una carpeta ya llena.
-fn apply_meta(dst: &Path, sm: &Metadata) -> io::Result<()> {
-    File::open(dst)?.set_times(times_of(sm))?;
-    fs::set_permissions(dst, Permissions::from_mode(sm.mode() & 0o1777))
+/// Permisos, atributos extendidos (con la ACL) y fechas de `sm` a una carpeta ya llena.
+fn apply_meta(src: &Path, dst: &Path, sm: &Metadata) -> io::Result<()> {
+    let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let d = OpenOptions::new().read(true).custom_flags(flags).open(dst)?;
+    let mode = keep_mode(sm, &d);
+    d.set_permissions(Permissions::from_mode(mode))?;
+    if let Ok(s) = OpenOptions::new().read(true).custom_flags(flags | libc::O_NONBLOCK).open(src)
+        && copy_xattrs(&s, &d)
+    {
+        log::warn!("ops: no se pudo copiar la ACL de {}; la copia queda solo para el dueño", src.display());
+        d.set_permissions(Permissions::from_mode(mode & !0o077))?;
+    }
+    d.set_times(times_of(sm))
+}
+
+/// Los permisos de `sm` para la copia. setgid solo si la copia quedó con el mismo grupo (y setuid
+/// con el mismo dueño): con otro, ese bit daría los privilegios de alguien distinto.
+fn keep_mode(sm: &Metadata, out: &File) -> u32 {
+    let mut mode = sm.mode() & 0o1777;
+    if let Ok(om) = out.metadata() {
+        if sm.mode() & 0o2000 != 0 && om.gid() == sm.gid() {
+            mode |= 0o2000;
+        }
+        if sm.mode() & 0o4000 != 0 && om.uid() == sm.uid() {
+            mode |= 0o4000;
+        }
+    }
+    mode
+}
+
+/// Copia los atributos extendidos de `from` a `to` por descriptor, ACL incluida
+/// (`system.posix_acl_access`, `system.posix_acl_default`). Los que no se pueden poner
+/// (`security.*` sin privilegios, un destino que no los admite) se saltan. Devuelve `true` si el
+/// original tenía ACL de acceso y no se pudo copiar: entonces hay que cerrar la copia.
+fn copy_xattrs(from: &File, to: &File) -> bool {
+    let (fd, td) = (from.as_raw_fd(), to.as_raw_fd());
+    let Some(list) = xattr_buf(|b, n| {
+        // SAFETY: `b` apunta a un búfer propio de `n` bytes (o es nulo con n = 0).
+        unsafe { libc::flistxattr(fd, b.cast(), n) }
+    }) else {
+        return false;
+    };
+    let mut acl_lost = false;
+    for name in list.split(|&c| c == 0).filter(|n| !n.is_empty()) {
+        let Ok(cname) = CString::new(name) else { continue };
+        let acl = name == b"system.posix_acl_access";
+        let Some(val) = xattr_buf(|b, n| {
+            // SAFETY: nombre C válido y búfer propio de `n` bytes.
+            unsafe { libc::fgetxattr(fd, cname.as_ptr(), b.cast(), n) }
+        }) else {
+            acl_lost |= acl;
+            continue;
+        };
+        // SAFETY: nombre C válido y `val` un búfer propio de `val.len()` bytes.
+        let r = unsafe { libc::fsetxattr(td, cname.as_ptr(), val.as_ptr().cast(), val.len(), 0) };
+        if r != 0 {
+            acl_lost |= acl;
+        }
+    }
+    acl_lost
+}
+
+/// Llama a `f` primero para saber el tamaño y después con un búfer de ese tamaño (reintenta si
+/// creció entre medias). `None` si falla o no hay nada.
+fn xattr_buf(f: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
+    for _ in 0..4 {
+        let n = f(std::ptr::null_mut(), 0);
+        if n <= 0 {
+            return None;
+        }
+        let mut b = vec![0u8; n as usize];
+        let m = f(b.as_mut_ptr(), b.len());
+        if m >= 0 {
+            b.truncate(m as usize);
+            return Some(b);
+        }
+        if io::Error::last_os_error().raw_os_error() != Some(libc::ERANGE) {
+            return None;
+        }
+    }
+    None
+}
+
+/// Borra en `dir` los temporales de copia de nido que quedaron huérfanos (nido murió a mitad de
+/// una copia): solo nombres con forma de temporal ([`names::is_temp_name`]), archivos regulares
+/// del usuario con un solo enlace, sin tocar desde hace [`STALE`] y que ningún proceso tenga
+/// abiertos. Lo apartado (`.nido-aside`) y las carpetas nunca se tocan.
+pub(crate) fn clean_stale(dir: &Path) {
+    let Ok(pin) = pin_dir(dir) else { return };
+    let Ok(rd) = fs::read_dir(&pin.root) else { return };
+    // SAFETY: geteuid no tiene precondiciones.
+    let uid = unsafe { libc::geteuid() };
+    let now = std::time::SystemTime::now();
+    let mut open: Option<HashSet<(u64, u64)>> = None;
+    for e in rd.flatten() {
+        if !names::is_temp_name(&e.file_name()) {
+            continue;
+        }
+        let p = pin.root.join(e.file_name());
+        let Ok(m) = fs::symlink_metadata(&p) else { continue };
+        let old = m.modified().ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|d| d >= STALE);
+        if !m.is_file() || m.uid() != uid || m.nlink() != 1 || !old {
+            continue;
+        }
+        if open.get_or_insert_with(open_files).contains(&(m.dev(), m.ino())) {
+            continue;
+        }
+        if fs::remove_file(&p).is_ok() {
+            log::info!("ops: borrado un temporal huérfano: {}", dir.join(e.file_name()).display());
+        }
+    }
+}
+
+/// Los archivos (dispositivo, inodo) que tiene abiertos algún proceso que se puede mirar.
+fn open_files() -> HashSet<(u64, u64)> {
+    let mut out = HashSet::new();
+    let Ok(procs) = fs::read_dir("/proc") else { return out };
+    for p in procs.flatten() {
+        if !p.file_name().as_bytes().iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let Ok(fds) = fs::read_dir(p.path().join("fd")) else { continue };
+        for fd in fds.flatten() {
+            if let Ok(m) = fs::metadata(fd.path()) {
+                out.insert((m.dev(), m.ino()));
+            }
+        }
+    }
+    out
 }
 
 fn cpath(p: &Path) -> io::Result<CString> {
@@ -1458,6 +1760,20 @@ pub(crate) fn open_regular(p: &Path) -> io::Result<File> {
     Ok(f)
 }
 
+/// Escribe `data` dejando como hueco (avanzando sin escribir) cada bloque de 4 KiB que sea todo
+/// ceros.
+fn write_sparse(out: &mut File, data: &[u8]) -> io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+    for block in data.chunks(4096) {
+        if block.iter().all(|&b| b == 0) {
+            out.seek(SeekFrom::Current(block.len() as i64))?;
+        } else {
+            out.write_all(block)?;
+        }
+    }
+    Ok(())
+}
+
 fn copy_range(input: &File, output: &File, len: usize) -> io::Result<usize> {
     // SAFETY: los dos descriptores están abiertos mientras dure la llamada; offsets nulos =
     // usar y avanzar la posición de cada archivo.
@@ -1487,6 +1803,12 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
         }
         _ => Err(e),
     }
+}
+
+/// Ni carpeta, ni archivo regular, ni enlace: FIFO, socket o dispositivo.
+fn is_special(m: &Metadata) -> bool {
+    let t = m.file_type();
+    !(t.is_dir() || t.is_file() || t.is_symlink())
 }
 
 /// Una `Entry` para el diálogo de conflicto.
@@ -1534,10 +1856,10 @@ mod tests {
     #[test]
     fn primer_nivel_del_diario() {
         let ops = vec![
-            UndoOp::Created("/d/a".into()),
-            UndoOp::Created("/d/a/x".into()),
-            UndoOp::Created("/d/a/y".into()),
-            UndoOp::Moved { from: "/o/b".into(), to: "/d/b".into() },
+            UndoOp::Created("/d/a".into(), None),
+            UndoOp::Created("/d/a/x".into(), None),
+            UndoOp::Created("/d/a/y".into(), None),
+            UndoOp::Moved { from: "/o/b".into(), to: "/d/b".into(), id: None },
             UndoOp::RemovedDir { path: "/o".into(), mode: 0o755 },
         ];
         assert_eq!(top_level(&ops), [Path::new("/d/a"), Path::new("/d/b")]);
