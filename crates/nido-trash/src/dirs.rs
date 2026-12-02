@@ -1,5 +1,6 @@
 //! Dónde están las papeleras: la del home, las de cada partición y su estructura interna.
 
+use crate::fsops::{DirFd, is_link_in_path};
 use crate::info::{decode_bytes, encode_bytes};
 use nido_core::FsError;
 use nido_core::i18n::{fill, tr};
@@ -50,7 +51,9 @@ impl TrashConfig {
 
     /// Todas las papeleras que existen ahora: la del home (siempre) y las de las particiones.
     pub fn known_dirs(&self) -> Vec<TrashDir> {
-        let mut v = vec![self.home_dir()];
+        // Una papelera con `files/` o `info/` que no sean carpetas reales propias se ignora:
+        // vaciarla o listarla seguiría el enlace hasta donde apunte.
+        let mut v: Vec<TrashDir> = Some(self.home_dir()).into_iter().filter(|td| td.is_sound(self.uid)).collect();
         let home_dev = fs::metadata(&self.home_trash).map(|m| m.dev()).ok();
         for top in self.volumes() {
             let Ok(m) = fs::metadata(&top) else { continue };
@@ -58,7 +61,7 @@ impl TrashConfig {
                 continue; // en ese dispositivo se usa la del home
             }
             for td in existing_topdir_trashes(&top, self.uid) {
-                if !v.iter().any(|x| x.root == td.root) {
+                if td.is_sound(self.uid) && !v.iter().any(|x| x.root == td.root) {
                     v.push(td);
                 }
             }
@@ -130,12 +133,63 @@ impl TrashDir {
         self.root.join("directorysizes")
     }
 
-    /// Crea `files/` e `info/` con permisos 0700.
+    /// Crea `files/` e `info/` con permisos 0700. Falla si la raíz, `files/` o `info/` no
+    /// quedan como carpetas reales (no enlaces) del usuario.
     pub fn ensure(&self) -> io::Result<()> {
+        let uid = current_uid();
         for d in [self.root.clone(), self.files(), self.info()] {
             mkdir_private(&d)?;
+            if !owned_real_dir(&d, uid) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    fill(
+                        tr("{path}: not a folder of your own (a link or another user's)"),
+                        &[("path", &d.display().to_string())],
+                    ),
+                ));
+            }
         }
         Ok(())
+    }
+
+    /// Abre `files/` o `info/` (`sub`) sin seguir enlaces en la raíz ni en `sub`, y exige que
+    /// ambas sean del usuario. Lo que se borre por [`DirFd::path`] queda dentro de verdad.
+    pub fn open_sub(&self, sub: &str, uid: u32) -> io::Result<DirFd> {
+        let not_own = |p: &Path| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                fill(
+                    tr("{path}: not a folder of your own (a link or another user's)"),
+                    &[("path", &p.display().to_string())],
+                ),
+            )
+        };
+        let (Some(parent), Some(name)) = (self.root.parent(), self.root.file_name()) else {
+            return Err(not_own(&self.root));
+        };
+        let root = DirFd::open(parent)?
+            .child(name, false)
+            .map_err(|e| if is_link_in_path(&e) { not_own(&self.root) } else { e })?;
+        if root.uid()? != uid {
+            return Err(not_own(&self.root));
+        }
+        let path = self.root.join(sub);
+        let d = root
+            .child(std::ffi::OsStr::new(sub), false)
+            .map_err(|e| if is_link_in_path(&e) { not_own(&path) } else { e })?;
+        if d.uid()? != uid {
+            return Err(not_own(&path));
+        }
+        Ok(d)
+    }
+
+    /// La papelera es utilizable: la raíz, `files/` e `info/` son carpetas reales (lstat, no
+    /// enlaces) del usuario, o todavía no existen.
+    pub fn is_sound(&self, uid: u32) -> bool {
+        [self.root.clone(), self.files(), self.info()].iter().all(|d| match fs::symlink_metadata(d) {
+            Ok(m) => m.file_type().is_dir() && m.uid() == uid,
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        })
     }
 
     /// Ruta del `.trashinfo` de una entrada de `files/`.
@@ -163,7 +217,9 @@ impl TrashDir {
         let forbidden = p.file_name().is_none()
             || self.topdir.as_deref() == Some(p.as_path())
             || home.as_deref() == Some(p.as_path())
-            || self.root.starts_with(&p);
+            || self.root.starts_with(&p)
+            // Ni dentro de la propia papelera: pisaría `info/` o `files/` de otra entrada.
+            || p.starts_with(&self.root);
         (!forbidden).then_some(p)
     }
 
@@ -389,6 +445,9 @@ mod tests {
         assert_eq!(casa.resolve_original(Path::new("/home/u/.local")), None);
         assert_eq!(disco.resolve_original(Path::new("/media/usb")), None);
         assert_eq!(disco.resolve_original(Path::new("")), None);
+        // Nada dentro de la propia papelera.
+        assert_eq!(disco.resolve_original(Path::new(".Trash-1000/info/a.trashinfo")), None);
+        assert_eq!(casa.resolve_original(Path::new("/home/u/.local/share/Trash/files/x")), None);
     }
 
     use super::*;

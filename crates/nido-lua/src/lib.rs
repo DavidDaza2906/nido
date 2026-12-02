@@ -89,8 +89,27 @@ const RESERVED: &str = "nido";
 /// Tope de la caché de columnas; al llenarse se vacía entera (es barata de rehacer).
 const COLUMN_CACHE_MAX: usize = 100_000;
 
+/// Tope de bytes de un valor de columna: lo que pase se recorta (en frontera de carácter).
+pub const COLUMN_VALUE_MAX_BYTES: usize = 64 << 10;
+
+/// Tope de bytes de toda la caché de columnas (los `String` viven en Rust, fuera del heap
+/// Lua); al superarlo se vacía entera.
+const COLUMN_CACHE_MAX_BYTES: usize = 32 << 20;
+
 /// Previews pendientes que se recuerdan por plugin.
 const MAX_PENDING_PREVIEWS: usize = 64;
+
+/// Recorta un valor de columna a [`COLUMN_VALUE_MAX_BYTES`] sin partir un carácter.
+fn truncate_value(mut s: String) -> String {
+    if s.len() > COLUMN_VALUE_MAX_BYTES {
+        let mut end = COLUMN_VALUE_MAX_BYTES;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
+}
 
 /// Un plugin de la carpeta: cargado, desactivado por configuración o rechazado.
 struct Slot {
@@ -115,6 +134,8 @@ pub struct Host {
     /// los valores por defecto y se actualiza en [`Host::emit`] cuando cambia `state.config`.
     config: Config,
     column_cache: HashMap<CacheKey, Option<String>>,
+    /// Bytes de texto guardados en `column_cache`.
+    column_cache_bytes: usize,
     /// `nido.cmd.run` de plugins ya recargados: su `SpawnDone` es nuestro aunque nadie lo espere.
     orphans: HashSet<ReplyId>,
 }
@@ -141,6 +162,7 @@ impl Host {
             slots: vec![],
             config: Config::default(),
             column_cache: HashMap::new(),
+            column_cache_bytes: 0,
             orphans: HashSet::new(),
         };
         registry.replace(clipboard_action());
@@ -212,6 +234,7 @@ impl Host {
         let prefix = format!("plugin:{}.", id.0);
         registry.remove_prefix(&prefix);
         self.column_cache.retain(|(c, _, _), _| !c.0.starts_with(&prefix));
+        self.column_cache_bytes = self.column_cache.values().map(|v| v.as_ref().map_or(0, String::len)).sum();
         let pos = self.slots.iter().position(|s| &s.id == id);
         if let Some(rt) = pos.and_then(|i| self.slots[i].rt.take()) {
             self.orphans.extend(lock(&rt.data).spawns.keys().copied());
@@ -319,10 +342,16 @@ impl Host {
             let v: Value = f.call(entry_table(lua, e)?)?;
             Ok(convert::column_text(&v))
         })?;
-        if self.column_cache.len() >= COLUMN_CACHE_MAX {
+        let v = v.map(truncate_value);
+        let len = v.as_ref().map_or(0, String::len);
+        if self.column_cache.len() >= COLUMN_CACHE_MAX || self.column_cache_bytes + len > COLUMN_CACHE_MAX_BYTES {
             self.column_cache.clear();
+            self.column_cache_bytes = 0;
         }
-        self.column_cache.insert(key, v.clone());
+        self.column_cache_bytes += len;
+        if let Some(old) = self.column_cache.insert(key, v.clone()) {
+            self.column_cache_bytes -= old.map_or(0, |o| o.len());
+        }
         v
     }
 

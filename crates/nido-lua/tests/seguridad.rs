@@ -649,3 +649,47 @@ fn busqueda_literal_cuadratica_se_corta() {
         assert!(dt < Duration::from_millis(400), "{dt:?}");
     }
 }
+
+/// Crea un FIFO con `mkfifo` (sin escritor: abrirlo bloqueante colgaría).
+fn fifo(path: &std::path::Path) {
+    let ok = std::process::Command::new("mkfifo").arg(path).status().unwrap().success();
+    assert!(ok, "mkfifo");
+}
+
+#[test]
+fn require_e_init_de_un_fifo_no_cuelgan() {
+    let tmp = Tmp::new("require-fifo");
+    let dir = plugin(
+        tmp.path(),
+        "p",
+        r#"local ok, e = pcall(require, "tubo")
+           nido.notify(tostring(ok) .. " " .. tostring(e))"#,
+    );
+    fifo(&dir.join("tubo.lua"));
+    let q = tmp.path().join("q");
+    std::fs::create_dir_all(&q).unwrap();
+    fifo(&q.join("init.lua"));
+    let t = Instant::now();
+    let h = load(tmp.path(), 200);
+    assert!(t.elapsed() < Duration::from_secs(5));
+    let got = h.notices().remove(0).1;
+    assert!(got.starts_with("false"), "{got}");
+    assert!(got.contains("not a regular file"), "{got}");
+}
+
+#[test]
+fn caché_de_columnas_recorta_valores_grandes() {
+    let tmp = Tmp::new("columna-grande");
+    plugin(
+        tmp.path(),
+        "g",
+        r#"nido.column.register { id = "c", title = "C", value = function() return string.rep("x", 200000) end }"#,
+    );
+    let mut h = load(tmp.path(), 2000);
+    let col = nido_core::ids::ColumnId("plugin:g.c".into());
+    for i in 0..600 {
+        let f = tmp.path().join(format!("f{i}"));
+        let v = h.host.column_value(&col, &entry(i, &f, None)).unwrap();
+        assert_eq!(v.len(), nido_lua::COLUMN_VALUE_MAX_BYTES);
+    }
+}

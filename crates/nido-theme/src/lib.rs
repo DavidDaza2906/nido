@@ -421,10 +421,40 @@ impl Theme {
         avisos
     }
 
-    /// Parsea, corrige el contraste y devuelve el tema junto a lo que se corrigió.
+    /// Devuelve al valor por defecto las métricas y tamaños de fuente no finitos (`nan`, `inf`)
+    /// o negativos (los tamaños de fuente tampoco pueden ser 0): romperían el layout.
+    pub fn sanitize_metrics(&mut self) -> Vec<String> {
+        let mut avisos = Vec::new();
+        let mut fijar = |nombre: String, v: &mut f32, def: f32, min_excl: bool| {
+            let malo = !v.is_finite() || *v < 0.0 || (min_excl && *v == 0.0);
+            if malo {
+                avisos.push(format!("{nombre}: invalid value {v}, using the default {def}"));
+                *v = def;
+            }
+        };
+        let (m, dm) = (&mut self.metrics, &DEF.metrics);
+        fijar("metrics.radius".into(), &mut m.radius, dm.radius, false);
+        fijar("metrics.radius_small".into(), &mut m.radius_small, dm.radius_small, false);
+        fijar("metrics.padding".into(), &mut m.padding, dm.padding, false);
+        fijar("metrics.gap".into(), &mut m.gap, dm.gap, false);
+        fijar("metrics.row_height".into(), &mut m.row_height, dm.row_height, false);
+        fijar("metrics.sidebar_row_height".into(), &mut m.sidebar_row_height, dm.sidebar_row_height, false);
+        for (i, (v, d)) in m.grid_icon.iter_mut().zip(dm.grid_icon).enumerate() {
+            fijar(format!("metrics.grid_icon[{i}]"), v, d, false);
+        }
+        fijar("metrics.list_icon".into(), &mut m.list_icon, dm.list_icon, false);
+        fijar("metrics.border_width".into(), &mut m.border_width, dm.border_width, false);
+        fijar("font.size".into(), &mut self.font.size, DEF.font.size, true);
+        fijar("font.size_small".into(), &mut self.font.size_small, DEF.font.size_small, true);
+        avisos
+    }
+
+    /// Parsea, sanea las métricas, corrige el contraste y devuelve el tema junto a lo que se
+    /// corrigió.
     pub fn from_toml_fixed(s: &str) -> Result<(Theme, Vec<String>), ThemeError> {
         let mut t = Theme::from_toml(s)?;
-        let avisos = t.ensure_contrast();
+        let mut avisos = t.sanitize_metrics();
+        avisos.extend(t.ensure_contrast());
         Ok((t, avisos))
     }
 
@@ -447,6 +477,15 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metricas_no_finitas_vuelven_al_defecto() {
+        let (t, avisos) = Theme::from_toml_fixed("[metrics]\npadding = nan\ngap = -inf\n[font]\nsize = inf\n").unwrap();
+        assert_eq!(t.metrics.padding, Theme::default().metrics.padding);
+        assert_eq!(t.metrics.gap, Theme::default().metrics.gap);
+        assert_eq!(t.font.size, Theme::default().font.size);
+        assert_eq!(avisos.iter().filter(|a| a.contains("invalid value")).count(), 3, "{avisos:?}");
+    }
 
     #[test]
     fn colores() {

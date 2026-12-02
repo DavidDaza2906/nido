@@ -168,7 +168,8 @@ impl Runtime {
             return rt;
         }
         let init = dir.join("init.lua");
-        let src = match std::fs::read(&init) {
+        // `init.lua` puede ser un enlace (dotfiles): sin O_NOFOLLOW, pero sí archivo regular.
+        let src = match crate::sandbox::read_lua_source(&init, false) {
             Ok(s) => s,
             Err(e) => {
                 rt.fail(fill(

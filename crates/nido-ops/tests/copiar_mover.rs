@@ -370,3 +370,48 @@ fn medir_rendimiento() {
     h.ok(JobSpec::Copy { sources: vec![disk.join("otro/arbol")], dest: shm.path().into() });
     eprintln!("copiar 2000 archivos chicos disco → tmpfs: {:?}", t.elapsed());
 }
+
+/// Mover entre discos reemplazando algo de otro tipo cuando el origen no se puede borrar
+/// entero (una subcarpeta 0500): la copia en el destino no se borra, nada queda sin ejemplar y
+/// lo reemplazado queda a la vista, no escondido en un `.nido-part`.
+#[test]
+fn mover_entre_fs_con_origen_que_no_se_borra_entero() {
+    let Some((disk, shm)) = two_fs("mover-medias") else { return };
+    let src = shm.join("carpeta");
+    write(&src.join("a.txt"), b"a");
+    write(&src.join("b.txt"), b"b");
+    write(&src.join("bloqueada/secreto"), b"s");
+    fs::set_permissions(src.join("bloqueada"), fs::Permissions::from_mode(0o500)).unwrap();
+    if fs::File::create(src.join("bloqueada/prueba")).is_ok() {
+        // Con permisos de administrador el 0500 no impide nada: no hay escenario.
+        eprintln!("aviso: la carpeta 0500 se puede escribir (¿root?); se salta");
+        fs::set_permissions(src.join("bloqueada"), fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+    // En el destino, con el mismo nombre, un archivo (otro tipo): Reemplazar lo aparta.
+    write(&disk.join("carpeta"), b"viejo");
+
+    let mut h = H::new();
+    let job = h.send(JobSpec::Move { sources: vec![src.clone()], dest: disk.path().into() });
+    let r = h.wait_with(job, &mut |_| (nido_core::command::ConflictAnswer::Replace, false));
+    fs::set_permissions(src.join("bloqueada"), fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!matches!(r, JobResult::Done { .. }), "no salió entero: {r:?}");
+
+    // Cada archivo del origen sigue en algún lado con su contenido.
+    for (rel, bytes) in [("a.txt", b"a"), ("b.txt", b"b"), ("bloqueada/secreto", b"s")] {
+        let en_origen = fs::read(src.join(rel)).ok();
+        let en_destino = fs::read(disk.join("carpeta").join(rel)).ok();
+        assert!(
+            en_origen.as_deref() == Some(bytes) || en_destino.as_deref() == Some(bytes),
+            "{rel} se perdió (origen {en_origen:?}, destino {en_destino:?})"
+        );
+    }
+    // Lo reemplazado no se pierde ni queda escondido.
+    assert!(leftovers(disk.path()).is_empty(), "restos: {:?}", leftovers(disk.path()));
+    let viejo = fs::read_dir(disk.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name() != "carpeta")
+        .find_map(|e| fs::read(e.path()).ok());
+    assert_eq!(viejo.as_deref(), Some(&b"viejo"[..]), "el archivo reemplazado sigue a la vista");
+}

@@ -370,10 +370,40 @@ fn find_module(dir: &Path, name: &str) -> Result<(Vec<u8>, String), String> {
         if !real.starts_with(&root) {
             return Err(fill(tr("require: {name} is outside the plugin folder"), &[("name", name)]));
         }
-        let src = std::fs::read(&real).map_err(|e| format!("require {name}: {e}"))?;
+        let src = read_lua_source(&real, true).map_err(|e| format!("require {name}: {e}"))?;
         return Ok((src, format!("@{}", cand.display())));
     }
     Err(fill(tr("module not found: {name} (only .lua files inside the plugin folder)"), &[("name", name)]))
+}
+
+/// Tope de tamaño de un archivo Lua (`init.lua` o un módulo de `require`).
+const LUA_SOURCE_MAX: u64 = 4 << 20;
+
+/// Lee un archivo Lua sin colgar el hilo: abre con `O_NONBLOCK` (un FIFO sin escritor no duerme
+/// en `open`), comprueba con `fstat` sobre el mismo descriptor que es un archivo regular (sin
+/// carrera con la ruta), pone un tope de tamaño y lee de ese descriptor. Con `nofollow` la ruta
+/// final no puede ser un enlace (para rutas ya resueltas con `canonicalize`).
+pub(crate) fn read_lua_source(path: &Path, nofollow: bool) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut flags = libc::O_NONBLOCK;
+    if nofollow {
+        flags |= libc::O_NOFOLLOW;
+    }
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tr("not a regular file")));
+    }
+    if m.len() > LUA_SOURCE_MAX {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tr("file too large")));
+    }
+    let mut out = Vec::new();
+    f.take(LUA_SOURCE_MAX + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > LUA_SOURCE_MAX {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tr("file too large")));
+    }
+    Ok(out)
 }
 
 /// Si se puede abrir `path` para leer sin colgar el hilo: abrir un FIFO sin escritor, leer un

@@ -987,6 +987,7 @@ dependencies = [
 name = "nido-lua"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "mlua",
  "nido-core",

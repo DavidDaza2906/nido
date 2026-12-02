@@ -165,9 +165,13 @@ if [[ "$modo" == deshacer ]]; then
   else
     rm -f "$datos/applications/mimeinfo.cache" "$datos/applications/intent.cache"
   fi
-  # quita carpetas vacías que creó la instalación (rmdir nunca borra carpetas con algo dentro)
+  # quita carpetas vacías que creó la instalación (rmdir nunca borra carpetas con algo dentro);
+  # sube por los padres vacíos, pero nunca llega a $HOME ni sale de él
   for d in "$(dirname "$portal_destino")" "$(dirname "$portals_conf")" "$datos/dbus-1/services" "$datos/applications" "$HOME/.local/bin"; do
-    rmdir -p "$d" 2>/dev/null || true
+    while [ -n "$d" ] && [ "$d" != "$HOME" ] && [ "$d" != "/" ] && [ "${d#"$HOME"/}" != "$d" ]; do
+      rmdir "$d" 2>/dev/null || break
+      d=$(dirname "$d")
+    done
   done
   rm -rf -- "$respaldo"
   rmdir "$estado/nido" 2>/dev/null || true
@@ -192,10 +196,10 @@ if [[ -n "$bin_dado" ]]; then
 else
   origen_bin="$raiz/target/release/nido"
   if [[ "$modo" == simulacro ]]; then
-    decir "  compilaría   cargo build --release -p nido  (en $raiz)"
+    decir "  compilaría   cargo build --release --locked -p nido  (en $raiz)"
   else
-    decir "  compilando   cargo build --release -p nido"
-    (cd "$raiz" && cargo build --release -p nido)
+    decir "  compilando   cargo build --release --locked -p nido"
+    (cd "$raiz" && cargo build --release --locked -p nido)
   fi
 fi
 if [[ "$modo" == aplicar && ! -x "$origen_bin" ]]; then

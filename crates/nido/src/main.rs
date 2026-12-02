@@ -32,7 +32,8 @@ const USO: &str = "usage: nido [FOLDER…] | --pick open|save|dir | --portal | s
 fn main() {
     let started = Instant::now();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `args_os`: una carpeta con un nombre no UTF-8 es válida; `env::args` entraría en pánico.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match cli(args, started) {
         Ok(code) => std::process::exit(code),
         Err(e) => {
@@ -42,7 +43,9 @@ fn main() {
     }
 }
 
-fn cli(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
+fn cli(raw: Vec<std::ffi::OsString>, started: Instant) -> anyhow::Result<i32> {
+    // Las opciones se comparan como texto; las rutas sueltas se toman de `raw`, sin pérdida.
+    let args: Vec<String> = raw.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     // El idioma de los mensajes de la línea de órdenes y del botón de `--pick`; la ventana lo
     // vuelve a aplicar al cargar y al recargar la configuración.
     set_language(&nido_config::load(&nido_config::config_dir()).0.config.general.language);
@@ -88,7 +91,7 @@ fn cli(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
         Some("shot") => {
             shot(shot_options(&args[1..])?)?;
         }
-        _ => return window(args, started),
+        _ => return window(args, &raw, started),
     }
     Ok(0)
 }
@@ -148,7 +151,7 @@ fn shot_options(args: &[String]) -> anyhow::Result<ShotOptions> {
 }
 
 /// `nido [CARPETA…]`, `--pick`, `--portal`.
-fn window(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
+fn window(args: Vec<String>, raw: &[std::ffi::OsString], started: Instant) -> anyhow::Result<i32> {
     let mut locs = vec![];
     let mut pick: Option<Pick> = None;
     let mut print0 = false;
@@ -203,7 +206,7 @@ fn window(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
             "--portal" => portal = true,
             "--salir-tras" => quit_after = Some(value(&args, &mut i, "--salir-tras")?.parse::<u64>()?),
             a if a.starts_with('-') => anyhow::bail!("{}\n{}", fill(tr("unknown option: {a}"), &[("a", a)]), tr(USO)),
-            a => locs.push(location(a)),
+            _ => locs.push(location(&raw[i])),
         }
         i += 1;
     }
@@ -220,15 +223,15 @@ fn window(args: Vec<String>, started: Instant) -> anyhow::Result<i32> {
 
 /// Una carpeta de la línea de comandos (relativa al directorio actual). Un archivo abre su
 /// carpeta.
-fn location(a: &str) -> Location {
-    if a == "trash:" || a == "trash:///" {
+fn location(raw: &std::ffi::OsStr) -> Location {
+    let a = raw.to_str();
+    if a == Some("trash:") || a == Some("trash:///") {
         return Location::Trash;
     }
     // `file:///tmp/a%20b` (lo que pasa un `.desktop` con `%U`) → `/tmp/a b`.
-    let p = if a.starts_with("file://") {
-        nido_portal::uri::uri_to_path(a).unwrap_or_else(|| PathBuf::from(a))
-    } else {
-        PathBuf::from(a)
+    let p = match a {
+        Some(a) if a.starts_with("file://") => nido_portal::uri::uri_to_path(a).unwrap_or_else(|| PathBuf::from(a)),
+        _ => PathBuf::from(raw),
     };
     let p = if p.is_absolute() { p } else { std::env::current_dir().map(|d| d.join(&p)).unwrap_or(p) };
     let p = std::fs::canonicalize(&p).unwrap_or(p);

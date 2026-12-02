@@ -123,3 +123,66 @@ pub fn merge_dirs(src: &Path, dst: &Path, left: &mut Vec<PathBuf>) -> io::Result
     let _ = fs::remove_dir(src);
     Ok(())
 }
+
+/// Una carpeta abierta por descriptor (`O_PATH`). Las operaciones con [`DirFd::path`] pasan por
+/// `/proc/self/fd/N`, que apunta a la carpeta abierta: aunque después cambien los componentes
+/// de su ruta por enlaces, lo que se toca queda dentro de ella.
+pub struct DirFd(fs::File);
+
+impl DirFd {
+    /// Ruta estable a la carpeta abierta.
+    pub fn path(&self) -> PathBuf {
+        use std::os::unix::io::AsRawFd;
+        PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
+    }
+
+    /// Abre `p` siguiendo los enlaces de su ruta (para la base, que es de confianza).
+    pub fn open(p: &Path) -> io::Result<DirFd> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let f = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC)
+            .open(p)?;
+        Ok(DirFd(f))
+    }
+
+    /// Abre la subcarpeta `name` sin seguir enlaces (un enlace da `ENOTDIR`/`ELOOP`). Con
+    /// `create`, la crea antes si falta.
+    pub fn child(&self, name: &std::ffi::OsStr, create: bool) -> io::Result<DirFd> {
+        use std::os::unix::io::{AsRawFd, FromRawFd};
+        let c = CString::new(name.as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        if create {
+            // SAFETY: descriptor válido y cadena C terminada en cero que vive durante la llamada.
+            let r = unsafe { libc::mkdirat(self.0.as_raw_fd(), c.as_ptr(), 0o777) };
+            if r != 0 {
+                let e = io::Error::last_os_error();
+                if e.raw_os_error() != Some(libc::EEXIST) {
+                    return Err(e);
+                }
+            }
+        }
+        // SAFETY: ídem; el descriptor devuelto pasa a ser de un `File` que lo cierra.
+        let fd = unsafe {
+            libc::openat(
+                self.0.as_raw_fd(),
+                c.as_ptr(),
+                libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fd` es un descriptor recién abierto y de nadie más.
+        Ok(DirFd(unsafe { fs::File::from_raw_fd(fd) }))
+    }
+
+    pub fn uid(&self) -> io::Result<u32> {
+        use std::os::unix::fs::MetadataExt;
+        Ok(self.0.metadata()?.uid())
+    }
+}
+
+/// El enlace (o lo que no es carpeta) en el camino: `ELOOP` o `ENOTDIR` al abrir sin seguir.
+pub fn is_link_in_path(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::ELOOP) | Some(libc::ENOTDIR))
+}

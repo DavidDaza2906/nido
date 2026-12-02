@@ -676,3 +676,57 @@ fn reemplazar_no_borra_una_carpeta() {
     assert_eq!(fs::read_to_string(p.join("ajeno.txt")).unwrap(), "no tocar");
     assert_eq!(fs::read_to_string(f.work.join("h (2)")).unwrap(), "viejo");
 }
+
+/// Una papelera cuyo `files/` o `info/` es un enlace (p. ej. a la carpeta personal) se ignora:
+/// ni se lista ni se vacía, y lo apuntado queda intacto.
+#[test]
+fn files_o_info_como_enlace_no_se_vacian() {
+    for sub in ["files", "info"] {
+        let mut f = Fixture::new();
+        let victima = f.work.join("casa");
+        fs::create_dir_all(victima.join("Documentos")).unwrap();
+        fs::write(victima.join("notas.txt"), "no tocar").unwrap();
+        fs::write(victima.join("notas.txt.trashinfo"), "[Trash Info]\nPath=/home/usuario/notas.txt\n").unwrap();
+        let otro = if sub == "files" { "info" } else { "files" };
+        fs::create_dir_all(f.home.join(otro)).unwrap();
+        std::os::unix::fs::symlink(&victima, f.home.join(sub)).unwrap();
+        assert!(f.list().is_empty(), "{sub}: no debe listarse");
+        f.run(JobSpec::EmptyTrash);
+        assert_eq!(fs::read_to_string(victima.join("notas.txt")).unwrap(), "no tocar", "{sub}");
+        assert!(victima.join("Documentos").is_dir(), "{sub}");
+        assert!(victima.join("notas.txt.trashinfo").exists(), "{sub}");
+    }
+}
+
+/// Restaurar desde la papelera de un disco con un componente del camino que es un enlace
+/// (`cfg -> fuera`) falla y no escribe nada fuera del disco.
+#[test]
+fn restaurar_por_un_enlace_falla_y_no_escribe_fuera() {
+    let home_tmp = Tmp::sys("home5");
+    let Some(vol) = other_device_dir("vol5", &home_tmp.0) else {
+        eprintln!("OMITIDA: /dev/shm no es otro dispositivo en este sistema");
+        return;
+    };
+    let uid = unsafe_uid();
+    let fuera = home_tmp.path("autostart");
+    fs::create_dir_all(&fuera).unwrap();
+    std::os::unix::fs::symlink(&fuera, vol.path("cfg")).unwrap();
+    let td = vol.path(&format!(".Trash-{uid}"));
+    fs::create_dir_all(td.join("files")).unwrap();
+    fs::create_dir_all(td.join("info")).unwrap();
+    let item = td.join("files/x.desktop");
+    fs::write(&item, "[Desktop Entry]\n").unwrap();
+    fs::write(
+        td.join("info/x.desktop.trashinfo"),
+        "[Trash Info]\nPath=cfg/x.desktop\nDeletionDate=2024-01-01T00:00:00\n",
+    )
+    .unwrap();
+    let (sink, got) = EventSink::collecting();
+    let mut svc = TrashService::with_config(TrashConfig::with_roots(home_tmp.path("Trash"), vec![vol.0.clone()]));
+    let id = JobId::fresh();
+    svc.handle(Command::Job { id, spec: JobSpec::Restore { items: vec![item.clone()] }, origin: None }, &sink);
+    let ev = wait_for(&got, |e| matches!(e, Event::JobDone { .. }));
+    assert!(matches!(ev, Event::JobDone { result: JobResult::Failed(_), .. }), "{ev:?}");
+    assert!(!fuera.join("x.desktop").exists(), "no debe escribir fuera del disco");
+    assert!(item.exists(), "la entrada sigue en la papelera");
+}

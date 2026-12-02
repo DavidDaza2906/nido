@@ -713,59 +713,107 @@ impl<'a> Run<'a> {
                     let aside = self.temp(dst);
                     rename_noreplace(dst, &aside).map_err(|e| io_fail(&e, dst))?;
                     let (fails, mark) = (self.failed.len(), self.journal.len());
-                    let r = self.move_into(src, sm, dst, place);
+                    let (r, src_touched) = self.move_into(src, sm, dst, place);
                     if r.is_ok() && self.failed.len() == fails {
                         return self.clear_dst(&aside);
                     }
-                    // Falló o quedó a medias (el origen sigue entero en los dos casos): se quita
-                    // la copia incompleta y lo apartado vuelve a su nombre. Si no se puede, se
-                    // avisa dónde quedó en vez de dejarlo escondido.
+                    if src_touched {
+                        // Ya se empezó a borrar el origen: en `dst` está el único ejemplar de lo
+                        // ya borrado, así que no se toca. Lo apartado no puede volver a su nombre
+                        // (lo ocupa `dst`) y se deja a la vista con un nombre libre.
+                        self.unhide_aside(&aside, dst);
+                        return r;
+                    }
+                    // Falló antes de tocar el origen (sigue entero): se quita la copia incompleta
+                    // y lo apartado vuelve a su nombre. Si no se puede, queda a la vista con otro
+                    // nombre y se avisa dónde.
                     if fs::symlink_metadata(dst).is_ok() {
                         self.journal.truncate(mark);
                         self.shield += 1;
                         let _ = self.remove_tree(dst, false);
                         self.shield -= 1;
                     }
-                    if let Err(e) = rename_noreplace(&aside, dst) {
-                        self.failed.push((aside.clone(), FsError::from_io(&e, &aside)));
+                    if rename_noreplace(&aside, dst).is_err() {
+                        self.unhide_aside(&aside, dst);
                     }
                     return r;
                 }
-                self.move_into(src, sm, dst, place)
+                self.move_into(src, sm, dst, place).0
             }
         }
     }
 
+    /// Lo apartado (`.….nido-part`) que no pudo volver a `dst` se renombra a un nombre libre y
+    /// visible («nombre (anterior)», «nombre (anterior) (2)», …) y se avisa en `failed`.
+    fn unhide_aside(&mut self, aside: &Path, dst: &Path) {
+        let is_dir = fs::symlink_metadata(aside).is_ok_and(|m| m.is_dir());
+        let name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let cand = dst.with_file_name(fill(tr("{name} (previous)"), &[("name", &name)]));
+        let target = match fs::symlink_metadata(&cand) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(cand),
+            _ => names::free_name(&cand, is_dir),
+        };
+        let (path, err) = match target {
+            Ok(t) => match rename_noreplace(aside, &t) {
+                Ok(()) => {
+                    let msg = fill(tr("the replaced item was kept as {path}"), &[("path", &t.display().to_string())]);
+                    (t, FsError::Other(msg))
+                }
+                Err(e) => (aside.into(), FsError::from_io(&e, aside)),
+            },
+            Err(e) => (aside.into(), e),
+        };
+        self.failed.push((path, err));
+    }
+
     /// Mueve `src` a `dst` (libre, o del mismo tipo si es `Replace`): `rename`, o copiar y
-    /// borrar si es otro sistema de archivos.
-    fn move_into(&mut self, src: &Path, sm: &fs::Metadata, dst: &Path, place: Place) -> R {
+    /// borrar si es otro sistema de archivos. El `bool` dice si se empezó a borrar el origen:
+    /// desde ese momento `dst` puede tener el único ejemplar de algo y no se debe borrar.
+    fn move_into(&mut self, src: &Path, sm: &fs::Metadata, dst: &Path, place: Place) -> (R, bool) {
         let r = if place == Place::New { rename_noreplace(src, dst) } else { fs::rename(src, dst) };
         match r {
             Ok(()) => {
                 self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
                 self.add_item();
-                Ok(())
+                (Ok(()), false)
             }
             Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
                 // Otro sistema de archivos: copiar entero y después borrar el origen.
                 let mark = self.journal.len();
                 let fails = self.failed.len();
-                self.copy_entry(src, sm, dst, place)?;
+                if let Err(f) = self.copy_entry(src, sm, dst, place) {
+                    return (Err(f), false);
+                }
                 if self.failed.len() != fails {
                     // Algo no se pudo copiar: el origen queda entero y lo copiado, en el diario.
-                    return Ok(());
+                    return (Ok(()), false);
                 }
                 // Antes de borrar el único otro ejemplar, lo copiado tiene que estar en el disco
                 // (un corte de luz no puede dejar la copia vacía y el origen ya borrado).
-                sync_fs_of(dst).map_err(|e| io_fail(&e, dst))?;
-                self.journal.truncate(mark);
-                self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                if let Err(e) = sync_fs_of(dst) {
+                    return (Err(io_fail(&e, dst)), false);
+                }
+                let fails = self.failed.len();
                 self.shield += 1;
                 let r = self.remove_tree(src, false);
                 self.shield -= 1;
-                r
+                // El diario se reescribe recién ahora, con el estado final a la vista.
+                self.journal.truncate(mark);
+                if r.is_ok() && self.failed.len() == fails {
+                    self.journal.push(UndoOp::Moved { from: src.into(), to: dst.into() });
+                } else {
+                    // El origen quedó a medias: lo que falta en él solo está en `dst`. Ni
+                    // `Created` (deshacer borraría esos únicos ejemplares) ni `Moved` (el origen
+                    // no está libre): este elemento no se deshace y se avisa.
+                    let msg = fill(
+                        tr("could not remove all of the original; the full copy stays at {dst}"),
+                        &[("dst", &dst.display().to_string())],
+                    );
+                    self.failed.push((src.into(), FsError::Other(msg)));
+                }
+                (r, true)
             }
-            Err(e) => Err(io_fail(&e, src)),
+            Err(e) => (Err(io_fail(&e, src)), false),
         }
     }
 

@@ -1,7 +1,9 @@
 //! Los trabajos de papelera: enviar, restaurar, borrar y vaciar, cada uno en su hilo.
 
-use crate::dirs::{TrashConfig, TrashDir, canonical_target, dirsizes_add, dirsizes_remove, tree_size};
-use crate::fsops::{is_cross_device, is_exists, merge_dirs, remove_tree, rename_noreplace, unique_sibling};
+use crate::dirs::{TrashConfig, TrashDir, canonical_target, current_uid, dirsizes_add, dirsizes_remove, tree_size};
+use crate::fsops::{
+    DirFd, is_cross_device, is_exists, is_link_in_path, merge_dirs, remove_tree, rename_noreplace, unique_sibling,
+};
 use crate::info::{parse_info, render_info};
 use crate::scan::{entry_for_path, trash_entry};
 use nido_core::command::{ConflictAnswer, JobSpec};
@@ -380,24 +382,30 @@ impl Worker {
                 &[("path", &info_path.display().to_string()), ("orig", &info.path.display().to_string())],
             ))
         })?;
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| FsError::from_io(&e, parent))?;
-        }
+        // `dest` es la ruta para mostrar; las operaciones van por `real`, dentro de la carpeta
+        // padre abierta sin seguir enlaces (`parent` vive hasta el final).
+        let parent = open_dest_parent(&td, &dest)?;
+        let dest_name = dest.file_name().map(OsStr::to_os_string).unwrap_or_default();
+        let mut real = parent.path().join(&dest_name);
         loop {
             if self.cancelled() {
                 return Err(FsError::Cancelled);
             }
-            match rename_noreplace(item, &dest) {
+            match rename_noreplace(item, &real) {
                 Ok(()) => break,
                 Err(e) if is_exists(&e) => match self.ask(item, &dest, &td, &name)? {
                     Resolution::Skip => return Ok(None),
                     // Solo llega aquí con un destino que no es carpeta (ver `ask`): se borra ese
                     // archivo o enlace, nunca un árbol.
-                    Resolution::Replace => fs::remove_file(&dest).map_err(|e| FsError::from_io(&e, &dest))?,
-                    Resolution::NewDest(d) => dest = d,
+                    Resolution::Replace => fs::remove_file(&real).map_err(|e| FsError::from_io(&e, &dest))?,
+                    // Siempre un hermano de `dest`: misma carpeta padre ya abierta.
+                    Resolution::NewDest(d) => {
+                        real = parent.path().join(d.file_name().unwrap_or_default());
+                        dest = d;
+                    }
                     Resolution::Merge => {
                         let mut left = Vec::new();
-                        merge_dirs(item, &dest, &mut left).map_err(|e| FsError::from_io(&e, &dest))?;
+                        merge_dirs(item, &real, &mut left).map_err(|e| FsError::from_io(&e, &dest))?;
                         if let Some(first) = left.first() {
                             return Err(FsError::AlreadyExists(first.clone()));
                         }
@@ -473,29 +481,43 @@ impl Worker {
 
     fn delete_one(&mut self, item: &Path) -> Result<Option<PathBuf>, FsError> {
         let (td, name) = self.locate(item)?;
-        remove_tree(item).map_err(|e| FsError::from_io(&e, item))?;
+        // Por el descriptor de `files/` (abierto sin seguir enlaces), nunca por la ruta.
+        let files = td.open_sub("files", current_uid()).map_err(|e| FsError::from_io(&e, &td.files()))?;
+        remove_tree(&files.path().join(&name)).map_err(|e| FsError::from_io(&e, item))?;
         forget_item(&td, &name);
         Ok(None)
     }
 
     fn empty(&mut self) {
         let dirs = self.dirs.clone();
-        let mut all: Vec<(TrashDir, PathBuf)> = Vec::new();
+        let uid = current_uid();
+        // (ruta para mostrar, carpeta abierta sin seguir enlaces, nombre dentro de ella)
+        let mut all: Vec<(PathBuf, Arc<DirFd>, OsString)> = Vec::new();
         for td in &dirs {
-            for sub in [td.files(), td.info()] {
-                if let Ok(rd) = fs::read_dir(&sub) {
-                    all.extend(rd.flatten().map(|e| (td.clone(), e.path())));
+            for sub in ["files", "info"] {
+                let shown = td.root.join(sub);
+                let fd = match td.open_sub(sub, uid) {
+                    Ok(fd) => Arc::new(fd),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    // `files/` o `info/` como enlace o ajenos: esa papelera no se toca.
+                    Err(e) => {
+                        self.failed.push((shown.clone(), FsError::from_io(&e, &shown)));
+                        continue;
+                    }
+                };
+                if let Ok(rd) = fs::read_dir(fd.path()) {
+                    all.extend(rd.flatten().map(|e| (shown.join(e.file_name()), fd.clone(), e.file_name())));
                 }
             }
         }
         self.view.total_items = Some(all.len() as u64);
-        for (_, p) in &all {
+        for (p, fd, name) in &all {
             if self.cancelled() {
                 break;
             }
             self.view.current = Some(p.clone());
             self.progress(false);
-            match remove_tree(p) {
+            match remove_tree(&fd.path().join(name)) {
                 Ok(()) => self.ok += 1,
                 Err(e) => self.failed.push((p.clone(), FsError::from_io(&e, p))),
             }
@@ -507,7 +529,7 @@ impl Worker {
             }
         }
         // Una papelera ya vacía también cuenta como éxito.
-        if all.is_empty() {
+        if all.is_empty() && self.failed.is_empty() {
             self.ok = 1;
         }
     }
@@ -518,6 +540,48 @@ enum Resolution {
     Replace,
     NewDest(PathBuf),
     Merge,
+}
+
+/// Abre (creándola si falta) la carpeta padre de `dest`. En la papelera de un disco se recorre
+/// componente a componente desde `$topdir` sin seguir enlaces: el disco puede ser ajeno y un
+/// `cfg -> ~/.config/autostart` llevaría lo restaurado fuera. En la de casa se crea como antes.
+/// En ambos casos se rechaza un destino que acabe dentro de la propia papelera.
+fn open_dest_parent(td: &TrashDir, dest: &Path) -> Result<DirFd, FsError> {
+    let parent =
+        dest.parent().ok_or_else(|| FsError::from_io(&std::io::Error::from(std::io::ErrorKind::InvalidInput), dest))?;
+    let link_err = || {
+        FsError::Other(fill(
+            tr("{path}: a folder on the way is a link; nothing is restored there"),
+            &[("path", &dest.display().to_string())],
+        ))
+    };
+    let fd = match &td.topdir {
+        Some(top) => {
+            let rel = parent.strip_prefix(top).map_err(|_| link_err())?;
+            let mut fd = DirFd::open(top).map_err(|e| FsError::from_io(&e, top))?;
+            for c in rel.components() {
+                let std::path::Component::Normal(c) = c else { return Err(link_err()) };
+                fd = fd
+                    .child(c, true)
+                    .map_err(|e| if is_link_in_path(&e) { link_err() } else { FsError::from_io(&e, parent) })?;
+            }
+            fd
+        }
+        None => {
+            fs::create_dir_all(parent).map_err(|e| FsError::from_io(&e, parent))?;
+            DirFd::open(parent).map_err(|e| FsError::from_io(&e, parent))?
+        }
+    };
+    // Dentro de la propia papelera (también por enlaces) pisaría `info/` o `files/` de otra entrada.
+    if let (Ok(real), Ok(root)) = (fs::canonicalize(fd.path()), fs::canonicalize(&td.root))
+        && real.starts_with(&root)
+    {
+        return Err(FsError::Other(fill(
+            tr("{path}: the original location is not valid ({orig})"),
+            &[("path", &dest.display().to_string()), ("orig", &dest.display().to_string())],
+        )));
+    }
+    Ok(fd)
 }
 
 /// Quita el `.trashinfo` y la línea de `directorysizes` de una entrada que ya salió de `files/`.
