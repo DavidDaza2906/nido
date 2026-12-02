@@ -38,7 +38,8 @@ carpetas que navegas.
 - Para apagar uno sin borrarlo: `[plugins] disabled = ["nombre"]` en `config.toml`.
 - Los ids de acciones y de columnas quedan con el prefijo del plugin:
   `plugin:<nombre>.<id>`. Se usan igual que las integradas en `keymap.toml`, `menus.toml`,
-  `layout.toml`, la paleta de comandos y la barra de herramientas.
+  `layout.toml`, la paleta de comandos y la barra de herramientas. Por eso el nombre de la
+  carpeta del plugin no puede llevar `.` (un plugin así no se carga).
 
 ## Qué no hay (el sandbox)
 
@@ -62,7 +63,7 @@ tabla desde `init.lua` (el ejemplo `preview-md` lo hace para poder probar sus fu
 | Tiempo por llamada | `plugins.call_timeout_ms` (200 ms por defecto). El reloj se mira cada 1000 instrucciones de la VM: una sola llamada larga a una función de C (un `string.rep` enorme) termina antes de que se corte |
 | Memoria | 128 MiB por plugin |
 | `nido.fs.read` | 16 MiB si no se da `max_bytes` |
-| `nido.fs.lines` | 1 MiB por línea |
+| `nido.fs.lines` | 1 MiB por línea; 64 archivos abiertos a la vez por plugin (los iteradores sin terminar los cierra el recolector) |
 | Previews pendientes | 64 por plugin (al pasar, se descarta el más viejo) |
 | Caché de columnas | 100 000 valores en total |
 | Profundidad de las tablas que pasan entre Lua y nido (`args`, `payload`) | 32 niveles |
@@ -157,7 +158,8 @@ Ejecuta cualquier acción, integrada o de plugin: `nido.run("nav.go", { path = "
 No corre en el momento: se encola y se ejecuta apenas termina la llamada Lua actual (así se
 puede usar dentro de `run`, `on_done` o `nido.on`). Varias llamadas se ejecutan en orden.
 Es la **única** forma de cambiar el estado desde Lua. Las acciones disponibles están en
-[config.md](config.md#acciones).
+[config.md](config.md#acciones). El argumento `confirmed` se descarta: solo lo pone el diálogo
+de confirmación, así que borrar desde un plugin siempre pregunta (si la configuración lo pide).
 
 ## `nido.keymap.bind(keys, action_id, args?, when?)`
 
@@ -346,7 +348,7 @@ nido.action.register {
 variables; si lo necesitas, `argv = { "sh", "-c", … }` y cuida las comillas). Devuelve un número
 (el id de la petición). `on_done` recibe `{ status, stdout, stderr }`; `status` es `nil` si el
 proceso murió por una señal. Si el plugin se recarga antes de que termine, su `on_done` ya no
-corre.
+corre y el proceso (con sus hijos) se mata; lo mismo al cerrar nido.
 
 ## `nido.fs` (solo lectura)
 

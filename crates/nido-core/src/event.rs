@@ -35,6 +35,14 @@ pub enum Event {
         loc: Location,
         diff: Diff,
     },
+    /// El kernel dejó de vigilar `loc` (se renombró, se borró o se desmontó). `fallback` es la
+    /// carpeta existente más cercana: `loc` mismo si volvió a existir, si no su ancestro. Los
+    /// paneles ahí vuelven a listar `fallback`, y quien lleva la cuenta de lo vigilado debe
+    /// olvidar `loc` para pedir otra vez su `Watch`.
+    WatchLost {
+        loc: Location,
+        fallback: PathBuf,
+    },
     DirSize {
         reply: ReplyId,
         bytes: u64,

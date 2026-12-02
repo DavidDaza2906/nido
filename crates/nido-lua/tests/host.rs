@@ -488,7 +488,7 @@ fn preview_pendiente_se_completa_por_el_event_sink() {
     let c = h.host.preview(ReplyId(77), &pdf, "application/pdf", 300, 400);
     assert_eq!(c, Some(PreviewContent::Pending));
     let Command::Spawn { argv, reply: Some(spawn), .. } = h.take_cmds().remove(0) else { panic!() };
-    assert_eq!(argv[0], "pdftotext");
+    assert_eq!(nido_lua::procesos::desenvolver(&argv)[0], "pdftotext");
     assert!(h.take_events().is_empty());
     h.host.on_event(&Event::SpawnDone {
         reply: spawn,

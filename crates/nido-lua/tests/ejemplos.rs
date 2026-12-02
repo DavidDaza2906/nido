@@ -156,7 +156,10 @@ fn fondo_lanza_el_comando_sin_shell_y_avisa_al_terminar() {
     let cmds = h.take_cmds();
     assert_eq!(cmds.len(), 1, "{cmds:?}");
     let Command::Spawn { argv, cwd, reply, .. } = &cmds[0] else { panic!("{cmds:?}") };
-    assert_eq!(argv, &["awww".to_string(), "img".into(), img.to_string_lossy().into_owned()]);
+    assert_eq!(
+        nido_lua::procesos::desenvolver(argv),
+        &["awww".to_string(), "img".into(), img.to_string_lossy().into_owned()]
+    );
     assert_eq!(cwd.as_deref(), Some(tmp.path()));
     let reply = reply.expect("con ReplyId para el on_done");
     assert!(h.notices().is_empty(), "todavía no terminó");

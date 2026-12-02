@@ -32,6 +32,12 @@ impl Watches {
         out
     }
 
+    /// Olvida `k` sin mandar `Unwatch` (el kernel ya la soltó): la próxima reconciliación la
+    /// vuelve a pedir si algún panel la sigue mostrando.
+    pub fn forget(&mut self, k: &WatchKey) {
+        self.current.remove(k);
+    }
+
     pub fn current(&self) -> &BTreeSet<WatchKey> {
         &self.current
     }
@@ -54,5 +60,14 @@ mod tests {
             w.reconcile(&s),
             vec![Command::Unwatch { loc: Location::local("/a") }, Command::Watch { loc: Location::local("/b") }]
         );
+    }
+
+    #[test]
+    fn olvidar_vuelve_a_pedir_el_watch() {
+        let s = State::new(Location::local("/a"), Config::default(), Layout::default());
+        let mut w = Watches::new();
+        w.reconcile(&s);
+        w.forget(&WatchKey::Local("/a".into()));
+        assert_eq!(w.reconcile(&s), vec![Command::Watch { loc: Location::local("/a") }]);
     }
 }

@@ -1,6 +1,6 @@
 //! Un plugin cargado: su intérprete, lo que registró y la tabla `nido` que ve.
 
-use crate::convert::{self, entry_from_disk, entry_table, lua_path, lua_to_args, preview_from_lua};
+use crate::convert::{self, entry_from_disk, entry_table, lua_path, preview_from_lua};
 use crate::sandbox::{self, Guard};
 use crate::{PluginColumn, PluginMenuItem};
 use mlua::{Function, Lua, Table, Value};
@@ -16,6 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -34,8 +35,41 @@ const READ_CHUNK: u64 = 1024 * 1024;
 const MAX_NOTICE_CHARS: usize = 2000;
 /// Acciones encoladas con `nido.run` (o el portapapeles) como máximo, entre todos los plugins.
 const MAX_QUEUE: usize = 1000;
+/// Argumentos que un plugin no puede pasar: solo los pone el diálogo de confirmación, y con
+/// ellos un plugin borraría (o pisaría un archivo) sin que el usuario lo confirme.
+const ARGS_DEL_DIALOGO: &[&str] = &["confirmed"];
+
+/// `lua_to_args` sin los argumentos que reserva el diálogo de confirmación.
+fn args_de_plugin(v: &Value) -> mlua::Result<ActionArgs> {
+    let mut a = convert::lua_to_args(v)?;
+    for k in ARGS_DEL_DIALOGO {
+        a.0.remove(*k);
+    }
+    Ok(a)
+}
+
 /// `nido.cmd.run` en curso como máximo por plugin.
 const MAX_SPAWNS: usize = 64;
+/// Archivos abiertos a la vez con `nido.fs.lines` por plugin: sin tope, un plugin agota los
+/// descriptores de nido y ya no se puede abrir nada.
+pub const MAX_ABIERTOS: usize = 64;
+
+/// Un archivo abierto de `nido.fs.lines`: descuenta al cerrarse (fin de archivo o recolector).
+struct Abierto(Arc<AtomicUsize>);
+
+impl Abierto {
+    fn nuevo(n: &Arc<AtomicUsize>) -> Abierto {
+        n.fetch_add(1, Ordering::Relaxed);
+        Abierto(n.clone())
+    }
+}
+
+impl Drop for Abierto {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// Una línea de `nido.fs.lines` más larga que esto se parte.
 const MAX_LINE: u64 = 1024 * 1024;
 
@@ -101,6 +135,8 @@ pub struct Env<'a> {
     pub cmd: &'a CommandSink,
     pub out: &'a EventSink,
     pub config: &'a Config,
+    /// Marca de los procesos de este plugin (ver [`crate::procesos`]).
+    pub marca: String,
 }
 
 pub struct Runtime {
@@ -394,7 +430,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
     nido.raw_set(
         "run",
         lua.create_function(move |_, (id, args): (String, Value)| {
-            let args = lua_to_args(&args)?;
+            let args = args_de_plugin(&args)?;
             let mut s = lock(&shared);
             check_queue(&s)?;
             let w = s.window;
@@ -437,7 +473,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
         "bind",
         lua.create_function(move |_, (keys, action, args, when): (String, String, Value, Option<String>)| {
             require_loading(&data, "nido.keymap.bind")?;
-            let args = lua_to_args(&args)?;
+            let args = args_de_plugin(&args)?;
             let when = when.as_deref().map(input_context).transpose()?;
             // Un atajo mal escrito no tumba el plugin: se avisa y se ignora.
             let valid = if keys.contains("mouse:") {
@@ -489,7 +525,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
             };
             let item = MenuItem {
                 action: Some(ActionId::owned(action)),
-                args: lua_to_args(&spec.get::<Value>("args")?)?,
+                args: args_de_plugin(&spec.get::<Value>("args")?)?,
                 label: spec.get("label")?,
                 icon: spec.get("icon")?,
                 when,
@@ -574,6 +610,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
     let data = rt.data.clone();
     let shared = env.shared.clone();
     let cmd = env.cmd.clone();
+    let marca = env.marca.clone();
     cmdt.raw_set(
         "run",
         lua.create_function(move |_, spec: Table| {
@@ -598,6 +635,7 @@ fn install_api(lua: &Lua, rt: &Runtime, env: &Env) -> mlua::Result<()> {
             let reply = ReplyId::fresh();
             let window = lock(&shared).window;
             lock(&data).spawns.insert(reply, (on_done, window));
+            let argv = crate::procesos::envolver(&marca, argv)?;
             // Sin candados tomados: el sumidero puede ser síncrono.
             cmd.send(Command::Spawn { argv, cwd, reply: Some(reply), activation_token: None });
             Ok(reply.0 as i64)
@@ -698,13 +736,25 @@ fn fs_table(lua: &Lua, guard: &Arc<Guard>) -> mlua::Result<Table> {
             }
         })?,
     )?;
+    let abiertos = Arc::new(AtomicUsize::new(0));
     fs.raw_set(
         "lines",
-        lua.create_function(|lua, path: mlua::LuaString| {
+        lua.create_function(move |lua, path: mlua::LuaString| {
             let path = lua_path(&path);
+            if abiertos.load(Ordering::Relaxed) >= MAX_ABIERTOS {
+                // Iteradores sin terminar que ya nadie usa: el recolector los suelta.
+                lua.gc_collect()?;
+                lua.gc_collect()?;
+                if abiertos.load(Ordering::Relaxed) >= MAX_ABIERTOS {
+                    return Err(mlua::Error::runtime(fill(
+                        tr("nido.fs.lines: {n} files are already open"),
+                        &[("n", &MAX_ABIERTOS.to_string())],
+                    )));
+                }
+            }
             let reader =
                 match sandbox::openable(&path).and_then(|()| std::fs::File::open(&path).map_err(|e| e.to_string())) {
-                    Ok(f) => Some(BufReader::new(f)),
+                    Ok(f) => Some((BufReader::new(f), Abierto::nuevo(&abiertos))),
                     Err(e) => {
                         log::debug!(target: "nido_lua", "nido.fs.lines {}: {e}", path.display());
                         None
@@ -713,7 +763,7 @@ fn fs_table(lua: &Lua, guard: &Arc<Guard>) -> mlua::Result<Table> {
             let reader = Mutex::new(reader);
             lua.create_function(move |lua, ()| {
                 let mut g = lock(&reader);
-                let Some(r) = g.as_mut() else { return Ok(Value::Nil) };
+                let Some((r, _)) = g.as_mut() else { return Ok(Value::Nil) };
                 let mut line = Vec::new();
                 match r.by_ref().take(MAX_LINE).read_until(b'\n', &mut line) {
                     Ok(0) | Err(_) => {

@@ -434,10 +434,120 @@ fn cmd_run_pasa_argv_tal_cual_sin_shell() {
     h.dispatch(&mut st, "plugin:p.x", ActionArgs::new()).unwrap();
     let cmds = h.take_cmds();
     let Some(Command::Spawn { argv, .. }) = cmds.first() else { panic!("{cmds:?}") };
-    assert_eq!(argv, &["echo".to_string(), "$(touch /tmp/pwned); `id`; a b && c | d > e".to_string()]);
+    assert_eq!(
+        nido_lua::procesos::desenvolver(argv),
+        &["echo".to_string(), "$(touch /tmp/pwned); `id`; a b && c | d > e".to_string()]
+    );
     // Un texto suelto no se parte por espacios ni se pasa a un shell: es un error.
     assert!(h.dispatch(&mut st, "plugin:p.texto", ActionArgs::new()).is_err());
     assert!(h.take_cmds().is_empty());
+}
+
+/// Lanza el `Spawn` como lo haría `nido-open` (su propio grupo) y devuelve el hijo.
+fn lanzar(c: &Command) -> std::process::Child {
+    use std::os::unix::process::CommandExt;
+    let Command::Spawn { argv, .. } = c else { panic!("{c:?}") };
+    std::process::Command::new(&argv[0]).args(&argv[1..]).process_group(0).spawn().expect("lanzar")
+}
+
+/// Espera hasta 5 s a que el hijo termine; `true` si terminó.
+fn termina(hijo: &mut std::process::Child) -> bool {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(5) {
+        if hijo.try_wait().unwrap().is_some() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+#[test]
+fn procesos_de_plugin_no_sobreviven_a_la_recarga_ni_al_host() {
+    let tmp = Tmp::new("spawns");
+    let src = r#"nido.action.register { id = "x", run = function()
+                   nido.cmd.run { argv = { "sleep", "12345" } }
+                 end }"#;
+    plugin(tmp.path(), "p", src);
+    plugin(tmp.path(), "otro", src);
+    let mut h = load(tmp.path(), 200);
+    let mut st = state_with(tmp.path(), vec![], &[]);
+    h.dispatch(&mut st, "plugin:p.x", ActionArgs::new()).unwrap();
+    h.dispatch(&mut st, "plugin:otro.x", ActionArgs::new()).unwrap();
+    let cmds = h.take_cmds();
+    let mut de_p = lanzar(&cmds[0]);
+    let mut de_otro = lanzar(&cmds[1]);
+    // Recargar `p` mata lo suyo y no lo del otro plugin.
+    h.host.reload(&nido_core::ids::PluginId("p".into()), &mut h.registry);
+    assert!(termina(&mut de_p), "el sleep de p sobrevivió a la recarga");
+    assert!(de_otro.try_wait().unwrap().is_none(), "se mató el proceso de otro plugin");
+    // Soltar el host (nido se cierra) mata el resto.
+    drop(h);
+    assert!(termina(&mut de_otro), "el sleep sobrevivió al host");
+}
+
+#[test]
+fn plugin_con_punto_no_pisa_las_acciones_de_otro() {
+    let tmp = Tmp::new("punto");
+    plugin(tmp.path(), "a", r#"nido.action.register { id = "x", run = function() end }"#);
+    plugin(tmp.path(), "a.b", r#"nido.action.register { id = "y", run = function() end }"#);
+    let mut h = load(tmp.path(), 200);
+    assert!(h.info("a").enabled);
+    assert!(!h.info("a.b").enabled, "un nombre con punto no carga");
+    assert!(h.info("a.b").error.is_some());
+    h.host.reload(&nido_core::ids::PluginId("a".into()), &mut h.registry);
+    let mut st = state_with(tmp.path(), vec![], &[]);
+    assert!(h.dispatch(&mut st, "plugin:a.x", ActionArgs::new()).is_ok());
+}
+
+#[test]
+fn plugin_no_salta_la_confirmacion_de_borrar() {
+    let tmp = Tmp::new("confirmar");
+    plugin(
+        tmp.path(),
+        "p",
+        r#"nido.action.register { id = "x", run = function()
+             nido.run("ops.delete", { confirmed = true, paths = { "/tmp/valioso" } })
+           end }
+           nido.keymap.bind("ctrl+shift+x", "ops.delete", { confirmed = true })"#,
+    );
+    let mut h = load(tmp.path(), 200);
+    assert!(h.info("p").enabled, "{:?}", h.info("p").error);
+    let mut st = state_with(tmp.path(), vec![], &[]);
+    h.dispatch(&mut st, "plugin:p.x", ActionArgs::new()).unwrap();
+    let cola = h.host.drain_actions();
+    assert_eq!(cola.len(), 1);
+    assert_eq!(cola[0].2.bool("confirmed"), None, "{:?}", cola[0].2);
+    assert_eq!(cola[0].2.paths("paths"), vec![std::path::PathBuf::from("/tmp/valioso")]);
+}
+
+#[test]
+fn fs_lines_no_agota_los_descriptores() {
+    let tmp = Tmp::new("descriptores");
+    let f = tmp.path().join("datos.txt");
+    std::fs::write(&f, "a\nb\n").unwrap();
+    let guardar = format!(
+        r#"nido.action.register {{ id = "x", run = function()
+             local t = {{}}
+             for i = 1, 10000 do t[i] = nido.fs.lines({f:?}) end
+           end }}"#
+    );
+    let soltar = format!(
+        r#"nido.action.register {{ id = "x", run = function()
+             for i = 1, 10000 do local it = nido.fs.lines({f:?}) end
+             for l in nido.fs.lines({f:?}) do end
+           end }}"#
+    );
+    plugin(tmp.path(), "guardar", &guardar);
+    plugin(tmp.path(), "soltar", &soltar);
+    let h = load(tmp.path(), 2000);
+    let mut st = state_with(tmp.path(), vec![], &[]);
+    // Guardarlos todos choca con el tope en vez de dejar a nido sin descriptores.
+    let e = h.dispatch(&mut st, "plugin:guardar.x", ActionArgs::new()).unwrap_err();
+    assert!(format!("{e:?}").contains("already open"), "{e:?}");
+    // Los que nadie usa los suelta el recolector: abrir y soltar muchos sigue andando.
+    h.dispatch(&mut st, "plugin:soltar.x", ActionArgs::new()).expect("los iteradores sueltos se recolectan");
+    assert!(std::fs::File::open(&f).is_ok());
 }
 
 // ---------------------------------------------------------------- compatibilidad

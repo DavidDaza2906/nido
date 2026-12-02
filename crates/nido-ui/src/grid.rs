@@ -357,23 +357,15 @@ struct Fingerprint {
 
 impl Fingerprint {
     fn of(p: &Pane) -> Self {
-        let mut h = 0u64;
-        for e in &p.listing.entries {
-            h = mix(h, e.id.0);
-            h = hash_bytes(h, e.name.as_bytes());
-            h = mix(h, e.size.unwrap_or(u64::MAX));
-            h = mix(h, e.hidden as u64 | (e.is_dir_like() as u64) << 1);
-            if let Some(t) = e.mtime.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
-                h = mix(h, t.as_secs());
-            }
-        }
         Fingerprint {
             generation: p.listing.generation,
             len: p.listing.entries.len(),
             loading: p.listing.status == ListStatus::Loading,
             sort: p.sort.clone(),
             filter: p.filter.clone(),
-            entries: h,
+            // Antes era un hash de todas las entradas en cada cuadro: cuadrático mientras llega
+            // un listado de un millón. Los MIME no cuentan (no cambian el orden por nombre).
+            entries: p.listing.order_revision(),
         }
     }
 }
@@ -391,6 +383,9 @@ pub struct GridView {
     /// Índices en `listing.entries` en orden de pantalla.
     order: Vec<u32>,
     print: Option<Fingerprint>,
+    /// El orden sin el texto del filtro y la huella (con el texto vacío) con que se armó: cada
+    /// tecla del filtro solo filtra esto, sin volver a ordenar.
+    base: Option<(Fingerprint, Vec<u32>)>,
     /// Hay cambios sin reflejar en `order` (se difirieron por estar cargando).
     stale: bool,
     last_build_ms: Option<u32>,
@@ -444,6 +439,7 @@ impl GridView {
             family: Arc::from(""),
             order: Vec::new(),
             print: None,
+            base: None,
             stale: false,
             last_build_ms: None,
             last_build_cost_ms: 0,
@@ -646,7 +642,22 @@ impl GridView {
 
     fn rebuild(&mut self, p: &Pane, print: Fingerprint, now_ms: u32) {
         let t0 = std::time::Instant::now();
-        self.order = p.visible_order().into_iter().map(|i| i as u32).collect();
+        let mut clave = print.clone();
+        clave.filter.pattern.clear();
+        if self.base.as_ref().is_none_or(|(k, _)| *k != clave) {
+            // Si lo que se ve ahora no tenía texto de filtro y nada más cambió, ya es la base.
+            let base = if self.print.as_ref() == Some(&clave) {
+                std::mem::take(&mut self.order)
+            } else {
+                nido_core::sort::sorted(&p.listing.entries, p.visible_without_pattern(), &p.sort)
+                    .into_iter()
+                    .map(|i| i as u32)
+                    .collect()
+            };
+            self.base = Some((clave, base));
+        }
+        let base = self.base.as_ref().map(|(_, b)| b.clone()).unwrap_or_default();
+        self.order = p.filter_pattern(base);
         self.last_build_cost_ms = t0.elapsed().as_millis().min(u32::MAX as u128) as u32;
         self.print = Some(print);
         self.stale = false;

@@ -634,13 +634,36 @@ fn run(
             // Si se dejó de vigilar con `Unwatch` mientras tanto, no se manda nada.
             let paths = match lock(&registry).paths.get(&wd) {
                 Some(ps) => ps.clone(),
-                None => lost.remove(&wd).unwrap_or_default(),
+                None => {
+                    // El kernel la soltó (renombrada, borrada, desmontada): no basta un rescan de
+                    // una ruta que ya nadie vigila. Se avisa con la carpeta existente más cercana
+                    // para que el panel la liste y se vuelva a vigilar.
+                    for dir in lost.remove(&wd).unwrap_or_default() {
+                        let fallback = existente_mas_cercana(&dir);
+                        out.send(Event::WatchLost { loc: Location::Local(dir), fallback });
+                    }
+                    continue;
+                }
             };
             for dir in paths {
                 for diff in batch.clone().into_diffs(&dir) {
                     out.send(Event::Changed { loc: Location::Local(dir.clone()), diff });
                 }
             }
+        }
+    }
+}
+
+/// `dir` si es una carpeta; si no, su ancestro más cercano que lo sea (como mucho `/`).
+pub fn existente_mas_cercana(dir: &Path) -> PathBuf {
+    let mut d = dir;
+    loop {
+        if d.is_dir() {
+            return d.to_path_buf();
+        }
+        match d.parent() {
+            Some(p) => d = p,
+            None => return PathBuf::from("/"),
         }
     }
 }

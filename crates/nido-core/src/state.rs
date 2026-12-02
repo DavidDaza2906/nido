@@ -13,7 +13,7 @@
 
 use crate::command::{Command, JobSpec};
 use crate::config::{ColumnSpec, Config, Layout};
-use crate::entry::Entry;
+use crate::entry::{Entry, Mime};
 use crate::error::FsError;
 use crate::event::{Conflict, Event, JobResult, NoticeLevel};
 use crate::geom::{Point, Size};
@@ -149,9 +149,79 @@ pub struct Listing {
     /// La ubicación cambió por un montaje o el watcher pidió volver a listar.
     pub stale: bool,
     #[serde(skip)]
-    by_path: HashMap<PathBuf, usize>,
+    by_path: PathIndex,
     #[serde(skip)]
     by_id: HashMap<EntryId, usize>,
+    /// Sube con cada cambio (ver [`Listing::revision`]).
+    #[serde(skip)]
+    revision: u64,
+    /// La revisión del último cambio que no fue agregar al final ni poner un MIME.
+    #[serde(skip)]
+    order_revision: u64,
+    /// La revisión del último cambio que no fue agregar al final.
+    #[serde(skip)]
+    not_appended: u64,
+}
+
+/// Fuente de revisiones: única en todo el proceso, así dos listados distintos nunca comparten una.
+static REVISIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Qué tipo de cambio fue, para las revisiones de [`Listing`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    Append,
+    Mime,
+    Other,
+}
+
+/// Índice ruta → posición en `entries` sin copiar las rutas: guarda el hash de cada una (con
+/// semilla aleatoria) y compara contra `entries` al buscar. Con un millón de entradas, copiar
+/// cada `PathBuf` como clave costaba ~90 MB. Las rutas distintas con el mismo hash (casi nunca)
+/// van a `collisions`, con la ruta entera.
+#[derive(Clone, Debug, Default)]
+struct PathIndex {
+    seed: std::hash::RandomState,
+    by_hash: HashMap<u64, usize>,
+    collisions: HashMap<PathBuf, usize>,
+}
+
+impl PathIndex {
+    fn hash(&self, p: &Path) -> u64 {
+        use std::hash::BuildHasher;
+        self.seed.hash_one(p)
+    }
+
+    fn len(&self) -> usize {
+        self.by_hash.len() + self.collisions.len()
+    }
+
+    fn get(&self, entries: &[Entry], p: &Path) -> Option<usize> {
+        match self.by_hash.get(&self.hash(p)) {
+            Some(&i) if entries.get(i).is_some_and(|e| e.path == p) => Some(i),
+            _ => self.collisions.get(p).copied(),
+        }
+    }
+
+    /// `entries[i]` todavía puede no existir (se agrega después).
+    fn insert(&mut self, entries: &[Entry], p: &Path, i: usize) {
+        let h = self.hash(p);
+        match self.by_hash.get(&h) {
+            Some(&j) if j != i && entries.get(j).is_some_and(|e| e.path != p) => {
+                self.collisions.insert(p.to_path_buf(), i);
+            }
+            _ => {
+                self.by_hash.insert(h, i);
+            }
+        }
+    }
+
+    fn remove(&mut self, entries: &[Entry], p: &Path) -> Option<usize> {
+        let h = self.hash(p);
+        match self.by_hash.get(&h) {
+            Some(&i) if entries.get(i).is_some_and(|e| e.path == p) => self.by_hash.remove(&h),
+            _ => self.collisions.remove(p),
+        }
+    }
 }
 
 impl PartialEq for Listing {
@@ -607,15 +677,66 @@ impl Listing {
             entries: vec![],
             status: ListStatus::Loading,
             stale: false,
-            by_path: HashMap::new(),
+            by_path: PathIndex::default(),
             by_id: HashMap::new(),
+            revision: 0,
+            order_revision: 0,
+            not_appended: 0,
         }
+        .touched(Change::Other)
+    }
+
+    fn touched(mut self, c: Change) -> Self {
+        self.touch(c);
+        self
+    }
+
+    fn touch(&mut self, c: Change) {
+        let r = REVISIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.revision = r;
+        if c != Change::Mime {
+            self.order_revision = r;
+        }
+        if c != Change::Append {
+            self.not_appended = r;
+        }
+    }
+
+    /// Cambia con cada modificación hecha con los métodos de aquí (y es distinta entre listados
+    /// distintos). Las vistas la usan en vez de recorrer todas las entradas para saber si algo
+    /// cambió: con un millón de entradas, recorrerlas en cada tanda del listado era cuadrático.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Como [`revision`](Self::revision) pero sin contar los MIME que llegan después.
+    pub fn order_revision(&self) -> u64 {
+        self.order_revision
+    }
+
+    /// Desde la revisión `r` solo se agregaron entradas al final (el listado progresivo).
+    pub fn only_appended_since(&self, r: u64) -> bool {
+        self.not_appended <= r
+    }
+
+    /// Pone el MIME de `p`. Devuelve si estaba.
+    pub fn set_mime(&mut self, p: &Path, mime: Mime) -> bool {
+        self.ensure_index();
+        let Some(i) = self.by_path.get(&self.entries, p) else { return false };
+        self.entries[i].mime = Some(mime);
+        self.touch(Change::Mime);
+        true
     }
 
     /// Reconstruye los índices. Necesario después de deserializar un fixture o de tocar
     /// `entries` a mano.
     pub fn reindex(&mut self) {
-        self.by_path = self.entries.iter().enumerate().map(|(i, e)| (e.path.clone(), i)).collect();
+        let mut idx = PathIndex::default();
+        for (i, e) in self.entries.iter().enumerate() {
+            idx.insert(&self.entries, &e.path, i);
+        }
+        self.by_path = idx;
+        self.touch(Change::Other);
         self.by_id = self.entries.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
     }
 
@@ -627,7 +748,7 @@ impl Listing {
 
     pub fn by_path(&self, p: &Path) -> Option<&Entry> {
         if self.by_path.len() == self.entries.len() {
-            self.by_path.get(p).map(|&i| &self.entries[i])
+            self.by_path.get(&self.entries, p).map(|i| &self.entries[i])
         } else {
             self.entries.iter().find(|e| e.path == p)
         }
@@ -643,22 +764,25 @@ impl Listing {
 
     pub fn by_path_mut(&mut self, p: &Path) -> Option<&mut Entry> {
         self.ensure_index();
-        let i = *self.by_path.get(p)?;
+        let i = self.by_path.get(&self.entries, p)?;
+        self.touch(Change::Other);
         Some(&mut self.entries[i])
     }
 
     /// Agrega o reemplaza (por ruta). Si reemplaza, conserva el id viejo. Devuelve el id.
     pub fn upsert(&mut self, e: Entry) -> EntryId {
         self.ensure_index();
-        match self.by_path.get(&e.path) {
-            Some(&i) => {
+        match self.by_path.get(&self.entries, &e.path) {
+            Some(i) => {
                 let id = self.entries[i].id;
                 self.entries[i] = crate::event::keep_id(Some(id), e);
+                self.touch(Change::Other);
                 id
             }
             None => {
+                self.touch(Change::Append);
                 let id = e.id;
-                self.by_path.insert(e.path.clone(), self.entries.len());
+                self.by_path.insert(&self.entries, &e.path, self.entries.len());
                 self.by_id.insert(id, self.entries.len());
                 self.entries.push(e);
                 id
@@ -669,11 +793,12 @@ impl Listing {
     /// Reemplaza la entrada que estaba en `from` por `to`, conservando el id.
     pub fn rename(&mut self, from: &Path, to: Entry) -> EntryId {
         self.ensure_index();
-        match self.by_path.remove(from) {
+        match self.by_path.remove(&self.entries, from) {
             Some(i) => {
                 let id = self.entries[i].id;
-                self.by_path.insert(to.path.clone(), i);
+                self.by_path.insert(&self.entries, &to.path, i);
                 self.entries[i] = crate::event::keep_id(Some(id), to);
+                self.touch(Change::Other);
                 id
             }
             None => self.upsert(to),
@@ -743,17 +868,49 @@ impl Pane {
 
     /// Índices visibles (filtro aplicado) sin ordenar.
     pub fn visible_unsorted(&self) -> Vec<usize> {
-        let pat = sort::fold_str(&self.filter.pattern);
+        self.filter_pattern(self.visible_without_pattern())
+    }
+
+    /// Índices visibles con ocultos y globs aplicados pero **sin** el texto del filtro, sin
+    /// ordenar. Las vistas ordenan esto una vez y en cada tecla del filtro solo filtran ese orden
+    /// con [`filter_pattern`](Self::filter_pattern) (ordenar un millón de nombres tarda ~200 ms).
+    pub fn visible_without_pattern(&self) -> Vec<usize> {
         self.listing
             .entries
             .iter()
             .enumerate()
             .filter(|(_, e)| self.filter.show_hidden || !e.hidden)
-            .filter(|(_, e)| pat.is_empty() || sort::fold_str(&e.name_lossy()).contains(&pat))
             .filter(|(_, e)| {
                 self.filter.globs.is_empty() || e.is_dir_like() || sort::matches_any_glob(e, &self.filter.globs)
             })
             .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// De `order` (índices de `listing.entries`), los que contienen el texto del filtro, en el
+    /// mismo orden. Sin texto, `order` tal cual.
+    pub fn filter_pattern<I: Copy + TryInto<usize>>(&self, order: Vec<I>) -> Vec<I> {
+        let pat = sort::fold_str(&self.filter.pattern);
+        if pat.is_empty() {
+            return order;
+        }
+        let pat_ascii = pat.is_ascii();
+        // Un solo búfer para plegar todos los nombres (sin una asignación por entrada).
+        let mut buf = String::new();
+        order
+            .into_iter()
+            .filter(|&i| {
+                let Some(e) = i.try_into().ok().and_then(|i| self.listing.entries.get(i)) else { return false };
+                let name = e.name.as_encoded_bytes();
+                if pat_ascii && name.is_ascii() {
+                    // Plegar ASCII es pasar a minúsculas: se compara sin copiar el nombre.
+                    let p = pat.as_bytes();
+                    return name.len() >= p.len() && name.windows(p.len()).any(|w| w.eq_ignore_ascii_case(p));
+                }
+                buf.clear();
+                buf.extend(e.name_lossy().chars().map(sort::fold_char));
+                buf.contains(&pat)
+            })
             .collect()
     }
 
@@ -1113,6 +1270,27 @@ impl State {
                     out.panes.push(p.id);
                 }
             }
+            Event::WatchLost { loc, fallback } => {
+                let Location::Local(lost) = loc else { return out };
+                for p in self.panes_mut() {
+                    let aqui = match &p.location {
+                        Location::Local(d) => d == lost,
+                        Location::Search { root, .. } => root == lost,
+                        _ => false,
+                    };
+                    if !aqui {
+                        continue;
+                    }
+                    if fallback == lost {
+                        p.relist_keep_selection();
+                    } else {
+                        p.navigate(Location::Local(fallback.clone()));
+                    }
+                    out.relist.push(p.id);
+                    out.panes.push(p.id);
+                    out.locations = true;
+                }
+            }
             Event::JobStarted(v) | Event::JobProgress(v) => {
                 match self.jobs.iter_mut().find(|j| j.id == v.id) {
                     Some(j) => *j = v.clone(),
@@ -1364,10 +1542,7 @@ impl State {
                 for p in self.panes_mut() {
                     let mut hit = false;
                     for (path, mime) in items {
-                        if let Some(e) = p.listing.by_path_mut(path) {
-                            e.mime = Some(mime.clone());
-                            hit = true;
-                        }
+                        hit |= p.listing.set_mime(path, mime.clone());
                     }
                     if hit {
                         out.panes.push(p.id);
@@ -1587,6 +1762,87 @@ mod tests {
         assert!(s.windows[0].modals.is_empty());
         assert_eq!(s.windows[0].pane().location, Location::local("/run/media/u/USB"));
         assert!(s.watched().contains(&WatchKey::Local("/run/media/u/USB".into())));
+    }
+
+    #[test]
+    fn indice_por_ruta_con_colisiones_y_renombres() {
+        let mut l = Listing::loading(1);
+        for n in ["a", "b", "c"] {
+            l.upsert(entry(&format!("/d/{n}")));
+        }
+        // Una colisión forzada: otra ruta con el hash de `a` apuntando a su propio índice.
+        let h = l.by_path.hash(Path::new("/d/a"));
+        l.entries.push(entry("/d/z"));
+        let iz = l.entries.len() - 1;
+        l.by_path.by_hash.insert(h, iz);
+        l.by_path.insert(&l.entries, Path::new("/d/a"), 0);
+        assert_eq!(l.by_path.get(&l.entries, Path::new("/d/a")), Some(0), "la colisión se resuelve por ruta");
+        l.reindex();
+        assert_eq!(l.by_path(Path::new("/d/z")).map(|e| e.path.clone()), Some("/d/z".into()));
+        l.rename(Path::new("/d/b"), entry("/d/bb"));
+        assert!(l.by_path(Path::new("/d/b")).is_none());
+        assert!(l.by_path(Path::new("/d/bb")).is_some());
+        l.remove_paths(&["/d/a".into()]);
+        assert!(l.by_path(Path::new("/d/a")).is_none());
+        assert!(l.by_path(Path::new("/d/c")).is_some());
+    }
+
+    #[test]
+    fn revisiones_distinguen_agregar_mime_y_lo_demas() {
+        let mut l = Listing::loading(1);
+        l.upsert(entry("/d/a"));
+        let r = l.revision();
+        l.upsert(entry("/d/b"));
+        assert!(l.only_appended_since(r), "agregar al final");
+        assert!(l.set_mime(Path::new("/d/a"), Mime("text/plain".into())));
+        assert_ne!(l.revision(), r);
+        // Con orden por tipo, un MIME nuevo sí mueve entradas viejas: ya no es solo agregar.
+        assert!(!l.only_appended_since(r));
+        let ro2 = l.order_revision();
+        assert!(l.set_mime(Path::new("/d/b"), Mime("text/plain".into())));
+        assert_eq!(l.order_revision(), ro2, "un MIME no cambia el orden por nombre");
+        let r2 = l.revision();
+        l.upsert(entry("/d/a"));
+        assert!(!l.only_appended_since(r2), "reemplazar no es agregar");
+        assert_ne!(Listing::loading(1).revision(), Listing::loading(1).revision());
+    }
+
+    #[test]
+    fn filtrar_texto_conserva_el_orden_dado() {
+        let mut s = state();
+        let p = s.windows[0].pane_mut();
+        for n in ["Ábaco.txt", "zeta.txt", "abc", "xyz", "árbol"] {
+            p.listing.upsert(entry(&format!("/tmp/x/{n}")));
+        }
+        let orden: Vec<usize> = vec![4, 3, 2, 1, 0];
+        p.filter.pattern = "AB".into();
+        // Las que contienen «ab» plegado (con acento o no), en el orden de entrada.
+        assert_eq!(p.filter_pattern(orden.clone()), vec![2, 0]);
+        p.filter.pattern = "ár".into();
+        assert_eq!(p.filter_pattern(orden.clone()), vec![4]);
+        p.filter.pattern.clear();
+        assert_eq!(p.filter_pattern(orden.clone()), orden);
+        p.filter.pattern = "t".into();
+        let mut v = p.visible_unsorted();
+        v.sort();
+        assert_eq!(v, vec![0, 1]);
+    }
+
+    #[test]
+    fn vigilancia_perdida_lleva_al_ancestro_o_relista() {
+        let mut s = State::new(Location::local("/tmp/x/sub"), Config::default(), Layout::default());
+        let r = s.apply(&Event::WatchLost { loc: Location::local("/tmp/x/sub"), fallback: "/tmp/x".into() });
+        assert!(r.locations);
+        assert_eq!(r.relist, vec![s.windows[0].pane().id]);
+        assert_eq!(s.windows[0].pane().location, Location::local("/tmp/x"));
+        assert_eq!(s.windows[0].pane().history.back, vec![Location::local("/tmp/x/sub")]);
+        // Si la carpeta volvió a existir, se queda y vuelve a listar.
+        let r = s.apply(&Event::WatchLost { loc: Location::local("/tmp/x"), fallback: "/tmp/x".into() });
+        assert_eq!(r.relist.len(), 1);
+        assert_eq!(s.windows[0].pane().location, Location::local("/tmp/x"));
+        // Otra carpeta: no toca nada.
+        let r = s.apply(&Event::WatchLost { loc: Location::local("/otra"), fallback: "/".into() });
+        assert!(r.relist.is_empty() && !r.locations);
     }
 
     #[test]

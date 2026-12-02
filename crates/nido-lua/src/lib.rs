@@ -23,6 +23,7 @@
 mod convert;
 mod patron;
 mod plugin;
+pub mod procesos;
 mod sandbox;
 
 use convert::{entry_table, focused_window, location_string, toml_table_to_lua};
@@ -138,6 +139,8 @@ pub struct Host {
     column_cache_bytes: usize,
     /// `nido.cmd.run` de plugins ya recargados: su `SpawnDone` es nuestro aunque nadie lo espere.
     orphans: HashSet<ReplyId>,
+    /// Marca de los procesos de esta sesión (ver [`procesos`]).
+    sesion: String,
 }
 
 impl Host {
@@ -164,6 +167,7 @@ impl Host {
             column_cache: HashMap::new(),
             column_cache_bytes: 0,
             orphans: HashSet::new(),
+            sesion: procesos::nueva_sesion(),
         };
         registry.replace(clipboard_action());
         for (name, path) in scan(dir, &host.out) {
@@ -180,6 +184,13 @@ impl Host {
     /// Arranca un plugin y registra sus acciones.
     fn start(&self, name: &str, path: &Path, registry: &mut Registry) -> Slot {
         let id = PluginId(name.to_string());
+        if name.contains('.') {
+            // El punto separa el plugin de la acción (`plugin:a.b.x`): con él, los ids de dos
+            // plugins (`a` y `a.b`) se pisarían y recargar uno borraría las acciones del otro.
+            let note = tr("the name cannot contain “.”").to_string();
+            self.warn(fill(tr("Plugin “{name}” was not loaded: {note}"), &[("name", name), ("note", &note)]));
+            return Slot { id, path: path.to_path_buf(), rt: None, note: Some(note) };
+        }
         if name == RESERVED {
             let note = fill(tr("the name “{name}” is reserved"), &[("name", RESERVED)]);
             self.warn(fill(tr("Plugin “{name}” was not loaded: {note}"), &[("name", name), ("note", &note)]));
@@ -188,8 +199,14 @@ impl Host {
         if self.disabled.iter().any(|d| d == name) {
             return Slot { id, path: path.to_path_buf(), rt: None, note: None };
         }
-        let env =
-            Env { timeout: self.timeout, shared: &self.shared, cmd: &self.cmd, out: &self.out, config: &self.config };
+        let env = Env {
+            timeout: self.timeout,
+            shared: &self.shared,
+            cmd: &self.cmd,
+            out: &self.out,
+            config: &self.config,
+            marca: procesos::marca(&self.sesion, name),
+        };
         let rt = Rc::new(Runtime::start(name, path, &env));
         let specs = std::mem::take(&mut lock(&rt.data).actions);
         for spec in specs {
@@ -239,6 +256,8 @@ impl Host {
         if let Some(rt) = pos.and_then(|i| self.slots[i].rt.take()) {
             self.orphans.extend(lock(&rt.data).spawns.keys().copied());
         }
+        // Lo que lanzó la versión vieja no sigue corriendo a nombre de la nueva.
+        procesos::matar(&procesos::marca(&self.sesion, &id.0), false);
         let path = self.dir.join(&id.0);
         if !path.join("init.lua").is_file() {
             // Ya no está: se quita de la lista.
@@ -405,6 +424,13 @@ impl Host {
             }
         }
         None
+    }
+}
+
+impl Drop for Host {
+    /// Al cerrar nido (o soltar el host) no quedan procesos de plugins corriendo.
+    fn drop(&mut self) {
+        procesos::matar(&format!("{}:", self.sesion), true);
     }
 }
 

@@ -158,7 +158,7 @@ struct Drag {
 /// Lo que define el orden visible: si no cambia, no se vuelve a ordenar.
 #[derive(Clone, Debug, PartialEq)]
 struct OrderKey {
-    /// Firma acumulada de todas las entradas, en orden del listado.
+    /// [`Listing::revision`](nido_core::state::Listing::revision) con que se armó.
     acc: u64,
     len: usize,
     sort: Sort,
@@ -195,6 +195,9 @@ pub struct ListView {
     order: Vec<usize>,
     ids: Vec<EntryId>,
     order_key: Option<OrderKey>,
+    /// El orden sin el texto del filtro y su clave (con el texto vacío): cada tecla del filtro
+    /// solo filtra esto, sin volver a ordenar.
+    base: Option<(OrderKey, Vec<usize>)>,
     generation: Option<u64>,
     // Scroll.
     scroll: f32,
@@ -243,6 +246,7 @@ impl ListView {
             order: vec![],
             ids: vec![],
             order_key: None,
+            base: None,
             generation: None,
             scroll: 0.0,
             glide: crate::glide::Glide::default(),
@@ -454,18 +458,9 @@ impl ListView {
     fn update_order(&mut self, pane: &Pane, cx: &mut Cx) -> bool {
         let entries = &pane.listing.entries;
         let n = entries.len();
-        let prev_len = self.order_key.as_ref().map(|k| k.len);
-        let mut acc = SEED;
-        let mut acc_at_prev = None;
-        for (i, e) in entries.iter().enumerate() {
-            if Some(i) == prev_len {
-                acc_at_prev = Some(acc);
-            }
-            acc = mix(acc, entry_sig(e));
-        }
-        if prev_len == Some(n) {
-            acc_at_prev = Some(acc);
-        }
+        // La revisión del listado en vez de recorrer todas las entradas en cada `sync` (con un
+        // millón, recorrerlas en cada tanda del listado era cuadrático).
+        let acc = pane.listing.revision();
         let key = OrderKey { acc, len: n, sort: pane.sort.clone(), filter: pane.filter.clone() };
         if self.order_key.as_ref() == Some(&key) {
             return false;
@@ -474,8 +469,30 @@ impl ListView {
         let prev = self.order_key.take();
         let same_view = prev.as_ref().is_some_and(|p| p.sort == key.sort && p.filter == key.filter)
             && !matches!(sort.key, SortKey::Column(_));
-        let appended = same_view && prev.as_ref().is_some_and(|p| p.len < n && acc_at_prev == Some(p.acc));
-        self.order = if appended {
+        let appended = same_view && prev.as_ref().is_some_and(|p| p.len < n && pane.listing.only_appended_since(p.acc));
+        // Solo cambió el texto del filtro: se filtra el orden sin texto (la base), sin ordenar.
+        let only_text = !matches!(sort.key, SortKey::Column(_))
+            && prev.as_ref().is_some_and(|p| {
+                p.acc == key.acc
+                    && p.len == key.len
+                    && p.sort == key.sort
+                    && p.filter.show_hidden == key.filter.show_hidden
+                    && p.filter.globs == key.filter.globs
+                    && p.filter.pattern != key.filter.pattern
+            });
+        self.order = if only_text {
+            let mut base_key = key.clone();
+            base_key.filter.pattern.clear();
+            if self.base.as_ref().is_none_or(|(k, _)| *k != base_key) {
+                let b = if prev.as_ref().is_some_and(|p| p.filter.pattern.is_empty()) {
+                    std::mem::take(&mut self.order)
+                } else {
+                    sort::sorted(entries, pane.visible_without_pattern(), sort)
+                };
+                self.base = Some((base_key, b));
+            }
+            pane.filter_pattern(self.base.as_ref().map(|(_, b)| b.clone()).unwrap_or_default())
+        } else if appended {
             let from = prev.as_ref().map_or(0, |p| p.len);
             let new: Vec<usize> = pane.visible_unsorted().into_iter().filter(|&i| i >= from).collect();
             let new = sort::sorted(entries, new, sort);
@@ -1228,8 +1245,6 @@ fn entry_sig(e: &Entry) -> u64 {
         None => mix(h, 0),
     }
 }
-
-const SEED: u64 = 0x2545_f491_4f6c_dd1d;
 
 /// `a` va antes que `b` con este orden. `nido_core::sort` no expone el comparador, así que se
 /// le pregunta con dos elementos (el orden es total: los nombres de una carpeta no se repiten,

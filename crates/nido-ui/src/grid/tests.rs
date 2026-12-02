@@ -531,6 +531,35 @@ fn cambio_de_filtro_y_de_zoom_actualizan_el_orden() {
     assert_eq!(ultimo.name_lossy(), "zzzzzzzzzzzz.png");
 }
 
+/// Cada tecla del filtro filtra el orden sin texto que ya estaba (no vuelve a ordenar) y da lo
+/// mismo que ordenar de cero; un renombre invalida esa base.
+#[test]
+fn filtro_por_tecla_filtra_la_base_igual_que_ordenar() {
+    let (mut s, pid) = state_with(3_000, 2);
+    let mut env = Env::new();
+    let mut g = ready(&mut env, &s, pid, BOUNDS);
+    let igual = |g: &GridView, s: &State, what: &str| {
+        let p = s.pane(pid).unwrap();
+        let full: Vec<String> =
+            p.visible_order().iter().map(|&i| p.listing.entries[i].name_lossy().into_owned()).collect();
+        let vista: Vec<String> = g.visible_ids(s).map(|e| e.name_lossy().into_owned()).collect();
+        assert_eq!(vista, full, "{what}");
+    };
+    for t in ["1", "12", "zona-0012", "12", "", "9"] {
+        s.pane_mut(pid).unwrap().filter.pattern = t.into();
+        sync(&mut g, &mut env, &s);
+        igual(&g, &s, t);
+    }
+    let p = s.pane_mut(pid).unwrap();
+    let e = p.listing.entries[1].clone();
+    p.listing.rename(&e.path, Entry { name: "a-99999.png".into(), path: "/prueba/a-99999.png".into(), ..e });
+    sync(&mut g, &mut env, &s);
+    igual(&g, &s, "renombre con texto");
+    s.pane_mut(pid).unwrap().filter.pattern = "99".into();
+    sync(&mut g, &mut env, &s);
+    igual(&g, &s, "tecla tras el renombre");
+}
+
 #[test]
 fn mientras_carga_no_reordena_a_cada_tanda() {
     let (mut s, pid) = state_with(2_000, 2);
