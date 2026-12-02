@@ -8,13 +8,13 @@ use nido_core::geom::{Point, Rect};
 use nido_px::{Align, Canvas, Color, Overflow, TextStyle, Weight};
 
 /// El color de las carpetas: el que puso un plugin con `view.folder_color` (`accent` o
-/// `#rrggbb`), o uno neutro sacado del texto secundario del tema.
+/// `#rrggbb`), el `folder` del tema, o uno neutro sacado del texto secundario.
 pub fn folder_color(cx: &Cx) -> Color {
     let k = &cx.theme.colors;
     match cx.state.folder_color.as_deref() {
         Some("accent") => k.accent,
         Some(s) => Color::parse(s).unwrap_or(k.fg_dim),
-        None => k.fg_dim,
+        None => k.folder.unwrap_or(k.fg_dim),
     }
 }
 
@@ -43,6 +43,12 @@ pub fn paint_page(canvas: &mut Canvas, ibox: Rect, e: &Entry, opacity: f32, cx: 
     let page = Rect::new(ibox.x + s * 0.22, ibox.y + s * 0.06, s * 0.56, s * 0.8);
     let a = |v: u8| (v as f32 * opacity) as u8;
     canvas.fill_rounded(page.translate(0.0, 1.0), s * 0.06, Color::rgba(0, 0, 0, a(70)));
+    // Sobre un fondo claro la hoja blanca se perdería: lleva un borde del tema.
+    let bg = cx.theme.colors.bg;
+    if bg.r as u32 + bg.g as u32 + bg.b as u32 > 3 * 200 {
+        let b = cx.theme.colors.border;
+        canvas.fill_rounded(page.inset(-1.0), s * 0.06 + 1.0, b.with_alpha((b.a as f32 * opacity) as u8));
+    }
     canvas.fill_rounded(page, s * 0.06, Color::rgba(255, 255, 255, a(255)));
     let name = e.name.to_string_lossy();
     let ext: String = match name.rsplit_once('.') {

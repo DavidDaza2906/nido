@@ -25,6 +25,15 @@ fn los_ejemplos_cargan_sin_errores() {
     }
     assert!(h.notices().is_empty());
 }
+#[test]
+fn el_plugin_del_tema_macos_carga_sin_avisos() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/themes/macos/nido/plugins");
+    let h = load(&dir, 200);
+    let infos = h.host.plugins();
+    assert_eq!(infos.len(), 1);
+    assert!(infos[0].enabled, "{:?}", infos[0].error);
+    assert!(h.notices().is_empty(), "{:?}", h.notices());
+}
 
 // ---------------------------------------------------------------- preview-md
 

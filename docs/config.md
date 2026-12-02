@@ -460,6 +460,7 @@ recarga en vivo al cambiar. Todas las claves son opcionales. Los colores son `"#
 | `warning` | `#e8c26b` | avisos |
 | `success` | `#9fd49b` | éxito |
 | `shadow` | `#00000066` | sombras |
+| `folder` | (sin valor) | color de las carpetas; sin él son neutras. Un plugin con `view.folder_color` lo pisa |
 
 ### `[metrics]`
 

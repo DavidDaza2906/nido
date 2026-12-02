@@ -1,0 +1,38 @@
+# macOS Finder (macOS 26 Tahoe), claro. Parte del tema "macos": ver ../README.md.
+# La fuente del sistema de Apple (SF Pro) no es libre: Inter es la más parecida. Si tienes
+# SF Pro instalada, cambia family por "SF Pro Text".
+
+[colors]
+bg = "#ffffff"              # área de archivos: blanco puro, como Finder
+surface = "#f2f2f5"         # barra lateral y barras (translúcidas con sidebar_opacity)
+surface_alt = "#e6e6eb"     # campo de búsqueda, selector de vista
+fg = "#1d1d1f"              # labelColor
+fg_dim = "#86868b"          # secondaryLabelColor
+accent = "#007aff"          # systemBlue
+accent_fg = "#ffffff"
+selection = "#0064e1"       # selección de Finder con la ventana activa
+selection_fg = "#ffffff"
+hover = "#0000000a"
+border = "#e3e3e6"          # separatorColor, casi invisible
+danger = "#d70015"
+warning = "#b25000"
+success = "#1e7f36"
+shadow = "#0000002e"
+folder = "#5aaef3"          # carpetas azul claro, pestaña más oscura
+
+[metrics]
+radius = 12.0               # Tahoe redondea más que antes
+radius_small = 6.0
+padding = 8.0
+gap = 6.0
+row_height = 24.0           # filas de la lista de Finder
+sidebar_row_height = 28.0
+grid_icon = [32.0, 48.0, 64.0, 96.0, 128.0]
+list_icon = 16.0
+border_width = 1.0
+
+[font]
+family = "Inter"
+size = 13.0
+size_small = 11.0
+monospace = "monospace"

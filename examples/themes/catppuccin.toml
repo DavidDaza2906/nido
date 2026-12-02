@@ -1,0 +1,35 @@
+# Catppuccin Mocha (catppuccin.com), acento mauve. Copiar a ~/.config/nido/theme.toml.
+[colors]
+bg = "#1e1e2e"
+surface = "#181825"
+surface_alt = "#313244"
+fg = "#cdd6f4"
+fg_dim = "#a6adc8"
+accent = "#cba6f7"
+accent_fg = "#11111b"
+selection = "#45475a"
+selection_fg = "#cdd6f4"
+hover = "#cdd6f414"
+border = "#45475a"
+danger = "#f38ba8"
+warning = "#f9e2af"
+success = "#a6e3a1"
+shadow = "#00000080"
+folder = "#89b4fa"
+
+[metrics]
+radius = 12.0
+radius_small = 6.0
+padding = 8.0
+gap = 6.0
+row_height = 28.0
+sidebar_row_height = 30.0
+grid_icon = [32.0, 48.0, 64.0, 96.0, 128.0]
+list_icon = 20.0
+border_width = 1.0
+
+[font]
+family = "Noto Sans"
+size = 13.0
+size_small = 11.0
+monospace = "monospace"

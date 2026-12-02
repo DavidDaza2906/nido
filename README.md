@@ -157,6 +157,21 @@ show_hidden = true
 terminal = ["foot", "--working-directory", "{dir}"]
 ```
 
+### Themes
+
+Ready-made themes live in [`examples/themes/`](examples/themes/): `material` (Material Design
+3), `gruvbox` and `catppuccin` (Mocha). Copy one to `~/.config/nido/theme.toml`; it applies live.
+
+[`macos`](examples/themes/macos/) goes further and shows how far nido can be modded without
+touching its code: a theme, a layout, a few config keys and a small Lua plugin with Finder
+shortcuts turn it into a macOS 26 Finder look-alike. Try it without touching your own config:
+
+```sh
+XDG_CONFIG_HOME="$PWD/examples/themes/macos" nido
+```
+
+![the macos theme, icon and list views](docs/shots/readme/macos.png)
+
 ## Writing plugins
 
 A plugin is a folder `~/.config/nido/plugins/<name>/` with an `init.lua`. It runs on LuaJIT with

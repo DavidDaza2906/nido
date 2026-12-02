@@ -207,6 +207,10 @@ pub struct Colors {
     pub success: Color,
     #[serde(default = "dc::shadow")]
     pub shadow: Color,
+    /// Color de las carpetas; sin él, neutras (sale de `fg_dim`). Un plugin con
+    /// `view.folder_color` lo pisa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Color>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

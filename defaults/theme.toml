@@ -18,6 +18,7 @@ danger = "#ffb4ab"
 warning = "#e8c26b"
 success = "#9fd49b"
 shadow = "#00000066"
+# folder = "#rrggbb"        # color de las carpetas (sin él, neutras)
 
 [metrics]
 radius = 10.0               # bordes redondeados de paneles y botones

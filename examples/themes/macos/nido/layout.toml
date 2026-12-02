@@ -1,0 +1,15 @@
+# Parte del tema "macos": barra de herramientas y paneles como Finder.
+sidebar = true
+sidebar_width = 200.0
+pathbar = "crumbs"
+pathbar_position = "bottom"  # la barra de ruta de Finder, abajo
+statusbar = true
+tabs = "auto"
+toolbar = [
+  { action = "nav.back", icon = "go-previous", label = "←" },
+  { action = "nav.forward", icon = "go-next", label = "→" },
+  { action = "ui.title" },
+  { action = "ui.view" },
+  { action = "win.palette", icon = "view-more-horizontal", label = "⋯" },
+  { action = "ui.search" },
+]
