@@ -306,14 +306,6 @@ pub(crate) fn ornate(canvas: &mut Canvas, r: Rect, radius: f32, kind: Ornate, t:
             Color::rgba(255, 236, 190, 70),
         );
     }
-    // Remaches de oro en los extremos de los controles anchos.
-    if r.w > r.h * 2.2 && kind != Ornate::Well {
-        for x in [r.x + r.h * 0.38, r.right() - r.h * 0.38] {
-            let d = Rect::new(x - 2.0, r.y + r.h / 2.0 - 2.0, 4.0, 4.0);
-            canvas.fill_rounded(d.translate(0.0, 0.8), 2.0, Color::rgba(0, 0, 0, 160));
-            vgradient(canvas, d, d, 2.0, tone(0.6), tone(-0.3));
-        }
-    }
     true
 }
 

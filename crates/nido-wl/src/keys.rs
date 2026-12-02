@@ -131,8 +131,50 @@ pub fn is_modifier(code: u32) -> bool {
 /// la tecla `<>` de los teclados ISO). Ese nombre nunca coincide con un atajo de `keymap.toml`,
 /// pero el texto de la tecla igual llega. `None` para los modificadores.
 pub fn key_for(code: u32) -> Option<KeyName> {
+    key_for_sym(code, 0)
+}
+
+/// Nombre por el keysym de xkb, solo para letras latinas, dígitos y teclas especiales (la
+/// puntuación cambia de lugar entre distribuciones y sus atajos siguen la posición).
+fn sym_name(sym: u32) -> Option<String> {
+    Some(match sym {
+        0x61..=0x7a => char::from_u32(sym)?.to_string(),
+        0x41..=0x5a => char::from_u32(sym + 0x20)?.to_string(),
+        0x30..=0x39 => char::from_u32(sym)?.to_string(),
+        0x20 => "space".into(),
+        0xff1b => "escape".into(),
+        0xff0d => "return".into(),
+        0xff8d => "kp_enter".into(),
+        0xff09 | 0xfe20 => "tab".into(),
+        0xff08 => "backspace".into(),
+        0xffff => "delete".into(),
+        0xff63 => "insert".into(),
+        0xff50 => "home".into(),
+        0xff57 => "end".into(),
+        0xff51 => "left".into(),
+        0xff52 => "up".into(),
+        0xff53 => "right".into(),
+        0xff54 => "down".into(),
+        0xff55 => "page_up".into(),
+        0xff56 => "page_down".into(),
+        0xff67 => "menu".into(),
+        0xff61 => "print".into(),
+        0xffbe..=0xffd5 => format!("f{}", sym - 0xffbe + 1),
+        _ => return None,
+    })
+}
+
+/// La tecla de `code` con keysym `sym` (0: sin keysym). Si el keysym es una letra latina, un
+/// dígito o una tecla especial, manda el keysym: así funcionan los teclados virtuales (`wtype`,
+/// teclados en pantalla, escritorio remoto), que suben su propio mapa con códigos cualquiera, y
+/// las distribuciones como AZERTY o Dvorak. Si no (cirílico, griego, puntuación), manda la
+/// posición física en US: `ctrl+c` sigue siendo la misma tecla en `ru`.
+pub fn key_for_sym(code: u32, sym: u32) -> Option<KeyName> {
     if is_modifier(code) {
         return None;
+    }
+    if let Some(n) = sym_name(sym) {
+        return Some(KeyName(n));
     }
     Some(KeyName(match key_name(code) {
         Some(n) => n.to_string(),
@@ -171,6 +213,21 @@ pub fn clean_text(utf8: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_keysym_manda_en_letras_y_especiales_y_la_posicion_en_lo_demas() {
+        // wtype: su mapa pone «n» en el código 1 (Escape en US).
+        assert_eq!(key_for_sym(1, 0x6e).unwrap().0, "n");
+        assert_eq!(key_for_sym(1, 0x4e).unwrap().0, "n");
+        assert_eq!(key_for_sym(9, 0xffbf).unwrap().0, "f2");
+        assert_eq!(key_for_sym(1, 0xff1b).unwrap().0, "escape");
+        // ruso: «с» (cirílico) en la posición de la c → sigue siendo «c».
+        assert_eq!(key_for_sym(46, 0x6d3).unwrap().0, "c");
+        // español: la tecla de la posición «minus» da «'»: sigue siendo «minus».
+        assert_eq!(key_for_sym(12, 0x27).unwrap().0, "minus");
+        // sin keysym, como antes.
+        assert_eq!(key_for(46).unwrap().0, "c");
+    }
     use nido_core::input::KeyChord;
 
     #[test]

@@ -1658,7 +1658,7 @@ impl KeyboardHandler for WlState {
         self.press_serial = serial;
         self.last_time = e.time;
         let Some(sid) = self.kb_focus.as_ref().and_then(|w| self.sid_of(w)) else { return };
-        let Some(key) = keys::key_for(e.raw_code) else { return };
+        let Some(key) = keys::key_for_sym(e.raw_code, e.keysym.raw()) else { return };
         let text = keys::clean_text(e.utf8);
         self.last_press = Some((e.raw_code, text.clone()));
         let ev = UiEvent::Key { key, mods: self.mods, text, pressed: true, repeat: false };
@@ -1669,7 +1669,7 @@ impl KeyboardHandler for WlState {
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
         // Repetición que manda el compositor (wl_keyboard v10).
         let Some(sid) = self.kb_focus.as_ref().and_then(|w| self.sid_of(w)) else { return };
-        let Some(key) = keys::key_for(e.raw_code) else { return };
+        let Some(key) = keys::key_for_sym(e.raw_code, e.keysym.raw()) else { return };
         let text = match &self.last_press {
             Some((c, t)) if *c == e.raw_code => t.clone(),
             _ => keys::clean_text(e.utf8),
@@ -1683,7 +1683,7 @@ impl KeyboardHandler for WlState {
             self.stop_repeat();
         }
         let Some(sid) = self.kb_focus.as_ref().and_then(|w| self.sid_of(w)) else { return };
-        let Some(key) = keys::key_for(e.raw_code) else { return };
+        let Some(key) = keys::key_for_sym(e.raw_code, e.keysym.raw()) else { return };
         self.input(sid, UiEvent::Key { key, mods: self.mods, text: None, pressed: false, repeat: false });
     }
 
