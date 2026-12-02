@@ -301,7 +301,7 @@ fn muchos_cambios_terminan_en_el_estado_correcto() {
 }
 
 #[test]
-fn carpeta_vigilada_borrada_pide_rescan() {
+fn carpeta_vigilada_borrada_avisa_con_el_ancestro() {
     let d = TempDir::new("borrada");
     let sub = d.path().join("sub");
     std::fs::create_dir(&sub).unwrap();
@@ -309,8 +309,11 @@ fn carpeta_vigilada_borrada_pide_rescan() {
     let (sink, rx) = canal();
     s.handle(Command::Watch { loc: Location::local(&sub) }, &sink);
     std::fs::remove_dir(&sub).unwrap();
-    let ev = esperar(&rx, T, |e| matches!(e, Event::Changed { .. }));
-    assert!(matches!(ev, Event::Changed { diff: Diff { rescan: true, .. }, .. }), "{ev:?}");
+    let ev = esperar(&rx, T, |e| matches!(e, Event::WatchLost { .. }));
+    assert!(
+        matches!(&ev, Event::WatchLost { loc, fallback } if *loc == Location::local(&sub) && fallback == d.path()),
+        "{ev:?}"
+    );
     // El kernel soltó la vigilancia: un Watch nuevo (si la carpeta vuelve) la agrega otra vez.
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(s.watched_count(), 0);
@@ -321,7 +324,7 @@ fn carpeta_vigilada_borrada_pide_rescan() {
 }
 
 #[test]
-fn carpeta_vigilada_movida_pide_rescan_y_se_suelta() {
+fn carpeta_vigilada_movida_avisa_y_se_vuelve_a_vigilar() {
     let d = TempDir::new("movida");
     let sub = d.path().join("sub");
     let otra = d.path().join("otra");
@@ -330,9 +333,9 @@ fn carpeta_vigilada_movida_pide_rescan_y_se_suelta() {
     let (sink, rx) = canal();
     s.handle(Command::Watch { loc: Location::local(&sub) }, &sink);
     std::fs::rename(&sub, &otra).unwrap();
-    let ev = esperar(&rx, T, |e| matches!(e, Event::Changed { .. }));
+    let ev = esperar(&rx, T, |e| matches!(e, Event::WatchLost { .. }));
     assert!(
-        matches!(&ev, Event::Changed { loc, diff: Diff { rescan: true, .. } } if *loc == Location::local(&sub)),
+        matches!(&ev, Event::WatchLost { loc, fallback } if *loc == Location::local(&sub) && fallback == d.path()),
         "{ev:?}"
     );
     std::thread::sleep(Duration::from_millis(20));
@@ -348,6 +351,35 @@ fn carpeta_vigilada_movida_pide_rescan_y_se_suelta() {
     d.file("sub/x", b"");
     let ev = esperar(&rx, T, |e| matches!(e, Event::Changed { .. }));
     assert!(matches!(&ev, Event::Changed { loc, .. } if *loc == Location::local(&sub)), "{ev:?}");
+    s.shutdown();
+}
+
+/// Aceptación: renombrar la carpeta que muestra un panel lo lleva al padre, que se vigila y
+/// sigue recibiendo cambios (antes el watcher quedaba sordo).
+#[test]
+fn panel_en_carpeta_renombrada_sigue_oyendo() {
+    let d = TempDir::new("sordo");
+    let sub = d.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let mut st = nido_core::State::new(
+        Location::local(&sub),
+        nido_core::config::Config::default(),
+        nido_core::config::Layout::default(),
+    );
+    let mut s = FsService::new();
+    let (sink, rx) = canal();
+    s.handle(Command::Watch { loc: Location::local(&sub) }, &sink);
+    std::fs::rename(&sub, d.path().join("otro_nombre")).unwrap();
+    let ev = esperar(&rx, T, |e| matches!(e, Event::WatchLost { .. }));
+    let r = st.apply(&ev);
+    assert!(r.locations && !r.relist.is_empty());
+    assert_eq!(st.windows[0].pane().location, Location::local(d.path()));
+    for k in st.watched() {
+        s.handle(Command::Watch { loc: k.location() }, &sink);
+    }
+    d.file("despues.txt", b"");
+    let ev = esperar(&rx, T, |e| matches!(e, Event::Changed { .. }));
+    assert!(matches!(&ev, Event::Changed { loc, .. } if *loc == Location::local(d.path())), "{ev:?}");
     s.shutdown();
 }
 

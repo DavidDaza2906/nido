@@ -314,3 +314,49 @@ fn otro_cliente_no_cierra_ni_responde_ni_roba_el_pedido() {
     let m = b.siguiente();
     assert_eq!(m.header().reply_serial().map(|n| n.get()), Some(s_ping), "{m:?}");
 }
+
+#[test]
+fn limitador_deja_la_rafaga_legitima_y_frena_la_inundacion() {
+    let t0 = std::time::Instant::now();
+    let mut l = Limitador::default();
+    let r = |n: usize| vec![PathBuf::from(format!("/tmp/c{n}"))];
+    // Un SUPER+E y un xdg-open pasan al instante.
+    assert!(l.admite(t0, "ShowFolders", &r(0)));
+    assert!(l.admite(t0, "ShowItems", &r(1)));
+    // El mismo pedido repetido enseguida se junta con el anterior.
+    assert!(!l.admite(t0, "ShowFolders", &r(0)));
+    // 300 pedidos distintos en el mismo instante: solo pasa lo que queda de la ráfaga.
+    let pasan = (2..302).filter(|&n| l.admite(t0, "ShowFolders", &r(n))).count();
+    assert_eq!(pasan, 2);
+    // Con el tiempo se recupera, a razón de uno por segundo.
+    let t1 = t0 + Duration::from_secs(3);
+    let pasan = (400..410).filter(|&n| l.admite(t1, "ShowFolders", &r(n))).count();
+    assert_eq!(pasan, 3);
+    // Pasada la ventana, el mismo pedido vuelve a valer.
+    assert!(l.admite(t0 + Duration::from_secs(10), "ShowFolders", &r(0)));
+}
+
+#[test]
+fn show_folders_en_rafaga_no_abre_una_ventana_por_llamada() {
+    let _p = Perro::nuevo();
+    let bus = PrivateBus::new();
+    let (tx, rx) = channel();
+    let _s = Server::start_on(&bus.address, move |r| {
+        let _ = tx.send(r);
+    })
+    .unwrap();
+    let mut c = cliente(&bus);
+    let mut seriales = vec![];
+    for n in 0..50 {
+        let uris = vec![format!("file:///tmp/inundacion{n}")];
+        seriales.push(c.enviar(FILE_MANAGER_PATH, "org.freedesktop.FileManager1", "ShowFolders", &(uris, "")));
+    }
+    for s in seriales {
+        c.respuesta(s);
+    }
+    let mut llegaron = 0;
+    while rx.recv_timeout(Duration::from_millis(300)).is_ok() {
+        llegaron += 1;
+    }
+    assert!((1..=6).contains(&llegaron), "llegaron {llegaron}");
+}

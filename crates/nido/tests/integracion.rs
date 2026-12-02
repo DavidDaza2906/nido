@@ -253,3 +253,14 @@ fn fixture_de_estado_ida_y_vuelta() {
     assert_eq!(s.windows.len(), 1);
     assert_eq!(s.windows[0].pane().listing.entries.len(), 4);
 }
+
+#[test]
+fn filemanager1_no_abre_ventanas_sin_tope() {
+    let d = arbol("fm1");
+    let (mut app, _rx) = headless(Services::None, None, 1.0);
+    for _ in 0..(nido::app::MAX_VENTANAS_FILEMANAGER + 10) {
+        app.on_msg(Msg::Portal(Box::new(nido_portal::Request::ShowFolders(vec![d.0.clone()]))));
+    }
+    app.flush();
+    assert_eq!(app.state.windows.len(), nido::app::MAX_VENTANAS_FILEMANAGER);
+}

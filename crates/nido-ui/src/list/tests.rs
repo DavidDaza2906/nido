@@ -531,6 +531,36 @@ fn orden_incremental_igual_al_completo() {
     }
 }
 
+/// Cada tecla del filtro filtra el orden ya armado (sin volver a ordenar) y da lo mismo que
+/// ordenar de cero, también al borrar letras, cambiar el orden o al llegar cambios.
+#[test]
+fn filtro_por_tecla_igual_que_ordenar_de_cero() {
+    let mut fx = Fx::new(many(3000));
+    let mut v = fx.view(B);
+    fx.sync(&mut v);
+    let check = |fx: &mut Fx, v: &mut ListView, what: &str| {
+        fx.sync(v);
+        let pane = fx.state.windows[0].pane();
+        let full: Vec<EntryId> = pane.visible_order().iter().map(|&i| pane.listing.entries[i].id).collect();
+        assert_eq!(v.order(), full, "{what}");
+    };
+    for t in ["1", "12", "123", "12", "", "9", "99"] {
+        fx.pane_mut().filter.pattern = t.into();
+        check(&mut fx, &mut v, t);
+    }
+    fx.pane_mut().sort.desc = true;
+    check(&mut fx, &mut v, "desc con texto");
+    fx.pane_mut().filter.pattern = "9".into();
+    check(&mut fx, &mut v, "borrar una letra tras cambiar el orden");
+    let e = fx.pane_mut().listing.entries[0].clone();
+    fx.pane_mut()
+        .listing
+        .rename(&e.path, Entry { name: "999-nuevo".into(), path: "/tmp/nido-lista/999-nuevo".into(), ..e });
+    check(&mut fx, &mut v, "renombre");
+    fx.pane_mut().filter.pattern = "99".into();
+    check(&mut fx, &mut v, "tecla tras el renombre");
+}
+
 #[test]
 fn cache_de_layouts_por_entrada() {
     let mut fx = Fx::new(many(2000));

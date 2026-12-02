@@ -231,3 +231,6 @@ the replaced item was kept as {path}	lo reemplazado se conservó como {path}
 {path}: it changed after the operation, left in place	{path}: cambió después de la operación, se deja
 {path}: the temporary file was replaced while copying; nothing was put in place	{path}: cambiaron el temporal mientras se copiaba; no se puso nada en su lugar
 the vault did not appear mounted	la bóveda no apareció montada
+the name cannot contain “.”	el nombre no puede llevar «.»
+nido.fs.lines: {n} files are already open	nido.fs.lines: ya hay {n} archivos abiertos
+nido.cmd.run: the program name cannot contain “=”	nido.cmd.run: el nombre del programa no puede llevar «=»

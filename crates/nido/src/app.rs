@@ -39,7 +39,7 @@ use nido_core::i18n::{fill, tr};
 use nido_core::ids::{JobId, SurfaceId, WindowId};
 use nido_core::input::UiEvent;
 use nido_core::location::Location;
-use nido_core::state::{Pane, Panes, PickResult, Tab, Window};
+use nido_core::state::{Pane, Panes, PickResult, Tab, WatchKey, Window};
 use nido_core::{Registry, Router, State};
 use nido_lua::HostEvent;
 use nido_px::{Backend, Canvas};
@@ -49,6 +49,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Ventanas abiertas a partir de las cuales FileManager1 (que cualquier proceso del bus puede
+/// llamar) ya no abre más.
+pub const MAX_VENTANAS_FILEMANAGER: usize = 32;
 
 /// Lo que llega al hilo de la UI desde otros hilos.
 #[derive(Debug)]
@@ -867,6 +871,10 @@ impl App {
                     self.cmd.send(Command::ResolveMime { paths, deep: false });
                 }
             }
+            Event::WatchLost { loc: Location::Local(p), .. } => {
+                // El kernel ya la soltó: olvidarla para que la reconciliación pida otro `Watch`.
+                self.watches.forget(&WatchKey::Local(p.clone()));
+            }
             Event::UndoPushed { job, .. } => {
                 self.undoable.insert(*job);
             }
@@ -1042,6 +1050,12 @@ impl App {
     // ------------------------------------------------------------------ portal
 
     fn portal(&mut self, r: nido_portal::Request) {
+        // FileManager1 lo puede llamar cualquiera: con tantas ventanas abiertas, no abre más.
+        let de_filemanager = !matches!(r, nido_portal::Request::Pick { .. });
+        if de_filemanager && self.state.windows.len() >= MAX_VENTANAS_FILEMANAGER {
+            log::warn!("FileManager1: ya hay {} ventanas; no se abre otra", self.state.windows.len());
+            return;
+        }
         match r {
             nido_portal::Request::Pick { pick, folder, parent_window: _, reply } => {
                 let loc = Location::Local(folder.unwrap_or_else(home));
@@ -1513,6 +1527,8 @@ impl App {
         for (_, r) in self.replies.drain() {
             r.send(PickResult::Cancelled);
         }
+        // Soltar el host mata los procesos que lanzaron los plugins (`nido.cmd.run`).
+        self.res.plugins.host = None;
         self.router.shutdown();
     }
 }

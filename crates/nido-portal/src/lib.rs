@@ -53,6 +53,7 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use zbus::connection::Builder;
 use zbus::fdo::{self, RequestNameFlags, RequestNameReply};
 use zbus::wire::ObjectPath;
@@ -469,15 +470,66 @@ impl RequestObject {
     }
 }
 
+/// Rutas que se atienden por llamada a FileManager1; el resto se ignora.
+pub const MAX_RUTAS_POR_PEDIDO: usize = 8;
+/// Pedidos seguidos que pasan sin esperar (una ráfaga legítima: SUPER+E, xdg-open…).
+const RAFAGA: f64 = 4.0;
+/// Pedidos por segundo que se recuperan después de la ráfaga.
+const POR_SEGUNDO: f64 = 1.0;
+/// Un pedido idéntico (mismo método y mismas rutas) dentro de esta ventana se junta con el anterior.
+const VENTANA_DUPLICADOS: Duration = Duration::from_secs(2);
+
+/// Tope de pedidos de FileManager1: cualquier proceso del bus puede llamarlo, y cada pedido abre
+/// una ventana. Cubeta de fichas (ráfaga de [`RAFAGA`], luego [`POR_SEGUNDO`]) y los repetidos
+/// recientes se juntan. Va aparte del bus para probarlo con un reloj de mentira.
+#[derive(Debug)]
+pub struct Limitador {
+    fichas: f64,
+    ultimo: Option<Instant>,
+    recientes: Vec<(Instant, String, Vec<PathBuf>)>,
+}
+
+impl Default for Limitador {
+    fn default() -> Self {
+        Limitador { fichas: RAFAGA, ultimo: None, recientes: vec![] }
+    }
+}
+
+impl Limitador {
+    /// `true` si el pedido pasa (y lo cuenta); `false` si es repetido o se pasó del tope.
+    pub fn admite(&mut self, ahora: Instant, metodo: &str, rutas: &[PathBuf]) -> bool {
+        if let Some(u) = self.ultimo {
+            let dt = ahora.saturating_duration_since(u).as_secs_f64();
+            self.fichas = (self.fichas + dt * POR_SEGUNDO).min(RAFAGA);
+        }
+        self.ultimo = Some(ahora);
+        self.recientes.retain(|(t, _, _)| ahora.saturating_duration_since(*t) < VENTANA_DUPLICADOS);
+        if self.recientes.iter().any(|(_, m, r)| m == metodo && r == rutas) {
+            return false;
+        }
+        if self.fichas < 1.0 {
+            return false;
+        }
+        self.fichas -= 1.0;
+        self.recientes.push((ahora, metodo.to_string(), rutas.to_vec()));
+        true
+    }
+}
+
 /// `org.freedesktop.FileManager1`.
 struct FileManager {
     on_request: OnRequest,
+    limite: Mutex<Limitador>,
 }
 
 impl FileManager {
     fn show(&self, member: &str, uris: Vec<String>, make: fn(Vec<PathBuf>) -> Request) {
+        if uris.len() > MAX_RUTAS_POR_PEDIDO {
+            log::warn!("nido-portal: {member}: {} URIs; se atienden {MAX_RUTAS_POR_PEDIDO}", uris.len());
+        }
         let paths: Vec<PathBuf> = uris
             .iter()
+            .take(MAX_RUTAS_POR_PEDIDO)
             .filter_map(|u| {
                 let p = uri_to_path(u);
                 if p.is_none() {
@@ -486,9 +538,15 @@ impl FileManager {
                 p
             })
             .collect();
-        if !paths.is_empty() {
-            deliver(&self.on_request, make(paths));
+        if paths.is_empty() {
+            return;
         }
+        let pasa = self.limite.lock().map(|mut l| l.admite(Instant::now(), member, &paths)).unwrap_or(false);
+        if !pasa {
+            log::warn!("nido-portal: {member}: pedido repetido o demasiados seguidos; se ignora");
+            return;
+        }
+        deliver(&self.on_request, make(paths));
     }
 }
 
@@ -599,7 +657,7 @@ async fn run(
         };
         let conn = b
             .serve_at(PORTAL_PATH, FileChooser { shared: shared.clone(), on_request: on_request.clone() })
-            .serve_at(FILE_MANAGER_PATH, FileManager { on_request: on_request.clone() })
+            .serve_at(FILE_MANAGER_PATH, FileManager { on_request: on_request.clone(), limite: Mutex::default() })
             .build()
             .await
             .map_err(|e| fill(tr("nido-portal: could not connect to D-Bus: {e}"), &[("e", &e.to_string())]))?;
