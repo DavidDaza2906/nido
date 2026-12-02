@@ -521,6 +521,32 @@ impl Sidebar {
     /// Una fila de lugar o dispositivo sin botón (donde el keymap puede actuar).
     fn row_icon(cx: &mut Cx, canvas: &mut Canvas, names: &[&str], dst: Rect) {
         let s = canvas.scale();
+        if cx.theme.effects.gloss {
+            // Vidrio (Frutiger Aero): cada lugar es una burbuja de su color con el dibujo en
+            // blanco, como los iconos de Vista.
+            let orb = dst.inset(-2.5);
+            let c = orb_color(names.first().copied().unwrap_or(""));
+            let white = nido_px::Color::rgba(255, 255, 255, 255);
+            let r = orb.w * 0.3;
+            crate::core::effects::vgradient(
+                canvas,
+                orb,
+                orb,
+                r,
+                c.mix(white, 0.35),
+                c.mix(nido_px::Color::rgba(0, 0, 0, 255), 0.12),
+            );
+            crate::core::effects::gloss_with(canvas, orb, r, cx.theme, 0.7);
+            for n in names {
+                if let Some(img) = cx.icons.get_mono(n, (ICON * s).round() as u32, [255, 255, 255]) {
+                    let h = canvas.upload(&img);
+                    canvas.image(&h, dst.inset(2.0), Filter::Smooth, 1.0);
+                    return;
+                }
+            }
+            return;
+        }
+        let dst = if crate::core::effects::medallion(canvas, dst.inset(-4.0), cx.theme) { dst.inset(1.5) } else { dst };
         for n in names {
             // Los iconos de lugares toman el acento del tema (matugen), como en la maqueta.
             let a = cx.theme.colors.accent;
@@ -596,6 +622,7 @@ impl Widget for Sidebar {
                     let is_trash = p.path == "trash:" || p.path == "trash:///";
                     if selected {
                         canvas.fill_rounded(r, radius, k.sidebar_selection.unwrap_or(k.accent.with_alpha(56)));
+                        crate::core::effects::gloss(canvas, r, radius, cx.theme);
                     } else if hovered && dragged.is_none() {
                         canvas.fill_rounded(r, radius, k.hover);
                     }
@@ -614,6 +641,7 @@ impl Widget for Sidebar {
                     let selected = device_is_here(d, &here);
                     if selected {
                         canvas.fill_rounded(r, radius, k.sidebar_selection.unwrap_or(k.accent.with_alpha(56)));
+                        crate::core::effects::gloss(canvas, r, radius, cx.theme);
                     } else if hovered {
                         canvas.fill_rounded(r, radius, k.hover);
                     }
@@ -645,11 +673,40 @@ impl Widget for Sidebar {
                         // libre va en la barra de estado).
                         canvas.text(&l, Point::new(r.x + 32.0, mid - cap_mid), color);
                         let track = Rect::new(r.x + 32.0, bar_y, (r.w - 40.0).max(0.0), 4.0);
-                        canvas.fill_rounded(track, 2.0, k.border);
+                        let gilt = cx.theme.effects.frame.is_some();
+                        // Con marco: un frasco hundido con filete de oro y un líquido que brilla.
+                        let track = if gilt { Rect::new(track.x, track.y - 2.0, track.w, 8.0) } else { track };
+                        if gilt {
+                            canvas.fill_rounded(
+                                track,
+                                4.0,
+                                k.bg.with_alpha(255).mix(nido_px::Color::rgba(0, 0, 0, 255), 0.6),
+                            );
+                        } else {
+                            canvas.fill_rounded(track, 2.0, k.border);
+                        }
                         if size > 0 {
                             let used = 1.0 - free as f32 / size as f32;
-                            let fill = Rect::new(track.x, track.y, (track.w * used).max(2.0).min(track.w), 4.0);
-                            canvas.fill_rounded(fill, 2.0, if used > 0.9 { k.danger } else { k.accent });
+                            let fill = Rect::new(track.x, track.y, (track.w * used).max(2.0).min(track.w), track.h);
+                            let c = if used > 0.9 { k.danger } else { k.accent };
+                            if gilt {
+                                let liq = fill.inset(1.5);
+                                let white = nido_px::Color::rgba(255, 240, 200, 255);
+                                let black = nido_px::Color::rgba(0, 0, 0, 255);
+                                crate::core::effects::vgradient(
+                                    canvas,
+                                    liq,
+                                    liq,
+                                    2.5,
+                                    c.mix(white, 0.35),
+                                    c.mix(black, 0.35),
+                                );
+                            } else {
+                                canvas.fill_rounded(fill, 2.0, c);
+                            }
+                        }
+                        if gilt {
+                            crate::core::effects::gilt_edge(canvas, track.inset(-1.0), 5.0, cx.theme);
                         }
                     } else {
                         canvas.text(&l, Point::new(r.x + 32.0, mid - cap_mid), color);
@@ -743,4 +800,21 @@ impl Widget for Sidebar {
     fn sync(&mut self, state: &State, cx: &mut Cx) -> bool {
         self.rebuild(state, cx.window, cx.theme.metrics.sidebar_row_height)
     }
+}
+
+/// El color de la burbuja de cada lugar con `effects.gloss`.
+fn orb_color(name: &str) -> nido_px::Color {
+    let rgb = match name {
+        "user-home" | "go-home" => 0x2f8ae0,
+        "user-desktop" => 0x18a3a8,
+        "folder-documents" | "text-x-generic" => 0xe08a1e,
+        "folder-download" => 0x3aa63a,
+        "folder-pictures" | "image" => 0x8a5cd0,
+        "folder-music" => 0xd84f9a,
+        "folder-videos" => 0xd8503c,
+        "user-trash" | "user-trash-full" | "user-trash-empty" | "edit-delete" => 0x6f8393,
+        "network-workgroup" | "network-server" | "folder-remote" => 0x1fa0c8,
+        _ => 0x4f78a8,
+    };
+    nido_px::Color::rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
 }

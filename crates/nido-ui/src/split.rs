@@ -93,6 +93,11 @@ impl Widget for FocusStrip {
 
     fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
         let k = &cx.theme.colors;
+        // Con la barra lateral flotante nadie pinta el fondo debajo: la franja lleva el de
+        // los archivos, para que no quede un hueco entre la barra superior y la vista.
+        if cx.layout.sidebar_style == nido_core::config::SidebarStyle::Floating {
+            canvas.fill_rect(b, k.bg);
+        }
         let Some(win) = cx.state.window(cx.window) else { return };
         let split = matches!(win.tab().panes, Panes::Split { .. });
         let side = match self.slot {

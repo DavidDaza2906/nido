@@ -615,7 +615,9 @@ impl Menu {
         let m = &t.metrics;
         let full = Rect::new(origin.x, origin.y, l.size.w, l.size.h);
         canvas.fill_rounded(full, m.radius, c.surface);
-        canvas.stroke_rounded(full, m.radius, m.border_width.max(1.0), c.border);
+        if !crate::core::effects::gilt_edge(canvas, full, m.radius, t) {
+            canvas.stroke_rounded(full, m.radius, m.border_width.max(1.0), c.border);
+        }
         let pad = m.padding;
         let scale = canvas.scale();
         let label_x = pad + if l.has_icons { ICON + m.gap } else { 0.0 };

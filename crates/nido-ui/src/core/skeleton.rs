@@ -114,6 +114,9 @@ pub const SIDEBAR_MIN: f32 = 120.0;
 /// Margen alrededor de la barra lateral flotante.
 pub const SIDEBAR_MARGIN: f32 = 8.0;
 pub const SIDEBAR_MAX: f32 = 480.0;
+/// Margen interior de las tarjetas con marco ornamental (`effects.frame`): el ancho de la
+/// moldura de oro.
+pub const FRAME_PAD: f32 = 14.0;
 pub const PREVIEW_MIN: f32 = 160.0;
 pub const PREVIEW_MAX: f32 = 900.0;
 
@@ -129,11 +132,17 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     // deja ver lo de atrás; cabecera, archivos y estado van sobre `bg`, sin tarjeta.
     let unified = layout.sidebar_style == SidebarStyle::Unified;
     let frame_fill = if floating || unified { Fill::Toolbar } else { Fill::Header };
-    let mut t = Tree::new(Kind::Row, Props::named("ventana"));
+    // Flotante: todo son tarjetas redondeadas con el mismo margen alrededor y entre ellas.
+    let win_props = Props::named("ventana").fill(Fill::Backdrop);
+    let mut t = Tree::new(Kind::Row, if floating { win_props.padding(SIDEBAR_MARGIN) } else { win_props });
     let win_root = t.root();
-    let sidebar_frame = if floating {
-        // El marco también es vidrio (como en Finder de Tahoe, el escritorio tiñe el borde).
-        t.add(win_root, Kind::Column, Props::named("lateral-marco").padding(SIDEBAR_MARGIN).fill(Fill::Sidebar))
+    // Con marco ornamental (`effects.frame`), las tarjetas dejan adentro el ancho de la
+    // moldura para que el contenido no quede debajo del oro.
+    let framed = floating && theme.effects.frame.is_some();
+    let sidebar_frame = if framed {
+        t.add(win_root, Kind::Column, Props::named("lateral-marco").fill(Fill::Sidebar).padding(FRAME_PAD).panel())
+    } else if floating {
+        t.add(win_root, Kind::Column, Props::named("lateral-marco"))
     } else {
         win_root
     };
@@ -143,7 +152,9 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         .max(SIDEBAR_MAX, f32::INFINITY)
         .fill(Fill::Sidebar)
         .zone(HitTarget::Sidebar);
-    if floating {
+    if framed {
+        scroll_props = Props { fill: None, ..scroll_props }.grow(1.0).align(Align::Start);
+    } else if floating {
         scroll_props = scroll_props.grow(1.0).align(Align::Start).panel();
     }
     let sidebar_scroll =
@@ -156,20 +167,30 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     );
     let sidebar_splitter = t.add(
         win_root,
-        Kind::Splitter(SplitterState::new(
-            Axis::Horizontal,
-            SplitMode::Size { target: sidebar_scroll, sign: 1.0 },
-            SIDEBAR_MIN,
-            SIDEBAR_MAX,
-        )),
+        Kind::Splitter({
+            let mut sp = SplitterState::new(
+                Axis::Horizontal,
+                SplitMode::Size { target: sidebar_scroll, sign: 1.0 },
+                SIDEBAR_MIN,
+                SIDEBAR_MAX,
+            );
+            // Flotante: el separador es el espacio entre tarjetas, del mismo ancho que el margen.
+            if floating {
+                sp.thickness = SIDEBAR_MARGIN;
+            }
+            sp
+        }),
         match layout.sidebar_style {
-            SidebarStyle::Floating => Props::named("separador-lateral").fill(Fill::Bg),
+            SidebarStyle::Floating => Props::named("separador-lateral"),
             // Del color de los archivos: pintado como la barra lateral quedaba una franja de otro tono.
             SidebarStyle::Unified => Props::named("separador-lateral").fill(Fill::Seam),
             SidebarStyle::Inset => Props::named("separador-lateral"),
         },
     );
-    let root = t.add(win_root, Kind::Column, Props::named("principal").grow(1.0));
+    let root_props = Props::named("principal").grow(1.0);
+    // Flotante: la barra superior, los archivos y la de abajo van juntos en una sola tarjeta.
+    let root_props = if framed { root_props.padding(FRAME_PAD) } else { root_props };
+    let root = t.add(win_root, Kind::Column, if floating { root_props.fill(Fill::Bg).panel() } else { root_props });
     let header =
         t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(8.0).gap(6.0).fill(frame_fill));
     // Con la ruta abajo (como Finder), los botones y el título ocupan toda la cabecera.
@@ -187,12 +208,23 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         t.leaf(header, Box::new(Placeholder::new(PlaceholderKind::PathBar)), path_props.clone())
     };
     // Sin raya visible: del color de la cabecera (como la barra lateral, sin bordes).
-    let header_rule = t.leaf(root, Box::new(Seam(frame_fill)), Props::named("raya-cabecera").height(1.0));
+    let header_rule = t.leaf(
+        root,
+        Box::new(Seam(frame_fill)),
+        Props::named("raya-cabecera").height(if floating { 0.0 } else { 1.0 }),
+    );
     let body_props = Props::named("cuerpo").grow(1.0);
     let body = t.add(
         root,
         Kind::Row,
-        if floating || unified { body_props.fill(Fill::Bg) } else { body_props.round(Fill::Header, Fill::Header) },
+        if floating {
+            // El fondo ya lo pone la tarjeta.
+            body_props
+        } else if unified {
+            body_props.fill(Fill::Bg)
+        } else {
+            body_props.round(Fill::Header, Fill::Header)
+        },
     );
     let center = t.add(body, Kind::Column, Props::named("centro").grow(1.0));
     let tabs = t.leaf(
@@ -244,7 +276,8 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         )),
         Props::named("separador-previa"),
     );
-    let status_rule = t.leaf(root, Box::new(Seam(frame_fill)), Props::named("raya-estado").height(1.0));
+    let status_rule =
+        t.leaf(root, Box::new(Seam(frame_fill)), Props::named("raya-estado").height(if floating { 0.0 } else { 1.0 }));
     let status_row = t.add(
         root,
         Kind::Row,
@@ -509,12 +542,18 @@ impl Widget for ViewSwitch {
             ViewMode::Grid { .. } => 0,
             ViewMode::List { .. } => 1,
         };
-        canvas.fill_rounded(b, r, k.hover);
+        let ornate = crate::core::effects::ornate(canvas, b, r, crate::core::effects::Ornate::Well, cx.theme);
+        if !ornate {
+            canvas.fill_rounded(b, r, k.hover);
+        }
         for (i, names) in [["view-grid", "view-list-icons"], ["view-list-details", "view-list"]].iter().enumerate() {
             let h = Self::half(b, i);
-            if i == on {
+            if ornate && i == on {
+                crate::core::effects::ornate(canvas, h, r - 2.0, crate::core::effects::Ornate::Lit, cx.theme);
+            } else if i == on {
                 canvas.fill_rounded(h.translate(0.0, 1.0), r - 2.0, k.shadow);
                 canvas.fill_rounded(h, r - 2.0, k.bg);
+                crate::core::effects::gloss(canvas, h, r - 2.0, cx.theme);
             } else if self.hover == Some(i) {
                 canvas.fill_rounded(h, r - 2.0, k.hover);
             }
@@ -596,10 +635,15 @@ impl Widget for NavCapsule {
 
     fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
         let k = &cx.theme.colors;
-        let r = b.h / 2.0;
-        canvas.fill_rounded(b.translate(0.0, 1.0), r, k.shadow.with_alpha(k.shadow.a / 3));
-        canvas.fill_rounded(b, r, k.border);
-        canvas.fill_rounded(b.inset(1.0), r - 1.0, k.bg);
+        // Píldora, salvo en un tema sin esquinas redondas (radius = 0).
+        let r = if cx.theme.metrics.radius > 0.0 { b.h / 2.0 } else { 0.0 };
+        if !crate::core::effects::ornate(canvas, b, r, crate::core::effects::Ornate::Plate, cx.theme) {
+            canvas.fill_rounded(b.translate(0.0, 1.0), r, k.shadow.with_alpha(k.shadow.a / 3));
+            canvas.fill_rounded(b, r, k.border);
+            canvas.fill_rounded(b.inset(1.0), (r - 1.0).max(0.0), k.bg);
+            crate::core::effects::gloss(canvas, b, r, cx.theme);
+        }
+        let k = &cx.theme.colors;
         let mid = b.x + b.w / 2.0;
         canvas.fill_rect(Rect::new(mid - 0.5, b.y + 7.0, 1.0, b.h - 14.0), k.border);
         for (i, names) in [["go-previous", "pan-start"], ["go-next", "pan-end"]].iter().enumerate() {
@@ -710,7 +754,14 @@ impl Widget for ToolButton {
     fn paint(&mut self, canvas: &mut Canvas, bounds: Rect, cx: &mut Cx) {
         let k = &cx.theme.colors;
         let enabled = self.enabled(cx);
-        if enabled && (self.hover || self.pressed) {
+        if cx.theme.effects.frame.is_some() {
+            use crate::core::effects::{Ornate, ornate};
+            let kind = if self.pressed && enabled { Ornate::Lit } else { Ornate::Plate };
+            ornate(canvas, bounds.inset(2.0), cx.theme.metrics.radius_small + 2.0, kind, cx.theme);
+            if enabled && self.hover && !self.pressed {
+                canvas.fill_rounded(bounds.inset(4.0), cx.theme.metrics.radius_small, k.hover);
+            }
+        } else if enabled && (self.hover || self.pressed) {
             let c = if self.pressed { k.selection } else { k.hover };
             canvas.fill_rounded(bounds, cx.theme.metrics.radius_small, c);
         }

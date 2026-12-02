@@ -9,6 +9,7 @@
 //! - [`skeleton`]: la ventana según `layout.toml`, con [`Slot`]s para enchufar widgets.
 //! - `tooltip`, `popup`, `surface`, `paint`, `ui`: internos.
 
+pub(crate) mod effects;
 pub mod focus;
 pub mod hit;
 pub mod keys;

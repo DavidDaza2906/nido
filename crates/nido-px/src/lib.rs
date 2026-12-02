@@ -128,12 +128,15 @@ pub struct TextEngine {
 impl TextEngine {
     /// No lee las fuentes todavía: fontique usa la caché de fontconfig y carga perezoso.
     pub fn new(theme_font: &nido_theme::Font) -> Self {
-        TextEngine { engine: text::Engine::new(&theme_font.family) }
+        let mut engine = text::Engine::new(&theme_font.family);
+        engine.set_font_files(&theme_font.files);
+        TextEngine { engine }
     }
 
     /// Cambia la familia por defecto (la del tema) y vacía la caché.
     pub fn set_theme_font(&mut self, theme_font: &nido_theme::Font) {
         self.engine.set_family(&theme_font.family);
+        self.engine.set_font_files(&theme_font.files);
         self.engine.cache.clear();
     }
 
@@ -827,4 +830,32 @@ fn make_texture(img: &Rgba, backend: Backend) -> Texture {
             Texture { vello: None, skia: pm, w, h }
         }
     }
+}
+
+/// Lee una imagen (png, jpeg, webp, gif) del disco. Si mide más de `max` px de lado, la achica.
+pub fn load_image(path: &std::path::Path, max: u32) -> Option<SharedImage> {
+    let img = image::open(path).ok()?;
+    let img = if img.width() > max || img.height() > max {
+        img.resize(max, max, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Rgba::new(w, h, rgba.into_raw()).map(Arc::new)
+}
+
+/// `img` reflejada en horizontal, en vertical o en las dos (para ornamentos de esquina).
+pub fn flip_image(img: &SharedImage, horizontal: bool, vertical: bool) -> SharedImage {
+    let (w, h) = (img.width as usize, img.height as usize);
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let sx = if horizontal { w - 1 - x } else { x };
+            let sy = if vertical { h - 1 - y } else { y };
+            let (si, di) = ((sy * w + sx) * 4, (y * w + x) * 4);
+            out[di..di + 4].copy_from_slice(&img.data[si..si + 4]);
+        }
+    }
+    Arc::new(Rgba { width: img.width, height: img.height, data: out })
 }

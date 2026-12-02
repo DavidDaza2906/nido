@@ -1,35 +1,39 @@
-# Catppuccin Mocha (catppuccin.com), acento mauve. Copiar a ~/.config/nido/theme.toml.
+# Catppuccin Mocha (catppuccin.com), acento mauve. Parte del tema "catppuccin": ver ../README.md.
+# Las capas siguen la guía de estilo de Catppuccin: crust < mantle < base < surface0/1/2.
+
 [colors]
-bg = "#1e1e2e"
-surface = "#181825"
-surface_alt = "#313244"
-fg = "#cdd6f4"
-fg_dim = "#a6adc8"
-accent = "#cba6f7"
+bg = "#1e1e2e"              # base: el área de archivos
+surface = "#181825"         # mantle: la barra lateral (translúcida con sidebar_opacity)
+surface_alt = "#313244"     # surface0: búsqueda, selector de vista, campos
+toolbar = "#181825"         # mantle: la barra superior, del mismo tono que la lateral (un solo marco)
+fg = "#cdd6f4"              # text
+fg_dim = "#a6adc8"          # subtext0
+accent = "#cba6f7"          # mauve
 accent_fg = "#11111b"
-selection = "#45475a"
+selection = "#cba6f740"     # mauve translúcido: la selección no tapa los iconos
 selection_fg = "#cdd6f4"
 hover = "#cdd6f414"
-border = "#45475a"
-danger = "#f38ba8"
-warning = "#f9e2af"
-success = "#a6e3a1"
-shadow = "#00000080"
-folder = "#89b4fa"
+border = "#313244"
+danger = "#f38ba8"          # red
+warning = "#fab387"         # peach
+success = "#a6e3a1"         # green
+shadow = "#11111bc0"
+folder = "#89b4fa"          # blue: las carpetas
+sidebar_selection = "#cba6f733"  # mauve suave del lugar elegido
 
 [metrics]
-radius = 12.0
+radius = 10.0
 radius_small = 6.0
-padding = 8.0
-gap = 6.0
-row_height = 28.0
-sidebar_row_height = 30.0
+padding = 10.0
+gap = 8.0
+row_height = 30.0
+sidebar_row_height = 32.0
 grid_icon = [32.0, 48.0, 64.0, 96.0, 128.0]
 list_icon = 20.0
 border_width = 1.0
 
 [font]
-family = "Noto Sans"
+family = "Inter, Noto Sans"
 size = 13.0
 size_small = 11.0
-monospace = "monospace"
+monospace = "JetBrains Mono, monospace"

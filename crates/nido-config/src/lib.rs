@@ -145,7 +145,43 @@ fn apply(dir: &Path, which: ConfigFile, cur: &mut Loaded) -> Result<(), Vec<Conf
         }
         ConfigFile::Menus => cur.menus = load_one(dir, which, validate::menus)?.unwrap_or_default(),
         ConfigFile::Layout => cur.layout = load_one(dir, which, validate::layout)?.unwrap_or_default(),
-        ConfigFile::Theme => cur.theme = load_one(dir, which, validate::theme)?.unwrap_or_default(),
+        ConfigFile::Theme => {
+            let mut t: nido_theme::Theme = load_one(dir, which, validate::theme)?.unwrap_or_default();
+            // La imagen de fondo, relativa a la carpeta de la configuración (o con `~`).
+            let fx = &mut t.effects;
+            let rutas = [
+                fx.background_image.as_mut(),
+                fx.frame_corner.as_mut(),
+                fx.folder_image.as_mut(),
+                fx.page_image.as_mut(),
+                fx.toolbar_image.as_mut(),
+                fx.sidebar_image.as_mut(),
+            ];
+            for p in rutas.into_iter().flatten().chain(t.font.files.iter_mut()) {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                let path = match (p.strip_prefix("~/"), home) {
+                    (Some(rest), Some(h)) => h.join(rest),
+                    _ => dir.join(&*p),
+                };
+                *p = path.to_string_lossy().into_owned();
+            }
+            // Las fuentes de la carpeta `fonts/` del tema se cargan solas.
+            if let Ok(rd) = std::fs::read_dir(dir.join("fonts")) {
+                let mut extra: Vec<String> = rd
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| matches!(x.to_str(), Some("ttf" | "otf" | "ttc"))))
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                extra.sort();
+                for f in extra {
+                    if !t.font.files.contains(&f) {
+                        t.font.files.push(f);
+                    }
+                }
+            }
+            cur.theme = t;
+        }
         // Los plugins los recarga `nido-lua`.
         ConfigFile::Plugin => {}
     }

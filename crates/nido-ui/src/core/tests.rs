@@ -953,18 +953,19 @@ fn barra_lateral_flotante_como_finder_de_tahoe() {
     };
     let bg = kit.theme.colors.bg;
     let near = |p: [u8; 3], c: [u8; 3]| p.iter().zip(c).all(|(a, b)| (*a as i32 - b as i32).abs() <= 3);
-    // El margen alrededor del panel es vidrio (no `bg`), la cabecera es `bg` y el panel lleva
-    // un velo más claro que el margen.
-    assert!(!near(at(1, 1), [bg.r, bg.g, bg.b]), "esquina: {:?}", at(1, 1));
+    // Todo son tarjetas: el margen alrededor deja ver lo de atrás (la imagen de fondo del tema
+    // o el escritorio), y el panel lleva un velo que lo distingue.
+    let alpha = |x: usize, y: usize| px[(y * 1000 + x) * 4 + 3];
+    assert_eq!(alpha(1, 1), 0, "esquina: {:?}", at(1, 1));
     assert_ne!(at(1, 300), at(100, 300), "el panel se distingue del margen");
     assert!(near(at(600, 20), [bg.r, bg.g, bg.b]), "cabecera: {:?}", at(600, 20));
     assert!(!near(at(100, 300), [bg.r, bg.g, bg.b]), "panel: {:?}", at(100, 300));
 
-    // Ocultar la barra lateral quita también el margen.
+    // Ocultar la barra lateral deja solo el margen de la ventana.
     kit.state.windows[0].sidebar.visible = false;
     sync(&mut ui, &mut kit);
     let body = bounds(&mut ui, &mut kit, s.body);
-    assert!(body.x < 8.0, "{body:?}");
+    assert!((body.x - 8.0).abs() < 0.5, "sin barra lateral, la tarjeta queda al margen: {body:?}");
 
     // El separador sigue cambiando el ancho del panel.
     kit.state.windows[0].sidebar.visible = true;

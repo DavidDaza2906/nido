@@ -699,15 +699,27 @@ impl ListView {
                 canvas.fill_rounded(pill, m.radius_small, stripe);
             }
             // Como en Finder: la fila elegida va en una pastilla del acento.
-            if selected {
+            let ornate = cx.theme.effects.frame;
+            if selected && let Some(gold) = ornate {
+                // Con marco: rojo de la selección con filete de oro, como un objeto equipado.
+                canvas.fill_rounded(pill, m.radius_small, k.selection);
+                canvas.stroke_rounded(pill.inset(0.5), m.radius_small, 1.0, gold);
+            } else if selected {
                 canvas.fill_rounded(pill, m.radius_small, k.accent);
+                crate::core::effects::gloss_with(canvas, pill, m.radius_small, cx.theme, 0.35);
             } else if self.hover == Some(i) {
                 canvas.fill_rounded(pill, m.radius_small, k.hover);
             }
             if is_cursor && !selected {
                 canvas.stroke_rounded(pill, m.radius_small, m.border_width.max(1.0), k.accent);
             }
-            let (fg, dim) = if selected { (k.accent_fg, k.accent_fg) } else { (k.fg, k.fg_dim) };
+            let (fg, dim) = if selected && ornate.is_some() {
+                (k.selection_fg, k.selection_fg)
+            } else if selected {
+                (k.accent_fg, k.accent_fg)
+            } else {
+                (k.fg, k.fg_dim)
+            };
             let faded = cutting && clip.paths.contains(&e.path);
             let name_fg = if faded {
                 th.dimmed(fg)
@@ -735,7 +747,7 @@ impl ListView {
                         let op = if faded { 0.5 } else { 1.0 };
                         if e.is_dir_like() {
                             let c = crate::fileicon::folder_color(cx, &e.path);
-                            crate::fileicon::paint_folder(canvas, ir, c, op);
+                            crate::fileicon::paint_folder(canvas, ir, c, op, cx.theme);
                         } else {
                             crate::fileicon::paint_page(canvas, ir, e, op, cx);
                         }

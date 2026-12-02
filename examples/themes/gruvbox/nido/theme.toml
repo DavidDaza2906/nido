@@ -1,35 +1,39 @@
-# Gruvbox oscuro (github.com/morhetz/gruvbox). Copiar a ~/.config/nido/theme.toml.
+# Gruvbox oscuro (github.com/morhetz/gruvbox), contraste duro. Parte del tema "gruvbox":
+# ver ../README.md. Todo cuadrado y con letra monoespaciada, como una terminal.
+
 [colors]
-bg = "#282828"
-surface = "#1d2021"
-surface_alt = "#3c3836"
-fg = "#ebdbb2"
-fg_dim = "#a89984"
-accent = "#fabd2f"
-accent_fg = "#282828"
-selection = "#504945"
+bg = "#1d2021"              # bg0_h: el área de archivos
+surface = "#282828"         # bg0: la barra lateral
+surface_alt = "#3c3836"     # bg1: campos, búsqueda, selector de vista
+toolbar = "#282828"         # bg0: la barra superior, del mismo tono que la lateral
+fg = "#ebdbb2"              # fg1
+fg_dim = "#a89984"          # gray
+accent = "#fabd2f"          # yellow
+accent_fg = "#1d2021"
+selection = "#504945"       # bg2, como la selección de vim
 selection_fg = "#fbf1c7"
 hover = "#ebdbb214"
-border = "#504945"
-danger = "#fb4934"
-warning = "#fe8019"
-success = "#b8bb26"
-shadow = "#00000080"
-folder = "#d79921"
+border = "#3c3836"
+danger = "#fb4934"          # red
+warning = "#fe8019"         # orange
+success = "#b8bb26"         # green
+shadow = "#00000000"        # sin sombras: plano, como la terminal
+folder = "#d79921"          # yellow oscuro
+sidebar_selection = "#504945"
 
 [metrics]
-radius = 4.0
-radius_small = 2.0
+radius = 0.0                # sin esquinas redondas en nada
+radius_small = 0.0
 padding = 8.0
-gap = 6.0
-row_height = 28.0
-sidebar_row_height = 30.0
+gap = 4.0
+row_height = 26.0
+sidebar_row_height = 28.0
 grid_icon = [32.0, 48.0, 64.0, 96.0, 128.0]
-list_icon = 20.0
+list_icon = 16.0
 border_width = 1.0
 
 [font]
-family = "Noto Sans"
-size = 13.0
+family = "JetBrains Mono, monospace"   # toda la interfaz en monoespaciada
+size = 12.5
 size_small = 11.0
-monospace = "monospace"
+monospace = "JetBrains Mono, monospace"

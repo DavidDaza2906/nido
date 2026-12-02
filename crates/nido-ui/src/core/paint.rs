@@ -32,6 +32,7 @@ pub(crate) fn fill_color(f: Fill, t: &Theme) -> Color {
         Fill::Header => header_color(t),
         Fill::Sidebar => sidebar_color(t),
         Fill::Toolbar | Fill::Seam => t.colors.toolbar.unwrap_or(t.colors.bg),
+        Fill::Backdrop => Color::rgba(0, 0, 0, 0),
     }
 }
 
@@ -86,6 +87,7 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
     }
     let (bounds, clip) = (n.bounds, n.clip);
     let (fill, panel) = (n.props.fill, n.props.panel);
+    let name = n.props.name;
     // El radio del panel flotante (Finder de Tahoe usa ~16).
     let panel_r = cx.theme.metrics.radius + 4.0;
     if panel {
@@ -95,8 +97,25 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             // Vidrio: el color de la barra lateral (translúcido con `sidebar_opacity`, así el
             // compositor desenfoca lo de atrás), un velo blanco que lo separa del marco y un
             // borde fino.
-            canvas.fill_rounded(bounds, panel_r, fill_color(f, cx.theme));
-            canvas.fill_rounded(bounds, panel_r, Color::rgba(255, 255, 255, 70));
+            let fx = &cx.theme.effects;
+            let tex = matches!(f, Fill::Toolbar | Fill::Sidebar)
+                && super::effects::texture(canvas, f == Fill::Toolbar, bounds, bounds, panel_r, cx.theme);
+            match (f, fx.toolbar_gradient, fx.sidebar_gradient) {
+                _ if tex => {}
+                (Fill::Toolbar, Some([a, b]), _) | (Fill::Sidebar, _, Some([a, b])) => {
+                    super::effects::vgradient(canvas, bounds, bounds, panel_r, a, b);
+                }
+                _ => canvas.fill_rounded(bounds, panel_r, fill_color(f, cx.theme)),
+            }
+            if f == Fill::Sidebar {
+                // Sobre un panel oscuro el velo es casi nada: si no, se ve gris lavado.
+                let c = fill_color(f, cx.theme);
+                let veil = if c.r as u32 + c.g as u32 + c.b as u32 > 3 * 128 { 70 } else { 8 };
+                canvas.fill_rounded(bounds, panel_r, Color::rgba(255, 255, 255, veil));
+            }
+            if f == Fill::Toolbar {
+                super::effects::gloss(canvas, bounds, panel_r, cx.theme);
+            }
         }
     } else if fill == Some(Fill::Seam) {
         let h = crate::core::skeleton::HEADER_H;
@@ -104,8 +123,32 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
         canvas.clip_push(clip, 0.0);
         canvas.fill_rect(Rect::new(bounds.x, bounds.y, bounds.w, h), fill_color(Fill::Seam, cx.theme));
         canvas.clip_pop();
+    } else if fill == Some(Fill::Backdrop) {
+        super::effects::backdrop(canvas, bounds, clip, cx.theme);
     } else if let Some(f) = fill {
-        canvas.fill_rect(clip, fill_color(f, cx.theme));
+        let fx = &cx.theme.effects;
+        let tex = matches!(f, Fill::Toolbar | Fill::Sidebar)
+            && super::effects::texture(canvas, f == Fill::Toolbar, bounds, clip, 0.0, cx.theme);
+        match (f, fx.toolbar_gradient, fx.sidebar_gradient) {
+            _ if tex => {}
+            (Fill::Toolbar, Some([a, b]), _) | (Fill::Sidebar, _, Some([a, b])) => {
+                super::effects::vgradient(canvas, bounds, clip, 0.0, a, b);
+            }
+            _ => canvas.fill_rect(clip, fill_color(f, cx.theme)),
+        }
+        // Con marco, un filete del mismo oro separa la barra superior y la de abajo.
+        if f == Fill::Toolbar
+            && let Some(c) = cx.theme.effects.frame
+        {
+            let y = if bounds.h > 30.0 { bounds.bottom() - 1.0 } else { bounds.y };
+            canvas.fill_rect(Rect::new(bounds.x, y, bounds.w, 1.0).intersection(&clip), c);
+        }
+        // La barra de arriba (alta y ancha) lleva el brillo de vidrio.
+        if f == Fill::Toolbar && bounds.h > 30.0 && bounds.w > 200.0 {
+            canvas.clip_push(clip, 0.0);
+            super::effects::gloss(canvas, bounds, 0.0, cx.theme);
+            canvas.clip_pop();
+        }
         if f == Fill::Sidebar && cx.theme.sidebar_opacity < 1.0 && bounds.w > 40.0 {
             glass_sheen(canvas, bounds, fill_color(f, cx.theme));
         }
@@ -119,6 +162,12 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             canvas.clip_pop();
             painted += 1;
         }
+        // Entre tarjetas flotantes el separador es solo espacio, salvo al tomarlo.
+        Some(Kind::Splitter(sp))
+            if sp.drag.is_none()
+                && !sp.hover
+                && cx.layout.sidebar_style == nido_core::config::SidebarStyle::Floating
+                && name == "separador-lateral" => {}
         // Quieto no se dibuja (el borde entre la barra lateral y los archivos lo da el cambio de
         // color); con el puntero encima o arrastrando se ve la línea del acento. El de dos
         // paneles sí lleva su raya: los dos lados son del mismo color.
@@ -160,9 +209,14 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             if panel {
                 let k = &cx.theme.colors;
                 canvas.stroke_rounded(bounds, panel_r, 1.0, k.border.with_alpha(k.border.a / 2));
+                super::effects::frame(canvas, bounds, panel_r, cx.theme);
             }
         }
         Some(_) => {
+            // Lo de adentro de una tarjeta no se sale de sus esquinas.
+            if panel {
+                canvas.clip_push(bounds, panel_r);
+            }
             let round = tree.get(id).and_then(|n| n.props.round);
             if let Some((top, bottom)) = round {
                 let r = cx.theme.inner_radius;
@@ -180,6 +234,12 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             }
             if round.is_some() {
                 canvas.clip_pop();
+            }
+            if panel {
+                canvas.clip_pop();
+                let k = &cx.theme.colors;
+                canvas.stroke_rounded(bounds, panel_r, 1.0, k.border.with_alpha(k.border.a / 2));
+                super::effects::frame(canvas, bounds, panel_r, cx.theme);
             }
         }
         None => {}

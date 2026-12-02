@@ -50,6 +50,8 @@ pub enum Fill {
     /// El separador de la barra lateral unificada: arriba del color de la barra superior y
     /// abajo del de los archivos, para que no se vea como una franja.
     Seam,
+    /// La ventana entera: la imagen de fondo del tema (`effects.background_image`), si hay.
+    Backdrop,
 }
 
 /// Qué parte del estado muestra un nodo. [`crate::Ui::sync`] compara una huella barata de esa

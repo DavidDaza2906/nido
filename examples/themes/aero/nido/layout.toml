@@ -1,0 +1,20 @@
+# Parte del tema "aero": panel lateral de vidrio flotante, migas arriba y barra de detalles abajo.
+sidebar = true
+sidebar_width = 210.0
+pathbar = "crumbs"
+pathbar_position = "top"
+sidebar_style = "floating"    # una burbuja de vidrio que flota sobre la ventana
+statusbar = true              # la barra de detalles del Explorador
+tabs = "auto"
+list_columns = [
+  { id = "name", width = 0.0 },
+  { id = "plugin:aero.modified", width = 150.0 },   # 12/2/2026 11:38 AM, del plugin
+  { id = "kind", width = 140.0 },
+  { id = "size", width = 80.0 },
+]
+toolbar = [
+  { action = "ui.nav" },
+  { action = "nav.up", icon = "go-up", label = "↑" },
+  { action = "ui.view" },
+  { action = "ui.search" },
+]

@@ -53,5 +53,8 @@ pub fn strip(area: Rect) -> Rect {
 pub fn paint(canvas: &mut Canvas, area: Rect, content: f32, scroll: f32, theme: &Theme, wide: bool) {
     let Some(b) = geo(area, content, scroll) else { return };
     let (w, a) = if wide { (12.0, 180) } else { (7.0, 130) };
-    canvas.fill_rounded(Rect::new(area.right() - 3.0 - w, b.y, w, b.h), w / 2.0, theme.colors.fg_dim.with_alpha(a));
+    let r = Rect::new(area.right() - 3.0 - w, b.y, w, b.h);
+    if !crate::core::effects::gilt_bar(canvas, r, theme) {
+        canvas.fill_rounded(r, w / 2.0, theme.colors.fg_dim.with_alpha(a));
+    }
 }

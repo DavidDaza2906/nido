@@ -860,9 +860,13 @@ impl Widget for GridView {
             // Como en Finder: lo seleccionado lleva un halo suave tras el icono y el nombre en
             // una pastilla del acento; el hover, solo el halo.
             let halo = ibox.inset(-CELL_PAD * 0.75);
-            if selected {
+            let slots = cx.theme.effects.slots;
+            if slots {
+                crate::core::effects::slot(canvas, ibox.inset(-CELL_PAD * 0.65), selected, cx.theme);
+            } else if selected {
                 // Neutro, como en la maqueta: el color va en la pastilla del nombre.
                 canvas.fill_rounded(halo, radius, fg.with_alpha(28));
+                crate::core::effects::gloss(canvas, halo, radius, cx.theme);
             } else if self.hover == Some(i) {
                 // Toda la celda: también marca la carpeta donde se va a soltar un arrastre.
                 canvas.fill_rounded(cell.inset(1.0), radius, hover_bg);
@@ -892,7 +896,7 @@ impl Widget for GridView {
             if page {
                 if e.is_dir_like() {
                     let c = crate::fileicon::folder_color(cx, &e.path);
-                    crate::fileicon::paint_folder(canvas, ibox, c, opacity);
+                    crate::fileicon::paint_folder(canvas, ibox, c, opacity, cx.theme);
                 } else {
                     crate::fileicon::paint_page(canvas, ibox, e, opacity, cx);
                 }
@@ -928,6 +932,7 @@ impl Widget for GridView {
             if selected && let Some((x0, _, x1, _)) = t.ink() {
                 let pill = Rect::new(tx + x0, ty - 1.0, x1 - x0, t.size.h + 2.0);
                 canvas.fill_rounded(pill, radius_small.min(pill.h / 2.0), accent);
+                crate::core::effects::gloss_with(canvas, pill, radius_small.min(pill.h / 2.0), cx.theme, 0.35);
             }
             let c: Color = if selected { accent_fg } else { fg };
             let c = if cut { cx.theme.dimmed(c) } else { c };

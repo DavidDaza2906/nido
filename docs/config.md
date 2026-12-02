@@ -325,7 +325,7 @@ mouse.
 | `preview_width` | número > 0 | `320.0` | ancho del panel de vista previa (se limita a 160…900) |
 | `pathbar` | `"crumbs"` \| `"text"` | `"crumbs"` | barra de ruta: migas clicables, o siempre un campo de texto |
 | `pathbar_position` | `"bottom"` \| `"top"` \| `"hidden"` | `"bottom"` | dónde va la barra de ruta: abajo junto al estado (arriba queda el título de la carpeta), arriba en la cabecera, u oculta. `pathbar` de `config.toml` manda sobre esta |
-| `sidebar_style` | `"inset"` \| `"floating"` \| `"unified"` | `"inset"` | cómo se dibuja la barra lateral: pegada al borde de la ventana con los archivos en una tarjeta; `unified` (Finder de macOS 27): de borde a borde, de vidrio, y el resto de la ventana con `bg` sin tarjeta; o como panel flotante (Finder de macOS 26): separada 8 px del borde, con esquinas redondeadas (`radius` + 4), borde fino y sombra; el resto de la ventana lleva el fondo `bg`. Se aplica al abrir la ventana |
+| `sidebar_style` | `"inset"` \| `"floating"` \| `"unified"` | `"inset"` | cómo se dibuja la barra lateral: pegada al borde de la ventana con los archivos en una tarjeta; `unified` (Finder de macOS 27): de borde a borde, de vidrio, y el resto de la ventana con `bg` sin tarjeta; o `floating`: dos tarjetas redondeadas (`radius` + 4) con borde fino y sombra, separadas 8 px entre sí y del borde: la barra lateral, y la ventana con su barra superior, los archivos y la de abajo. Entre ellas se ve lo de atrás (la `background_image` del tema o el escritorio). Se aplica al abrir la ventana |
 | `statusbar` | booleano | `true` | barra de estado (con la ruta abajo, sin ella queda la fila solo con la ruta) |
 | `tabs` | `"auto"` \| `"always"` \| `"never"` | `"auto"` | mostrar las pestañas solo si hay más de una, siempre o nunca |
 | `list_columns` | lista de `{ id, width }` | nombre, tamaño, fecha, tipo | columnas de la vista de lista, en orden. Necesita al menos una |
@@ -466,6 +466,7 @@ recarga en vivo al cambiar. Todas las claves son opcionales. Los colores son `"#
 | `folder` | (sin valor) | color de las carpetas; sin él son neutras. Un plugin con `view.folder_color` lo pisa |
 | `sidebar_selection` | (sin valor) | fondo del lugar seleccionado en la barra lateral; sin él, `accent` con alpha 56 (≈ 22 %) |
 | `toolbar` | (sin valor) | fondo de la barra superior (y la de abajo) con `sidebar_style = "unified"` o `"floating"`; sin él, `bg`, del mismo color que los archivos |
+| `page` | (sin valor) | color de las hojas de los iconos de archivo (`icon_style = "nido"`); sin él, blanco |
 
 ### `[metrics]`
 
@@ -489,6 +490,28 @@ recarga en vivo al cambiar. Todas las claves son opcionales. Los colores son `"#
 | `size` | número > 0 | `13.0` | tamaño normal |
 | `size_small` | número > 0 | `11.0` | tamaño pequeño |
 | `monospace` | texto | `"monospace"` | fuente de ancho fijo (vista previa de código) |
+| `files` | lista | `[]` | archivos de fuente (.ttf/.otf) que trae el tema, relativos a la carpeta de la configuración; los de la carpeta `fonts/` se cargan solos. Así un tema puede usar una letra que no está instalada |
+
+### `[effects]`
+
+Opcional: lo que va más allá de colores planos. El tema [`aero`](../examples/themes/aero/) usa
+todo.
+
+| Clave | Tipo | Por defecto | Para qué |
+|---|---|---|---|
+| `gloss` | booleano | `false` | brillo de vidrio (Frutiger Aero): la mitad de arriba de los botones, la barra superior y la selección lleva un reflejo blanco y un borde de luz |
+| `toolbar_gradient` | `["#arriba", "#abajo"]` | (sin valor) | degradado vertical de la barra superior (y la de abajo) con `sidebar_style = "unified"` o `"floating"` |
+| `sidebar_gradient` | `["#arriba", "#abajo"]` | (sin valor) | degradado vertical de la barra lateral |
+| `background_image` | texto | (sin valor) | imagen (png, jpeg, webp) detrás de toda la ventana, cubriéndola; relativa a la carpeta de la configuración, o con `~/`. Los colores con alpha (`bg = "#ffffff52"`) son vidrio sobre ella. No depende del compositor |
+| `frame` | color | (sin valor) | marco ornamental de las tarjetas con `sidebar_style = "floating"`: un filete biselado de este color, otro fino por dentro y un rombo en cada esquina; también un filete bajo la barra superior y sobre la de abajo; con marco, los controles de la barra (navegación, vistas, búsqueda, ruta y botones) van como placas en relieve con borde de este color, hundidos los campos y encendida en rojo la opción elegida |
+| `frame_gem` | color | (sin valor) | una gema engastada en cada rombo del marco |
+| `frame_corner` | texto | (sin valor) | png con alpha del ornamento de la esquina de arriba a la izquierda; nido lo refleja para las otras tres y reemplaza los rombos. Relativo a la carpeta de la configuración |
+| `frame_corner_size` | número | `48` | lado del ornamento de esquina en px lógicos |
+| `folder_image` | texto | (sin valor) | png que reemplaza el dibujo de las carpetas |
+| `page_image` | texto | (sin valor) | png que reemplaza la hoja de los iconos de archivo; la etiqueta de la extensión va encima |
+| `toolbar_image` | texto | (sin valor) | textura de la barra superior y la de estado (cubre y se recorta) |
+| `sidebar_image` | texto | (sin valor) | textura del panel lateral |
+| `slots` | booleano | `false` | en la cuadrícula, cada icono va en una ranura hundida, como un inventario; la elegida se enciende con `accent` |
 
 ### Ejemplo
 

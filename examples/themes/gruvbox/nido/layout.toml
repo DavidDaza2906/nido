@@ -1,0 +1,21 @@
+# Parte del tema "gruvbox": barra lateral unificada, ruta arriba, barra de estado y columnas de ls -l.
+sidebar = true
+sidebar_width = 200.0
+pathbar = "crumbs"
+pathbar_position = "top"
+sidebar_style = "unified"
+statusbar = true
+tabs = "auto"
+list_columns = [
+  { id = "plugin:gruvbox.perms", width = 100.0 },    # drwxr-xr-x, del plugin
+  { id = "size", width = 80.0 },
+  { id = "plugin:gruvbox.date", width = 140.0 },     # 2026-12-02 11:38, del plugin
+  { id = "name", width = 0.0 },
+]
+toolbar = [
+  { action = "ui.nav" },
+  { action = "nav.up", icon = "go-up", label = "↑" },
+  { action = "ui.view" },
+  { action = "ui.search" },
+  { action = "win.palette", icon = "view-more-horizontal", label = "⋯" },
+]

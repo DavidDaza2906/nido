@@ -1,0 +1,48 @@
+# Frutiger Aero: cielo, agua, burbujas y vidrio brillante, como Windows Vista/7 y la estética
+# 2005–2012. Parte del tema "aero": ver ../README.md.
+#
+# Detrás va `aero.jpg`, una foto real (créditos en ../README.md). Los colores con alpha son
+# vidrio sobre ella.
+
+[colors]
+bg = "#ffffff52"            # el área de archivos: vidrio apenas esmerilado, la foto se ve
+surface = "#eaf6ffcc"       # la barra lateral (debajo del degradado)
+surface_alt = "#ffffffd9"   # búsqueda y campos: burbujas blancas
+toolbar = "#cfe8fbdd"       # la barra superior (debajo del degradado)
+fg = "#08243d"              # azul noche: se lee sobre el vidrio claro
+fg_dim = "#2f5878"
+accent = "#1f8ce0"          # azul aqua de los botones brillantes
+accent_fg = "#ffffff"
+selection = "#7cc8ffaa"
+selection_fg = "#08243d"
+hover = "#bfe6ff88"         # brillo celeste al pasar el mouse
+border = "#8cc4ea"
+danger = "#e0423a"
+warning = "#f0a020"
+success = "#46b02c"         # verde hoja
+shadow = "#0a4a8050"        # sombras azuladas
+folder = "#39b4e6"          # carpetas aqua, como el agua
+sidebar_selection = "#5fb6f3aa"
+
+[metrics]
+radius = 12.0               # todo redondeado y suave, como los botones de vidrio
+radius_small = 7.0
+padding = 8.0
+gap = 6.0
+row_height = 26.0
+sidebar_row_height = 28.0
+grid_icon = [32.0, 48.0, 64.0, 96.0, 128.0]
+list_icon = 18.0
+border_width = 1.0
+
+[font]
+family = "Segoe UI, Open Sans, Noto Sans"   # la letra de Vista; si no está, Open Sans
+size = 13.0
+size_small = 11.0
+monospace = "monospace"
+
+[effects]
+gloss = true                                    # reflejo de vidrio en botones, barras y selección
+toolbar_gradient = ["#f4fbffe6", "#a9d6f6d0"]   # la franja de vidrio celeste de Vista
+sidebar_gradient = ["#ffffffb8", "#cdeafc8c"]   # el panel lateral, de blanco a celeste
+background_image = "aero.jpg"                   # prado y cielo azul detrás de todo

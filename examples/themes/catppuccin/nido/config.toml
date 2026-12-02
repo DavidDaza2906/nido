@@ -1,0 +1,7 @@
+# Parte del tema "catppuccin": lo que no es color vive en config.toml.
+[general]
+sidebar_opacity = 0.9        # la barra lateral deja ver un poco el fondo desenfocado
+pathbar = "top"              # migas de pan arriba, en la cabecera
+inner_radius = 10
+icon_style = "nido"          # carpetas dibujadas, teñidas de blue
+default_view = "list"        # lista con columnas: tamaño, edad y tipo

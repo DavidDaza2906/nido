@@ -1,0 +1,21 @@
+# Parte del tema "catppuccin": barra lateral unificada, ruta arriba y barra de estado.
+sidebar = true
+sidebar_width = 220.0
+pathbar = "crumbs"
+pathbar_position = "top"
+sidebar_style = "unified"     # barra lateral pegada al borde, del mismo tono que la barra superior
+statusbar = true              # cuántos archivos y espacio libre, abajo
+tabs = "auto"
+list_columns = [
+  { id = "name", width = 0.0 },
+  { id = "plugin:catppuccin.age", width = 110.0 },   # "3h ago", del plugin
+  { id = "size", width = 90.0 },
+  { id = "kind", width = 120.0 },
+]
+toolbar = [
+  { action = "ui.nav" },                         # atrás y adelante en una cápsula
+  { action = "nav.up", icon = "go-up", label = "↑" },
+  { action = "ui.view" },
+  { action = "ui.search" },
+  { action = "win.palette", icon = "view-more-horizontal", label = "⋯" },
+]

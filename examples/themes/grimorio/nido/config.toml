@@ -1,0 +1,6 @@
+# Parte del tema "grimorio": lo que no es color vive en config.toml.
+[general]
+pathbar = "top"
+inner_radius = 3
+icon_style = "nido"
+default_view = "grid"        # el inventario: cada archivo en su ranura

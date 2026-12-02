@@ -1,0 +1,7 @@
+# Parte del tema "aero": lo que no es color vive en config.toml.
+[general]
+pathbar = "top"              # las migas de pan de la barra de direcciones de Vista
+inner_radius = 12
+icon_style = "nido"
+default_view = "grid"        # iconos grandes
+zoom = 3

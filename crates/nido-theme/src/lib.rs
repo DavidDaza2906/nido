@@ -157,6 +157,9 @@ pub struct Theme {
     pub metrics: Metrics,
     #[serde(default = "dt::font")]
     pub font: Font,
+    /// Efectos opcionales: brillo de vidrio, degradados e imagen de fondo.
+    #[serde(default, skip_serializing_if = "Effects::is_empty")]
+    pub effects: Effects,
     /// Opacidad de la barra lateral (0.3…1), de `config.toml`, no del tema: con menos de 1
     /// el compositor desenfoca lo que hay detrás si tiene blur.
     #[serde(skip, default = "uno")]
@@ -172,6 +175,62 @@ fn diez() -> f32 {
 
 fn uno() -> f32 {
     1.0
+}
+
+/// `[effects]` del tema: lo que va más allá de colores planos. Todo es opcional.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Effects {
+    /// Brillo de vidrio (Frutiger Aero): la mitad de arriba de los botones, la barra superior
+    /// y la selección lleva un reflejo blanco y un borde de luz.
+    pub gloss: bool,
+    /// Degradado vertical `[arriba, abajo]` de la barra superior y la de abajo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolbar_gradient: Option<[Color; 2]>,
+    /// Degradado vertical `[arriba, abajo]` de la barra lateral.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_gradient: Option<[Color; 2]>,
+    /// Imagen detrás de toda la ventana (png, jpeg o webp), cubriéndola. Una ruta relativa es
+    /// relativa a la carpeta de la configuración. Los colores con alpha dejan verla.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_image: Option<String>,
+    /// Marco ornamental de las tarjetas flotantes, de este color: dos filetes (uno fino por
+    /// dentro) y un adorno en cada esquina, como la encuadernación de un libro antiguo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Color>,
+    /// Gema engastada en cada esquina del marco (con `frame`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_gem: Option<Color>,
+    /// Imagen del ornamento de la esquina de arriba a la izquierda del marco (png con alpha);
+    /// nido la refleja para las otras tres. Reemplaza los rombos y las gemas. Relativa a la
+    /// carpeta de la configuración, como `background_image`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_corner: Option<String>,
+    /// Imagen (png con alpha) que reemplaza el dibujo de las carpetas; cuadrada, se escala.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_image: Option<String>,
+    /// Imagen que reemplaza la hoja de los iconos de archivo; la etiqueta de la extensión va
+    /// encima, abajo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_image: Option<String>,
+    /// Textura de la barra superior y la de estado (cubre, recortada).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolbar_image: Option<String>,
+    /// Textura del panel lateral.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_image: Option<String>,
+    /// Lado del ornamento de esquina en px lógicos (la imagen se escala a esto).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_corner_size: Option<f32>,
+    /// Cada icono de la cuadrícula va en una ranura hundida, como un inventario; la elegida
+    /// se enciende con el color `accent`.
+    pub slots: bool,
+}
+
+impl Effects {
+    pub fn is_empty(&self) -> bool {
+        *self == Effects::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -214,6 +273,9 @@ pub struct Colors {
     /// Fondo del lugar seleccionado en la barra lateral; sin él, `accent` con alpha 56.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_selection: Option<Color>,
+    /// Color de las hojas de los iconos de archivo (`icon_style = "nido"`); sin él, blanco.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Color>,
     /// Fondo de la barra superior y la de abajo con `sidebar_style = "unified"` o
     /// `"floating"`; sin él, `bg` (del mismo color que los archivos).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,6 +317,11 @@ pub struct Font {
     pub size_small: f32,
     #[serde(default = "df::monospace")]
     pub monospace: String,
+    /// Archivos de fuente que trae el tema (.ttf/.otf), relativos a la carpeta de la
+    /// configuración; también se cargan solos los de su carpeta `fonts/`. Así un tema puede
+    /// usar una letra que no está instalada.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 impl Default for Theme {

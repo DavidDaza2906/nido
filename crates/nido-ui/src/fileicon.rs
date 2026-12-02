@@ -23,8 +23,12 @@ pub fn folder_color(cx: &Cx, path: &std::path::Path) -> Color {
 }
 
 /// Una carpeta en el cuadrado `b`: pestaña atrás más oscura y frente más claro.
-pub fn paint_folder(canvas: &mut Canvas, b: Rect, c: Color, opacity: f32) {
+pub fn paint_folder(canvas: &mut Canvas, b: Rect, c: Color, opacity: f32, theme: &nido_theme::Theme) {
     let s = b.w;
+    if let Some(img) = theme.effects.folder_image.as_deref().and_then(crate::core::effects::theme_image) {
+        crate::core::effects::cover(canvas, &img, b, b.inset(-s), 0.0, opacity);
+        return;
+    }
     let a = |col: Color| col.with_alpha((col.a as f32 * opacity) as u8);
     let white = Color::rgba(255, 255, 255, 255);
     let black = Color::rgba(0, 0, 0, 255);
@@ -37,7 +41,15 @@ pub fn paint_folder(canvas: &mut Canvas, b: Rect, c: Color, opacity: f32) {
     // Frente: mismo ancho que el fondo, con las cuatro esquinas redondeadas.
     let top = body.y + s * 0.1;
     let front_c = a(c.mix(white, 0.22));
-    canvas.fill_rounded(Rect::new(body.x, top, body.w, body.bottom() - top), r, front_c);
+    let front = Rect::new(body.x, top, body.w, body.bottom() - top);
+    if theme.effects.gloss && s >= 24.0 {
+        // Vidrio: el frente con degradado, el reflejo arriba y un borde de luz.
+        let (hi, lo) = (a(c.mix(white, 0.45)), a(c.mix(black, 0.08)));
+        crate::core::effects::vgradient(canvas, front, front, r, hi, lo);
+        crate::core::effects::gloss_with(canvas, front, r, theme, 0.8 * opacity);
+    } else {
+        canvas.fill_rounded(front, r, front_c);
+    }
 }
 
 /// El icono de archivo de la maqueta: una hoja blanca con la extensión en una etiqueta de
@@ -46,14 +58,30 @@ pub fn paint_page(canvas: &mut Canvas, ibox: Rect, e: &Entry, opacity: f32, cx: 
     let s = ibox.w;
     let page = Rect::new(ibox.x + s * 0.22, ibox.y + s * 0.06, s * 0.56, s * 0.8);
     let a = |v: u8| (v as f32 * opacity) as u8;
-    canvas.fill_rounded(page.translate(0.0, 1.0), s * 0.06, Color::rgba(0, 0, 0, a(70)));
+    let themed = cx.theme.effects.page_image.as_deref().and_then(crate::core::effects::theme_image);
+    if let Some(img) = &themed {
+        crate::core::effects::cover(canvas, img, ibox, ibox.inset(-s), 0.0, opacity);
+    }
+    if themed.is_none() {
+        canvas.fill_rounded(page.translate(0.0, 1.0), s * 0.06, Color::rgba(0, 0, 0, a(70)));
+    }
     // Sobre un fondo claro la hoja blanca se perdería: lleva un borde del tema.
     let bg = cx.theme.colors.bg;
-    if bg.r as u32 + bg.g as u32 + bg.b as u32 > 3 * 200 {
+    if themed.is_none() && bg.r as u32 + bg.g as u32 + bg.b as u32 > 3 * 200 {
         let b = cx.theme.colors.border;
         canvas.fill_rounded(page.inset(-1.0), s * 0.06 + 1.0, b.with_alpha((b.a as f32 * opacity) as u8));
     }
-    canvas.fill_rounded(page, s * 0.06, Color::rgba(255, 255, 255, a(255)));
+    let sheet = cx.theme.colors.page.unwrap_or(Color::rgba(255, 255, 255, 255));
+    let sheet = sheet.with_alpha(a(sheet.a));
+    if themed.is_some() {
+    } else if cx.theme.effects.gloss && s >= 24.0 {
+        // Vidrio: la hoja de blanco a celeste, con reflejo.
+        let (hi, lo) = (Color::rgba(255, 255, 255, a(255)), Color::rgba(222, 238, 250, a(255)));
+        crate::core::effects::vgradient(canvas, page, page, s * 0.06, hi, lo);
+        crate::core::effects::gloss_with(canvas, page, s * 0.06, cx.theme, 0.6 * opacity);
+    } else {
+        canvas.fill_rounded(page, s * 0.06, sheet);
+    }
     let name = e.name.to_string_lossy();
     let ext: String = match name.rsplit_once('.') {
         Some((stem, x)) if !stem.is_empty() && !x.is_empty() => x.chars().take(4).collect::<String>().to_uppercase(),
@@ -80,6 +108,7 @@ pub fn paint_page(canvas: &mut Canvas, ibox: Rect, e: &Entry, opacity: f32, cx: 
     let l = cx.text.layout(&ext, &st, Some(bw), canvas.scale());
     let badge = Rect::new(page.x + s * 0.05, page.bottom() - s * 0.1 - l.size.h, bw, l.size.h + 2.0);
     canvas.fill_rounded(badge, 2.0, c.with_alpha(a(255)));
+    crate::core::effects::gloss_with(canvas, badge, 2.0, cx.theme, 0.5 * opacity);
     canvas.text(&l, Point::new(badge.x, badge.y + 1.0), Color::rgba(255, 255, 255, a(255)));
 }
 

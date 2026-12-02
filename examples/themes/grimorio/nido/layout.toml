@@ -1,0 +1,21 @@
+# Parte del tema "grimorio": dos tomos con marco de oro flotando sobre el cuadro.
+sidebar = true
+sidebar_width = 220.0
+pathbar = "crumbs"
+pathbar_position = "top"
+sidebar_style = "floating"
+statusbar = true
+tabs = "auto"
+list_columns = [
+  { id = "name", width = 0.0 },
+  { id = "plugin:grimorio.sigil", width = 140.0 },     # una runa según la clase de archivo
+  { id = "plugin:grimorio.age", width = 190.0 },      # "three moons past", del plugin
+  { id = "size", width = 90.0 },
+]
+toolbar = [
+  { action = "ui.nav" },
+  { action = "nav.up", icon = "go-up", label = "↑" },
+  { action = "ui.view" },
+  { action = "ui.search" },
+  { action = "win.palette", icon = "view-more-horizontal", label = "⋯" },
+]

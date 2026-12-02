@@ -244,6 +244,9 @@ pub(crate) struct Engine {
     scratch: Layout<()>,
     family: Arc<str>,
     pub cache: LayoutCache,
+    /// Fuentes del tema (`font.files`) y las que ya se registraron en el contexto.
+    font_files: Vec<String>,
+    registered: std::collections::HashSet<String>,
     /// Ancho de "…" por estilo y escala (se usa en cada corte).
     ellipsis: HashMap<u64, f32>,
 }
@@ -263,6 +266,8 @@ impl Engine {
             scratch: Layout::default(),
             family: family.into(),
             cache: LayoutCache::new(DEFAULT_CACHE_LIMIT),
+            font_files: Vec::new(),
+            registered: Default::default(),
             ellipsis: HashMap::new(),
         }
     }
@@ -274,8 +279,35 @@ impl Engine {
         self.fcx.get_or_insert_with(|| pending.take().and_then(|h| h.join().ok()).unwrap_or_default())
     }
 
+    /// Fija las fuentes que trae el tema; se registran en el próximo uso.
+    pub fn set_font_files(&mut self, files: &[String]) {
+        self.font_files = files.to_vec();
+    }
+
+    /// Registra en el contexto las fuentes del tema que falten; si entró alguna, la caché de
+    /// layouts ya no sirve.
+    fn sync_fonts(&mut self) {
+        if self.font_files.iter().all(|f| self.registered.contains(f)) {
+            return;
+        }
+        let files: Vec<String> = self.font_files.iter().filter(|f| !self.registered.contains(*f)).cloned().collect();
+        let fcx = self.fcx();
+        for f in &files {
+            match std::fs::read(f) {
+                Ok(data) => {
+                    fcx.collection.register_fonts(fontique::Blob::new(Arc::new(data)), None);
+                }
+                Err(e) => log::warn!("nido-px: no se pudo leer la fuente {f}: {e}"),
+            }
+        }
+        self.registered.extend(files);
+        self.cache.clear();
+        self.ellipsis.clear();
+    }
+
     /// Da forma a `text` en una sola línea (o partido en `wrap` físicos) dentro de `scratch`.
     fn shape(&mut self, text: &str, style: &TextStyle, scale: f32, wrap: Option<f32>) {
+        self.sync_fonts();
         let fam = if style.family.is_empty() { self.family.clone() } else { style.family.clone() };
         let stack: Cow<'_, str> =
             if fam.trim().is_empty() { Cow::Borrowed("sans-serif") } else { Cow::Owned(format!("{fam}, sans-serif")) };

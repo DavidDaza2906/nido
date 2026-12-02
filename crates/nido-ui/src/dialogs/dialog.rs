@@ -975,8 +975,20 @@ impl Dialog {
             fill
         };
         let (fill, fg) = if enabled { (fill, fg) } else { (t.dimmed(fill), t.dimmed(fg)) };
-        canvas.fill_rounded(r, t.metrics.radius_small, fill);
-        canvas.stroke_rounded(r, t.metrics.radius_small, 1.0, border);
+        use crate::core::effects::{Ornate, ornate};
+        // Con marco: placas de oro; la principal (y la apretada) encendida.
+        let kind = if down || b.style != BtnStyle::Normal { Ornate::Lit } else { Ornate::Plate };
+        let fg = if t.effects.frame.is_some() && enabled {
+            if kind == Ornate::Lit { c.selection_fg } else { c.fg }
+        } else {
+            fg
+        };
+        if !ornate(canvas, r, t.metrics.radius_small + 2.0, kind, t) {
+            canvas.fill_rounded(r, t.metrics.radius_small, fill);
+            canvas.stroke_rounded(r, t.metrics.radius_small, 1.0, border);
+        } else if hot {
+            canvas.fill_rounded(r.inset(2.0), t.metrics.radius_small, c.hover);
+        }
         if self.focused() == Some(Focus::Button(i)) {
             canvas.stroke_rounded(r.inset(-2.0), t.metrics.radius_small + 2.0, 2.0, c.accent);
         }
@@ -1032,7 +1044,9 @@ impl Widget for Dialog {
         let font = t.font.size;
         let small = t.font.size_small;
         let radius = t.metrics.radius_small;
-        canvas.stroke_rounded(bounds.inset(0.5), 0.0, 1.0, c.border);
+        if !crate::core::effects::gilt_edge(canvas, bounds, 0.0, t) {
+            canvas.stroke_rounded(bounds.inset(0.5), 0.0, 1.0, c.border);
+        }
 
         let ts = self.style(cx, font + 3.0, Weight::BOLD, true);
         let tl = cx.text.layout(&self.title, &ts, Some(self.geo.title.w), scale);

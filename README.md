@@ -160,7 +160,17 @@ terminal = ["foot", "--working-directory", "{dir}"]
 ### Themes
 
 Ready-made themes live in [`examples/themes/`](examples/themes/): `material` (Material Design
-3), `gruvbox` and `catppuccin` (Mocha). Copy one to `~/.config/nido/theme.toml`; it applies live.
+3). Copy it to `~/.config/nido/theme.toml`; it applies live.
+
+[`catppuccin`](examples/themes/catppuccin/) (Mocha) is a full theme: colors, an edge-to-edge
+sidebar framing the files, top breadcrumbs, a status bar and a small plugin with `alt+hjkl` shortcuts and an "age"
+column. [`gruvbox`](examples/themes/gruvbox/) goes square and terminal-like: no rounded corners,
+JetBrains Mono everywhere, `ls -l` style columns and vim/ranger keys. [`aero`](examples/themes/aero/)
+brings back Frutiger Aero with the theme `[effects]`: a real sky-and-meadow photo behind the
+whole window, glossy glass buttons and selection, gradient bars, a floating glass sidebar, and
+Windows 7 Explorer shortcuts and dates. [`grimorio`](examples/themes/grimorio/) is dark-fantasy MMO
+inventory: gilded frames with ruby corners over a Caspar David Friedrich painting, every file in
+an inventory slot, parchment and blood colors, rune and "moons past" columns.
 
 [`macos`](examples/themes/macos/) goes further and shows how far nido can be modded without
 touching its code: a theme, a layout, a few config keys and a small Lua plugin with Finder

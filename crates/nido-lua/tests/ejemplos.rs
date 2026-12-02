@@ -262,3 +262,61 @@ fn carpetas_color_pide_el_acento_al_arrancar() {
     let pedido = q.iter().find(|(_, id, _)| id.as_str() == "view.folder_color").expect("pidió el color");
     assert_eq!(pedido.2.str("color"), Some("accent"));
 }
+
+#[test]
+fn el_plugin_del_tema_catppuccin_carga_sin_avisos() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/themes/catppuccin/nido/plugins");
+    let mut h = load(&dir, 200);
+    let infos = h.host.plugins();
+    assert!(infos[0].enabled, "{:?}", infos[0].error);
+    assert!(h.notices().is_empty(), "{:?}", h.notices());
+    let tmp = Tmp::new("catppuccin");
+    let a = tmp.path().join("a.txt");
+    std::fs::write(&a, "x").unwrap();
+    let id = ColumnId("plugin:catppuccin.age".into());
+    let v = h.host.column_value(&id, &entry(1, &a, None)).expect("valor de la columna");
+    assert_eq!(v, "now");
+}
+
+#[test]
+fn el_plugin_del_tema_gruvbox_escribe_permisos_como_ls() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/themes/gruvbox/nido/plugins");
+    let mut h = load(&dir, 200);
+    assert!(h.host.plugins()[0].enabled, "{:?}", h.host.plugins()[0].error);
+    assert!(h.notices().is_empty(), "{:?}", h.notices());
+    let tmp = Tmp::new("gruvbox");
+    let a = tmp.path().join("a.txt");
+    std::fs::write(&a, "x").unwrap();
+    let mut e = entry(1, &a, None);
+    e.mode = 0o644;
+    let v = h.host.column_value(&ColumnId("plugin:gruvbox.perms".into()), &e).expect("permisos");
+    assert_eq!(v, "-rw-r--r--");
+}
+
+#[test]
+fn el_plugin_del_tema_aero_escribe_fechas_como_windows() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/themes/aero/nido/plugins");
+    let mut h = load(&dir, 200);
+    assert!(h.host.plugins()[0].enabled, "{:?}", h.host.plugins()[0].error);
+    assert!(h.notices().is_empty(), "{:?}", h.notices());
+    let tmp = Tmp::new("aero");
+    let a = tmp.path().join("a.txt");
+    std::fs::write(&a, "x").unwrap();
+    let v = h.host.column_value(&ColumnId("plugin:aero.modified".into()), &entry(1, &a, None)).expect("fecha");
+    assert!(v.ends_with(" AM") || v.ends_with(" PM"), "{v}");
+}
+
+#[test]
+fn el_plugin_del_tema_grimorio_pone_runas() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/themes/grimorio/nido/plugins");
+    let mut h = load(&dir, 200);
+    assert!(h.host.plugins()[0].enabled, "{:?}", h.host.plugins()[0].error);
+    assert!(h.notices().is_empty(), "{:?}", h.notices());
+    let tmp = Tmp::new("grimorio");
+    let a = tmp.path().join("cronica.pdf");
+    std::fs::write(&a, "x").unwrap();
+    let v = h.host.column_value(&ColumnId("plugin:grimorio.sigil".into()), &entry(1, &a, None)).expect("runa");
+    assert_eq!(v, "ᚱ  Chronicle");
+    let v = h.host.column_value(&ColumnId("plugin:grimorio.age".into()), &entry(1, &a, None)).expect("edad");
+    assert_eq!(v, "within the hour");
+}

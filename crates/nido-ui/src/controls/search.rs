@@ -64,8 +64,13 @@ impl Widget for SearchField {
     fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
         let k = &cx.theme.colors;
         let focused = self.field.is_focused();
-        let r = b.h / 2.0;
-        canvas.fill_rounded(b, r, if focused { k.bg } else { k.surface_alt });
+        // Píldora, salvo en un tema sin esquinas redondas (radius = 0).
+        let r = if cx.theme.metrics.radius > 0.0 { b.h / 2.0 } else { 0.0 };
+        if !crate::core::effects::ornate(canvas, b, r, crate::core::effects::Ornate::Well, cx.theme) {
+            canvas.fill_rounded(b, r, if focused { k.bg } else { k.surface_alt });
+            crate::core::effects::gloss(canvas, b, r, cx.theme);
+        }
+        let k = &cx.theme.colors;
         if focused {
             canvas.stroke_rounded(b, r, 1.5, k.accent);
         }

@@ -1,0 +1,53 @@
+# Grimorio: fantasía oscura medieval. Pergamino y oro sobre negro, sangre en la selección y
+# un cuadro de Caspar David Friedrich detrás de todo. Parte del tema "grimorio": ver ../README.md.
+
+[colors]
+bg = "#0c090780"            # los archivos: penumbra translúcida, el cuadro asoma detrás
+surface = "#120d09e0"       # el panel lateral (debajo del degradado)
+surface_alt = "#2a2018e6"   # campos y búsqueda: cuero oscuro
+toolbar = "#140e0ae6"       # la barra superior (debajo del degradado)
+fg = "#ead9b0"              # pergamino
+fg_dim = "#c9ad74"          # oro gastado: títulos de sección y texto secundario
+accent = "#c9a24a"          # oro viejo
+accent_fg = "#140e0a"
+selection = "#7a1a1acc"     # sangre
+selection_fg = "#f5e8c6"
+hover = "#c9a24a22"         # un brillo de vela
+border = "#5c4626"          # latón
+danger = "#b3261e"
+warning = "#d08a2a"
+success = "#6f8f3a"
+shadow = "#000000d0"
+folder = "#8b6a3c"          # carpetas de cuero curtido
+sidebar_selection = "#7a1a1aaa"
+page = "#d8c39a"             # hojas de pergamino
+
+[metrics]
+radius = 3.0                # casi recto: hierro y piedra, no vidrio
+radius_small = 2.0
+padding = 8.0
+gap = 6.0
+row_height = 28.0
+sidebar_row_height = 30.0
+grid_icon = [32.0, 48.0, 64.0, 96.0, 128.0]
+list_icon = 18.0
+border_width = 1.0
+
+[font]
+family = "Cinzel, Noto Serif"   # capitales romanas grabadas; viene en fonts/ (OFL)
+size = 13.5
+size_small = 11.5
+monospace = "monospace"
+
+[effects]
+toolbar_gradient = ["#2b1f14ee", "#110b07ee"]   # madera oscura
+sidebar_gradient = ["#1d150fc8", "#0a0705d8"]   # cuero que se hunde en la sombra
+background_image = "abadia.jpg"                 # Friedrich, «Abadía en el robledal» (1810)
+frame = "#c39a45"                               # la moldura de oro biselada de los marcos
+frame_corner = "esquina.png"                    # filigrana de oro con un rubí en cada esquina (../esquina.py)
+frame_corner_size = 80.0
+folder_image = "tomo.png"                       # las carpetas son tomos de cuero con esquinas de oro
+page_image = "pergamino.png"                    # los archivos, pergaminos enrollados
+toolbar_image = "madera.png"                    # barras de madera oscura
+sidebar_image = "cuero.jpg"                     # el panel lateral, cuero con costura de oro
+slots = true                                    # cada icono en su ranura, como un inventario

@@ -1,0 +1,7 @@
+# Parte del tema "gruvbox": lo que no es color vive en config.toml.
+[general]
+sidebar_opacity = 1.0        # opaca: nada de vidrio
+pathbar = "top"
+inner_radius = 0             # el área de archivos también cuadrada
+icon_style = "nido"
+default_view = "list"        # lista con columnas, como ls -l

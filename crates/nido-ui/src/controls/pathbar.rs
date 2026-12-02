@@ -947,7 +947,15 @@ impl Widget for PathBar {
         let t = cx.theme;
         // Abajo no lleva fondo: se ve la fila (translúcida, del tono de la barra lateral);
         // arriba, una pastilla.
-        if cx.state.layout.pathbar_position != PathbarPosition::Bottom {
+        let ornate = cx.state.layout.pathbar_position != PathbarPosition::Bottom
+            && crate::core::effects::ornate(
+                canvas,
+                bounds,
+                t.metrics.radius_small + 2.0,
+                crate::core::effects::Ornate::Well,
+                t,
+            );
+        if !ornate && cx.state.layout.pathbar_position != PathbarPosition::Bottom {
             canvas.fill_rounded(bounds, t.metrics.radius_small, t.colors.surface);
         }
         let sep_style = self.crumb_style(cx, false);
@@ -969,7 +977,17 @@ impl Widget for PathBar {
             } else {
                 None
             };
-            if let Some(bg) = bg {
+            let lit = ornate && p.current && self.hover != Some(k) && self.pressed != Some(k);
+            if lit {
+                use crate::core::effects::{Ornate, ornate};
+                ornate(
+                    canvas,
+                    Rect::new(r.x + 1.0, r.y + 3.0, r.w - 2.0, r.h - 6.0),
+                    t.metrics.radius_small + 1.0,
+                    Ornate::Plate,
+                    t,
+                );
+            } else if let Some(bg) = bg {
                 canvas.fill_rounded(r, t.metrics.radius_small, bg);
             }
             let style = self.crumb_style(cx, p.current);
