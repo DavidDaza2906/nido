@@ -17,7 +17,7 @@ optdepends=(
   'xdg-desktop-portal: file chooser for other apps'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('34562f50b5bf9e727e2f8ab33fb3fb8360065526a771a949eb77e21cd53a197a')
 
 prepare() {
   cd "$pkgname-$pkgver"
