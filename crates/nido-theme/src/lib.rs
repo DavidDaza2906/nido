@@ -211,6 +211,13 @@ pub struct Colors {
     /// `view.folder_color` lo pisa.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<Color>,
+    /// Fondo del lugar seleccionado en la barra lateral; sin él, `accent` con alpha 56.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_selection: Option<Color>,
+    /// Fondo de la barra superior y la de abajo con `sidebar_style = "unified"` o
+    /// `"floating"`; sin él, `bg` (del mismo color que los archivos).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolbar: Option<Color>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -511,6 +518,10 @@ mod tests {
         assert_eq!(p.colors.bg, t.colors.bg);
         assert_eq!(p.metrics, t.metrics);
         assert!(Theme::from_toml("[colors]\nacent = \"#00ff00\"").is_err());
+        // `sidebar_selection` es opcional.
+        assert_eq!(t.colors.sidebar_selection, None);
+        let s = Theme::from_toml("[colors]\nsidebar_selection = \"#0000001a\"").unwrap();
+        assert_eq!(s.colors.sidebar_selection, Some(Color::rgba(0, 0, 0, 0x1a)));
     }
 
     #[test]

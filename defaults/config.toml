@@ -18,6 +18,7 @@ language = ""                # "en", "es", o vacío = el idioma del sistema
 zoxide = true                # sugerir carpetas recordadas por zoxide y avisarle las que abres
 background_opacity = 1.0     # 0.3…1, como en kitty: menos de 1 deja ver lo de atrás
 inner_radius = "auto"        # esquinas del área de archivos: "auto" (el radio de Hyprland, o 10) o px
+# pathbar = "bottom"         # barra de ruta: top | bottom | hidden (sin valor: la de layout.toml)
 sidebar_opacity = 0.93       # 0.3…1: barra lateral translúcida; el blur lo pone el compositor (1 = opaca)
 scroll_speed = 1.0           # 0.25…5: cuánto avanza la rueda o el touchpad (2 = el doble)
 icon_style = "nido"          # nido (los de la maqueta: Lucide, carpetas y hojas dibujadas) | theme (tema de iconos)

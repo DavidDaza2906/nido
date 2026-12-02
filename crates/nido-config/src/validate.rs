@@ -234,7 +234,7 @@ pub(crate) fn layout(src: &mut Source) -> Result<Layout, Vec<ConfigProblem>> {
     }
     for t in &l.toolbar {
         // `ui.title` y `ui.spacer` no son acciones: el título de la carpeta y un hueco.
-        if !matches!(t.action.as_str(), "ui.title" | "ui.spacer" | "ui.search" | "ui.view")
+        if !matches!(t.action.as_str(), "ui.title" | "ui.spacer" | "ui.search" | "ui.view" | "ui.nav")
             && !known_action(t.action.as_str())
         {
             let q = format!("\"{}\"", t.action);

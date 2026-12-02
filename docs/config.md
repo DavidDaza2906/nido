@@ -58,6 +58,7 @@ comentado** (no pisa los que ya existan); se descomenta solo lo que se quiere ca
 | `background_opacity` | número | `1.0` | opacidad del fondo de la ventana, 0.3…1, como `background_opacity` de kitty: menos de 1 deja ver lo de atrás; el texto y los iconos siguen opacos. Va aquí y no en `theme.toml` para que matugen no la pise al regenerar el tema |
 | `inner_radius` | `"auto"` o número ≥ 0 | `"auto"` | radio de las esquinas del área de archivos. `"auto"` usa el de las ventanas de Hyprland (`decoration:rounding`) si nido corre en Hyprland, y si no 10. Wayland no dice el radio de las ventanas, así que en otros compositores se pone a mano |
 | `sidebar_opacity` | número | `0.93` | opacidad de la barra lateral (0.3…1); con menos de 1 el compositor (Hyprland con blur) desenfoca lo que hay detrás. `1.0` la deja opaca |
+| `pathbar` | `"top"` \| `"bottom"` \| `"hidden"` | (sin valor) | dónde va la barra de ruta: arriba en la cabecera, abajo junto al estado, u oculta como en Finder (`ctrl+l` sigue sirviendo para escribir una ruta). Sin valor manda `pathbar_position` de `layout.toml` |
 | `scroll_speed` | número | `1.0` | multiplica lo que avanza la rueda del mouse o el touchpad (0.25…5): `2.0` es el doble de rápido |
 | `icon_style` | `"nido"` \| `"theme"` | `"nido"` | estilo de iconos. `nido`, como la maqueta: los de la interfaz (barra lateral, barra de arriba, menús) son de [Lucide](https://lucide.dev), de trazo fino y teñidos con el tema; las carpetas se dibujan (con el color de `view.folder_color` si un plugin lo pone) y los archivos son una hoja con la extensión en una etiqueta de color. `theme` usa el tema de iconos para todo. Las miniaturas no cambian |
 | `zoxide` | bool | `true` | si `zoxide` está instalado: en la barra de ruta, una palabra sin `/` sugiere las carpetas que recuerda (`nido` → `~/nido`) y Enter va a la primera, como `z nido`; cada carpeta que abres en nido se le avisa (`zoxide add`), así `cd` en la terminal también la conoce |
@@ -323,7 +324,8 @@ mouse.
 | `preview_panel` | booleano | `false` | panel de vista previa |
 | `preview_width` | número > 0 | `320.0` | ancho del panel de vista previa (se limita a 160…900) |
 | `pathbar` | `"crumbs"` \| `"text"` | `"crumbs"` | barra de ruta: migas clicables, o siempre un campo de texto |
-| `pathbar_position` | `"bottom"` \| `"top"` | `"bottom"` | dónde va la barra de ruta: abajo junto al estado, como Finder (arriba queda el título de la carpeta), o arriba en la cabecera |
+| `pathbar_position` | `"bottom"` \| `"top"` \| `"hidden"` | `"bottom"` | dónde va la barra de ruta: abajo junto al estado (arriba queda el título de la carpeta), arriba en la cabecera, u oculta. `pathbar` de `config.toml` manda sobre esta |
+| `sidebar_style` | `"inset"` \| `"floating"` \| `"unified"` | `"inset"` | cómo se dibuja la barra lateral: pegada al borde de la ventana con los archivos en una tarjeta; `unified` (Finder de macOS 27): de borde a borde, de vidrio, y el resto de la ventana con `bg` sin tarjeta; o como panel flotante (Finder de macOS 26): separada 8 px del borde, con esquinas redondeadas (`radius` + 4), borde fino y sombra; el resto de la ventana lleva el fondo `bg`. Se aplica al abrir la ventana |
 | `statusbar` | booleano | `true` | barra de estado (con la ruta abajo, sin ella queda la fila solo con la ruta) |
 | `tabs` | `"auto"` \| `"always"` \| `"never"` | `"auto"` | mostrar las pestañas solo si hay más de una, siempre o nunca |
 | `list_columns` | lista de `{ id, width }` | nombre, tamaño, fecha, tipo | columnas de la vista de lista, en orden. Necesita al menos una |
@@ -343,6 +345,7 @@ no son botones:
 - `{ action = "ui.search" }`: el campo «Buscar». Escribir busca en vivo dentro de la carpeta;
   borrar todo o escape vuelve a la carpeta. ctrl+f le da el foco.
 - `{ action = "ui.spacer" }`: un hueco que ocupa lo que sobra.
+- `{ action = "ui.nav" }`: atrás y adelante juntos en una cápsula (como Finder de macOS 27); cada mitad se atenúa si no hay a dónde ir.
 
 ### Ejemplo
 
@@ -461,6 +464,8 @@ recarga en vivo al cambiar. Todas las claves son opcionales. Los colores son `"#
 | `success` | `#9fd49b` | éxito |
 | `shadow` | `#00000066` | sombras |
 | `folder` | (sin valor) | color de las carpetas; sin él son neutras. Un plugin con `view.folder_color` lo pisa |
+| `sidebar_selection` | (sin valor) | fondo del lugar seleccionado en la barra lateral; sin él, `accent` con alpha 56 (≈ 22 %) |
+| `toolbar` | (sin valor) | fondo de la barra superior (y la de abajo) con `sidebar_style = "unified"` o `"floating"`; sin él, `bg`, del mismo color que los archivos |
 
 ### `[metrics]`
 

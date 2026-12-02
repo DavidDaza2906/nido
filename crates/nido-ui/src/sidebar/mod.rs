@@ -595,7 +595,7 @@ impl Widget for Sidebar {
                     let selected = place_is_here(&p.path, &here);
                     let is_trash = p.path == "trash:" || p.path == "trash:///";
                     if selected {
-                        canvas.fill_rounded(r, radius, k.accent.with_alpha(56));
+                        canvas.fill_rounded(r, radius, k.sidebar_selection.unwrap_or(k.accent.with_alpha(56)));
                     } else if hovered && dragged.is_none() {
                         canvas.fill_rounded(r, radius, k.hover);
                     }
@@ -613,7 +613,7 @@ impl Widget for Sidebar {
                     let Some(d) = cx.state.devices.iter().find(|d| d.id == id) else { continue };
                     let selected = device_is_here(d, &here);
                     if selected {
-                        canvas.fill_rounded(r, radius, k.accent.with_alpha(56));
+                        canvas.fill_rounded(r, radius, k.sidebar_selection.unwrap_or(k.accent.with_alpha(56)));
                     } else if hovered {
                         canvas.fill_rounded(r, radius, k.hover);
                     }

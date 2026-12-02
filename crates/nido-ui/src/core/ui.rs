@@ -425,8 +425,9 @@ impl Inner {
         let mut changed = false;
         {
             let t = &mut self.main.tree;
-            changed |=
-                skeleton::place_pathbar(t, &s, lay.pathbar_position == nido_core::config::PathbarPosition::Bottom);
+            use nido_core::config::PathbarPosition as Pos;
+            // Oculta se arma como abajo (el título ocupa la cabecera) y no se muestra.
+            changed |= skeleton::place_pathbar(t, &s, lay.pathbar_position != Pos::Top);
             let mut hide = |t: &mut Tree, id: NodeId, h: bool| {
                 if let Some(p) = t.props_mut(id)
                     && p.hidden != h
@@ -435,7 +436,7 @@ impl Inner {
                     changed = true;
                 }
             };
-            hide(t, s.sidebar_scroll, !win.sidebar.visible);
+            hide(t, s.sidebar_frame, !win.sidebar.visible);
             hide(t, s.sidebar_splitter, !win.sidebar.visible);
             let tabs_hidden = match lay.tabs {
                 nido_core::config::TabsMode::Never => true,
@@ -449,7 +450,10 @@ impl Inner {
             hide(t, s.preview, !lay.preview_panel);
             hide(t, s.preview_splitter, !lay.preview_panel);
             // Con la ruta abajo, sin barra de estado queda la fila solo con la ruta.
-            let path_below = lay.pathbar_position == nido_core::config::PathbarPosition::Bottom;
+            // Oculta, aparece abajo solo mientras se escribe una ruta (`ctrl+l`).
+            let path_below =
+                lay.pathbar_position == Pos::Bottom || (lay.pathbar_position == Pos::Hidden && win.editing_path);
+            hide(t, s.pathbar, !path_below && lay.pathbar_position == Pos::Hidden);
             hide(t, s.status_row, !lay.statusbar && !path_below);
             hide(t, s.statusbar, !lay.statusbar);
             hide(t, s.status_rule, !lay.statusbar);

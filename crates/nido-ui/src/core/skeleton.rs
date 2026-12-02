@@ -27,7 +27,7 @@ use super::tree::{
 };
 use crate::{Constraints, Cx, Response, Widget};
 use nido_core::action::{ActionArgs, ActionId, ActionQuery, Query};
-use nido_core::config::{Layout, PathbarPosition, ToolbarItem};
+use nido_core::config::{Layout, PathbarPosition, SidebarStyle, ToolbarItem};
 use nido_core::geom::{Point, Rect, Size};
 use nido_core::i18n::{fill, tr};
 use nido_core::ids::EntryId;
@@ -65,6 +65,9 @@ pub struct Slots {
     pub header_rule: NodeId,
     pub body: NodeId,
     pub sidebar_scroll: NodeId,
+    /// Lo que se oculta con la barra lateral: el marco con el margen si es flotante, o el
+    /// mismo `sidebar_scroll` si no.
+    pub sidebar_frame: NodeId,
     pub sidebar: NodeId,
     pub sidebar_splitter: NodeId,
     pub center: NodeId,
@@ -108,6 +111,8 @@ const PATH_H: f32 = 36.0;
 /// Ancho del texto de estado cuando comparte la fila con la ruta.
 const STATUS_W: f32 = 260.0;
 pub const SIDEBAR_MIN: f32 = 120.0;
+/// Margen alrededor de la barra lateral flotante.
+pub const SIDEBAR_MARGIN: f32 = 8.0;
 pub const SIDEBAR_MAX: f32 = 480.0;
 pub const PREVIEW_MIN: f32 = 160.0;
 pub const PREVIEW_MAX: f32 = 900.0;
@@ -117,18 +122,33 @@ pub const PREVIEW_MAX: f32 = 900.0;
 pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
     // Como Finder: la barra lateral va de arriba a abajo y la cabecera y el estado quedan
     // solo sobre los archivos.
+    // Flotante (Finder de Tahoe): la barra lateral es un panel separado del borde y todo lo
+    // demás lleva el fondo `bg`, sin tarjeta alrededor de los archivos.
+    let floating = layout.sidebar_style == SidebarStyle::Floating;
+    // Unificada (Finder de macOS 27): la barra lateral de vidrio llega a los bordes y solo ella
+    // deja ver lo de atrás; cabecera, archivos y estado van sobre `bg`, sin tarjeta.
+    let unified = layout.sidebar_style == SidebarStyle::Unified;
+    let frame_fill = if floating || unified { Fill::Toolbar } else { Fill::Header };
     let mut t = Tree::new(Kind::Row, Props::named("ventana"));
     let win_root = t.root();
-    let sidebar_scroll = t.add(
-        win_root,
-        Kind::Scroll(ScrollState::vertical(theme.metrics.sidebar_row_height * 3.0)),
-        Props::named("lateral-scroll")
-            .width(layout.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
-            .min(SIDEBAR_MIN, 0.0)
-            .max(SIDEBAR_MAX, f32::INFINITY)
-            .fill(Fill::Sidebar)
-            .zone(HitTarget::Sidebar),
-    );
+    let sidebar_frame = if floating {
+        // El marco también es vidrio (como en Finder de Tahoe, el escritorio tiñe el borde).
+        t.add(win_root, Kind::Column, Props::named("lateral-marco").padding(SIDEBAR_MARGIN).fill(Fill::Sidebar))
+    } else {
+        win_root
+    };
+    let mut scroll_props = Props::named("lateral-scroll")
+        .width(layout.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
+        .min(SIDEBAR_MIN, 0.0)
+        .max(SIDEBAR_MAX, f32::INFINITY)
+        .fill(Fill::Sidebar)
+        .zone(HitTarget::Sidebar);
+    if floating {
+        scroll_props = scroll_props.grow(1.0).align(Align::Start).panel();
+    }
+    let sidebar_scroll =
+        t.add(sidebar_frame, Kind::Scroll(ScrollState::vertical(theme.metrics.sidebar_row_height * 3.0)), scroll_props);
+    let sidebar_frame = if floating { sidebar_frame } else { sidebar_scroll };
     let sidebar = t.leaf(
         sidebar_scroll,
         Box::new(Placeholder::new(PlaceholderKind::Sidebar)),
@@ -142,13 +162,18 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
             SIDEBAR_MIN,
             SIDEBAR_MAX,
         )),
-        Props::named("separador-lateral"),
+        match layout.sidebar_style {
+            SidebarStyle::Floating => Props::named("separador-lateral").fill(Fill::Bg),
+            // Del color de los archivos: pintado como la barra lateral quedaba una franja de otro tono.
+            SidebarStyle::Unified => Props::named("separador-lateral").fill(Fill::Seam),
+            SidebarStyle::Inset => Props::named("separador-lateral"),
+        },
     );
     let root = t.add(win_root, Kind::Column, Props::named("principal").grow(1.0));
     let header =
-        t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(8.0).gap(6.0).fill(Fill::Header));
+        t.add(root, Kind::Row, Props::named("cabecera").height(HEADER_H).padding(8.0).gap(6.0).fill(frame_fill));
     // Con la ruta abajo (como Finder), los botones y el título ocupan toda la cabecera.
-    let bottom = layout.pathbar_position == PathbarPosition::Bottom;
+    let bottom = layout.pathbar_position != PathbarPosition::Top;
     let toolbar = t.add(
         header,
         Kind::Row,
@@ -162,8 +187,13 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         t.leaf(header, Box::new(Placeholder::new(PlaceholderKind::PathBar)), path_props.clone())
     };
     // Sin raya visible: del color de la cabecera (como la barra lateral, sin bordes).
-    let header_rule = t.leaf(root, Box::new(Seam(Fill::Header)), Props::named("raya-cabecera").height(1.0));
-    let body = t.add(root, Kind::Row, Props::named("cuerpo").grow(1.0).round(Fill::Header, Fill::Header));
+    let header_rule = t.leaf(root, Box::new(Seam(frame_fill)), Props::named("raya-cabecera").height(1.0));
+    let body_props = Props::named("cuerpo").grow(1.0);
+    let body = t.add(
+        root,
+        Kind::Row,
+        if floating || unified { body_props.fill(Fill::Bg) } else { body_props.round(Fill::Header, Fill::Header) },
+    );
     let center = t.add(body, Kind::Column, Props::named("centro").grow(1.0));
     let tabs = t.leaf(
         center,
@@ -214,13 +244,13 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         )),
         Props::named("separador-previa"),
     );
-    let status_rule = t.leaf(root, Box::new(Seam(Fill::Header)), Props::named("raya-estado").height(1.0));
+    let status_rule = t.leaf(root, Box::new(Seam(frame_fill)), Props::named("raya-estado").height(1.0));
     let status_row = t.add(
         root,
         Kind::Row,
         Props::named("estado-fila")
             .height(if bottom { STATUS_H_PATH } else { STATUS_H })
-            .fill(Fill::Header)
+            .fill(frame_fill)
             .padding(if bottom { 3.0 } else { 0.0 })
             .gap(6.0),
     );
@@ -240,6 +270,7 @@ pub(crate) fn build(layout: &Layout, theme: &Theme) -> (Tree, Slots) {
         header_rule,
         body,
         sidebar_scroll,
+        sidebar_frame,
         sidebar,
         sidebar_splitter,
         center,
@@ -321,6 +352,14 @@ pub(crate) fn fill_toolbar(t: &mut Tree, toolbar: NodeId, items: &[ToolbarItem],
                     toolbar,
                     Box::new(ViewSwitch::default()),
                     Props::named("vista").width(VIEW_W).height(28.0).align(Align::Center).watch(Watch::Toolbar),
+                );
+                continue;
+            }
+            "ui.nav" => {
+                t.leaf(
+                    toolbar,
+                    Box::new(NavCapsule::default()),
+                    Props::named("navegar").width(NAV_W).height(30.0).align(Align::Center).watch(Watch::Toolbar),
                 );
                 continue;
             }
@@ -509,6 +548,96 @@ impl Widget for ViewSwitch {
             PointerKind::Up(Button::Left) => match Self::at(b, *pos) {
                 Some(i) => Response::action(ActionId::new(["view.grid", "view.list"][i]), ActionArgs::new()),
                 None => Response::default(),
+            },
+            PointerKind::Down(Button::Left) => Response::consumed(),
+            _ => Response::default(),
+        }
+    }
+
+    fn hit(&self, _p: Point, _bounds: Rect) -> Option<HitTarget> {
+        None
+    }
+}
+
+/// Ancho de la cápsula de navegación.
+const NAV_W: f32 = 64.0;
+
+/// Atrás y adelante juntos en una cápsula de vidrio (`ui.nav`), como la barra de Finder de
+/// macOS 27: fondo `bg` translúcido, borde fino y sombra suave; cada mitad se atenúa si no hay
+/// a dónde ir.
+#[derive(Default)]
+pub struct NavCapsule {
+    hover: Option<usize>,
+}
+
+impl NavCapsule {
+    const ACTIONS: [&'static str; 2] = ["nav.back", "nav.forward"];
+
+    fn half(b: Rect, i: usize) -> Rect {
+        let w = b.w / 2.0;
+        Rect::new(b.x + w * i as f32, b.y, w, b.h)
+    }
+
+    fn at(b: Rect, p: Point) -> Option<usize> {
+        b.contains(p).then(|| if p.x < b.x + b.w / 2.0 { 0 } else { 1 })
+    }
+
+    fn enabled(cx: &Cx, i: usize) -> bool {
+        let id = ActionId::new(Self::ACTIONS[i]);
+        cx.actions.info(&id).is_none()
+            || cx.actions.is_enabled(&id, &Query { state: cx.state, window: cx.window, args: &ActionArgs::new() })
+    }
+}
+
+impl Widget for NavCapsule {
+    fn layout(&mut self, c: Constraints, _cx: &mut Cx) -> Size {
+        c.clamp(Size::new(NAV_W, 30.0))
+    }
+
+    fn paint(&mut self, canvas: &mut Canvas, b: Rect, cx: &mut Cx) {
+        let k = &cx.theme.colors;
+        let r = b.h / 2.0;
+        canvas.fill_rounded(b.translate(0.0, 1.0), r, k.shadow.with_alpha(k.shadow.a / 3));
+        canvas.fill_rounded(b, r, k.border);
+        canvas.fill_rounded(b.inset(1.0), r - 1.0, k.bg);
+        let mid = b.x + b.w / 2.0;
+        canvas.fill_rect(Rect::new(mid - 0.5, b.y + 7.0, 1.0, b.h - 14.0), k.border);
+        for (i, names) in [["go-previous", "pan-start"], ["go-next", "pan-end"]].iter().enumerate() {
+            let h = Self::half(b, i);
+            let on = Self::enabled(cx, i);
+            if on && self.hover == Some(i) {
+                canvas.fill_rounded(h.inset(3.0), r - 3.0, k.hover);
+            }
+            let side = 16.0;
+            let px = (side * canvas.scale()).round() as u32;
+            let c = if on { k.fg } else { k.fg_dim.with_alpha(110) };
+            let img = names.iter().find_map(|n| cx.icons.get_mono(n, px, [c.r, c.g, c.b]));
+            if let Some(img) = img {
+                let hd = canvas.upload(&img);
+                let ir = Rect::new(h.x + (h.w - side) / 2.0, h.y + (h.h - side) / 2.0, side, side);
+                canvas.image(&hd, ir, Filter::Smooth, if on { 1.0 } else { 0.5 });
+            }
+        }
+    }
+
+    fn event(&mut self, ev: &UiEvent, b: Rect, cx: &mut Cx) -> Response {
+        let UiEvent::Pointer { kind, pos, .. } = ev else { return Response::default() };
+        match kind {
+            PointerKind::Enter | PointerKind::Move => {
+                let h = Self::at(b, *pos);
+                if h == self.hover {
+                    return Response::default();
+                }
+                self.hover = h;
+                Response::repaint(b)
+            }
+            PointerKind::Leave => {
+                self.hover = None;
+                Response::repaint(b)
+            }
+            PointerKind::Up(Button::Left) => match Self::at(b, *pos) {
+                Some(i) if Self::enabled(cx, i) => Response::action(ActionId::new(Self::ACTIONS[i]), ActionArgs::new()),
+                _ => Response::consumed(),
             },
             PointerKind::Down(Button::Left) => Response::consumed(),
             _ => Response::default(),

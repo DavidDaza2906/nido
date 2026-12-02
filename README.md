@@ -164,13 +164,15 @@ Ready-made themes live in [`examples/themes/`](examples/themes/): `material` (Ma
 
 [`macos`](examples/themes/macos/) goes further and shows how far nido can be modded without
 touching its code: a theme, a layout, a few config keys and a small Lua plugin with Finder
-shortcuts turn it into a macOS 26 Finder look-alike. Try it without touching your own config:
+shortcuts turn it into a macOS 27 Finder look-alike. Try it without touching your own config:
 
 ```sh
 XDG_CONFIG_HOME="$PWD/examples/themes/macos" nido
 ```
 
-![the macos theme, icon and list views](docs/shots/readme/macos.png)
+[`macos-dark`](examples/themes/macos-dark/) is the same in dark mode.
+
+![the macos theme](docs/shots/readme/macos.png)
 
 ## Writing plugins
 

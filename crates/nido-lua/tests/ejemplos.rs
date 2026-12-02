@@ -33,6 +33,14 @@ fn el_plugin_del_tema_macos_carga_sin_avisos() {
     assert_eq!(infos.len(), 1);
     assert!(infos[0].enabled, "{:?}", infos[0].error);
     assert!(h.notices().is_empty(), "{:?}", h.notices());
+    // La columna de fechas escribe como Finder.
+    let tmp = Tmp::new("finder");
+    let a = tmp.path().join("a.txt");
+    std::fs::write(&a, "x").unwrap();
+    let mut h = h;
+    let id = ColumnId("plugin:finder.modified".into());
+    let v = h.host.column_value(&id, &entry(1, &a, None)).expect("valor de la columna");
+    assert!(v.starts_with("Today at "), "{v}");
 }
 
 // ---------------------------------------------------------------- preview-md

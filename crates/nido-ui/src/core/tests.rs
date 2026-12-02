@@ -926,3 +926,55 @@ fn ctrl_f_da_el_foco_al_campo_y_el_selector_cambia_la_vista() {
     let r = send(&mut ui, &mut kit, up(x, y, Button::Left, 2));
     assert!(r.actions.iter().any(|(a, _)| a.as_str() == "view.list"), "{:?}", r.actions);
 }
+
+#[test]
+fn barra_lateral_flotante_como_finder_de_tahoe() {
+    use nido_core::config::SidebarStyle;
+    let mut kit = Kit::new();
+    kit.state.layout.sidebar_style = SidebarStyle::Floating;
+    let mut ui = new_ui(&mut kit, 1000.0, 620.0);
+    sync(&mut ui, &mut kit);
+    let s = ui.slots().clone();
+    // El panel queda a 8 px de los bordes y del contenido, con el ancho del layout.
+    let side = bounds(&mut ui, &mut kit, s.sidebar_scroll);
+    assert!(rect_eq(side, Rect::new(8.0, 8.0, 200.0, 604.0)), "{side:?}");
+    let body = bounds(&mut ui, &mut kit, s.body);
+    assert!(body.x >= side.right() + 8.0, "{body:?}");
+    // Sin tarjeta redondeada alrededor de los archivos.
+    assert!(ui.tree().get(s.body).unwrap().props.round.is_none());
+
+    let mut cv = canvas(1000.0, 620.0, 1.0);
+    paint(&mut ui, &mut kit, &mut cv);
+    cv.save_png(&shots_dir().join("barra-lateral-flotante.png")).expect("guardar el snapshot");
+    let px = cv.pixels();
+    let at = |x: usize, y: usize| {
+        let i = (y * 1000 + x) * 4;
+        [px[i + 2], px[i + 1], px[i]]
+    };
+    let bg = kit.theme.colors.bg;
+    let near = |p: [u8; 3], c: [u8; 3]| p.iter().zip(c).all(|(a, b)| (*a as i32 - b as i32).abs() <= 3);
+    // El margen alrededor del panel es vidrio (no `bg`), la cabecera es `bg` y el panel lleva
+    // un velo más claro que el margen.
+    assert!(!near(at(1, 1), [bg.r, bg.g, bg.b]), "esquina: {:?}", at(1, 1));
+    assert_ne!(at(1, 300), at(100, 300), "el panel se distingue del margen");
+    assert!(near(at(600, 20), [bg.r, bg.g, bg.b]), "cabecera: {:?}", at(600, 20));
+    assert!(!near(at(100, 300), [bg.r, bg.g, bg.b]), "panel: {:?}", at(100, 300));
+
+    // Ocultar la barra lateral quita también el margen.
+    kit.state.windows[0].sidebar.visible = false;
+    sync(&mut ui, &mut kit);
+    let body = bounds(&mut ui, &mut kit, s.body);
+    assert!(body.x < 8.0, "{body:?}");
+
+    // El separador sigue cambiando el ancho del panel.
+    kit.state.windows[0].sidebar.visible = true;
+    sync(&mut ui, &mut kit);
+    let sp = bounds(&mut ui, &mut kit, s.sidebar_splitter);
+    let (x, y) = center(sp);
+    send(&mut ui, &mut kit, ptr(PointerKind::Move, x, y, 1));
+    send(&mut ui, &mut kit, down(x, y, Button::Left, 2));
+    send(&mut ui, &mut kit, ptr(PointerKind::Move, x + 60.0, y, 3));
+    send(&mut ui, &mut kit, up(x + 60.0, y, Button::Left, 4));
+    let side = bounds(&mut ui, &mut kit, s.sidebar_scroll);
+    assert!(approx(side.w, 260.0), "{side:?}");
+}

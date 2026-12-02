@@ -161,7 +161,7 @@ mod tests {
         for t in layout
             .toolbar
             .iter()
-            .filter(|t| !matches!(t.action.as_str(), "ui.title" | "ui.spacer" | "ui.search" | "ui.view"))
+            .filter(|t| !matches!(t.action.as_str(), "ui.title" | "ui.spacer" | "ui.search" | "ui.view" | "ui.nav"))
         {
             assert!(existe(&t.action), "layout.toml usa una acción sin registrar: {}", t.action);
         }

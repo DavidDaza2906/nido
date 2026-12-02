@@ -344,7 +344,7 @@ impl App {
             preview: PreviewPanel::default(),
         };
 
-        let mut state = State::new(Location::local("/"), loaded.config.clone(), loaded.layout.clone());
+        let mut state = State::new(Location::local("/"), loaded.config.clone(), effective_layout(&loaded));
         state.windows.clear();
         if let Some(d) = opts.config_dir.as_deref() {
             state.folder_colors = crate::colores::leer(d);
@@ -976,9 +976,10 @@ impl App {
             .with_background_opacity(l.config.general.background_opacity)
             .with_sidebar_opacity(l.config.general.sidebar_opacity)
             .with_inner_radius(crate::corners::inner_radius(l.config.general.inner_radius));
-        let layout_changed = self.state.layout != l.layout || self.res.theme != theme;
+        let layout = effective_layout(l);
+        let layout_changed = self.state.layout != layout || self.res.theme != theme;
         self.state.config = l.config.clone();
-        self.state.layout = l.layout.clone();
+        self.state.layout = layout;
         self.res.theme = theme;
         self.res.icons.set_folder_tint(folder_tint(self.state.folder_color.as_deref(), &l.theme));
         self.res.icons.set_builtin(l.config.general.icon_style == nido_core::config::IconStyle::Nido);
@@ -1545,6 +1546,16 @@ fn folder_tint(spec: Option<&str>, t: &nido_theme::Theme) -> Option<[u8; 3]> {
         hex => nido_theme::Color::parse(hex)?,
     };
     Some([c.r, c.g, c.b])
+}
+
+/// El `layout.toml` cargado con lo que `config.toml` pisa: `pathbar` manda sobre
+/// `pathbar_position`.
+fn effective_layout(l: &nido_config::Loaded) -> nido_core::config::Layout {
+    let mut layout = l.layout.clone();
+    if let Some(p) = l.config.general.pathbar {
+        layout.pathbar_position = p;
+    }
+    layout
 }
 
 #[cfg(test)]

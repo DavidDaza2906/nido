@@ -1,0 +1,39 @@
+# macOS Finder en modo oscuro. Parte del tema "macos-dark": ver ../README.md.
+# Fuente: SF Pro si está instalada; si no, Inter.
+
+[colors]
+bg = "#22282a"              # área de archivos: gris oscuro algo frío, como Finder oscuro
+surface = "#1a2022"         # barra lateral: vidrio oscuro (con sidebar_opacity y el desenfoque da el gris azulado de Finder)
+surface_alt = "#3a4143"     # campo de búsqueda, selector de vista
+fg = "#ececec"              # labelColor oscuro
+fg_dim = "#a1a6a8"          # secundario, legible sobre el vidrio oscuro
+accent = "#0a84ff"          # systemBlue oscuro
+accent_fg = "#ffffff"
+selection = "#0058d0"       # selección de Finder oscuro
+selection_fg = "#ffffff"
+hover = "#ffffff12"
+border = "#383e40"
+danger = "#ff453a"
+warning = "#ff9f0a"
+success = "#30d158"
+shadow = "#00000080"
+folder = "#52b5e5"          # mismas carpetas azules
+sidebar_selection = "#ffffff1f"  # gris claro translúcido del elegido
+toolbar = "#2b3335"         # barra superior: un poco más clara que los archivos
+
+[metrics]
+radius = 12.0
+radius_small = 6.0
+padding = 8.0
+gap = 6.0
+row_height = 24.0
+sidebar_row_height = 28.0
+grid_icon = [32.0, 48.0, 64.0, 96.0, 128.0]
+list_icon = 16.0
+border_width = 1.0
+
+[font]
+family = "SF Pro Text, Inter"
+size = 13.0
+size_small = 11.0
+monospace = "monospace"

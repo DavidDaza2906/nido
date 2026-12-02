@@ -1,0 +1,7 @@
+# Parte del tema "macos-dark": lo que no es color vive en config.toml.
+[general]
+sidebar_opacity = 0.88       # vidrio: deja ver el fondo desenfocado por el compositor
+pathbar = "hidden"           # Finder no muestra barra de ruta (ctrl+l para escribir una)
+inner_radius = 12            # esquinas del área de archivos, como las ventanas de Tahoe
+icon_style = "nido"          # carpetas dibujadas (toman el color `folder` del tema)
+default_view = "grid"

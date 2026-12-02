@@ -44,6 +44,12 @@ pub enum Fill {
     Header,
     /// La barra lateral: más clara todavía.
     Sidebar,
+    /// Las barras de arriba y abajo con la barra lateral unificada o flotante: `toolbar` del
+    /// tema, o `bg`.
+    Toolbar,
+    /// El separador de la barra lateral unificada: arriba del color de la barra superior y
+    /// abajo del de los archivos, para que no se vea como una franja.
+    Seam,
 }
 
 /// Qué parte del estado muestra un nodo. [`crate::Ui::sync`] compara una huella barata de esa
@@ -110,6 +116,9 @@ pub struct Props {
     pub watch: Watch,
     /// Esquinas redondeadas para lo de adentro: radio y el color que asoma arriba y abajo.
     pub round: Option<(Fill, Fill)>,
+    /// Panel flotante: el fondo se pinta redondeado (`radius` + 4), con borde fino y sombra,
+    /// y lo de adentro se recorta con ese radio.
+    pub panel: bool,
     /// Oculto: no ocupa lugar, no se pinta ni recibe eventos.
     pub hidden: bool,
     /// Nombre para depurar y para los tests.
@@ -134,6 +143,7 @@ impl Default for Props {
             tooltip: None,
             watch: Watch::None,
             round: None,
+            panel: false,
             hidden: false,
             name: "",
         }
@@ -188,6 +198,12 @@ impl Props {
     /// Recorta lo de adentro con el radio del tema (`inner_radius`).
     pub fn round(mut self, top: Fill, bottom: Fill) -> Self {
         self.round = Some((top, bottom));
+        self
+    }
+
+    /// Ver [`Props::panel`].
+    pub fn panel(mut self) -> Self {
+        self.panel = true;
         self
     }
 

@@ -181,6 +181,8 @@ pub struct General {
     pub sidebar_opacity: f32,
     /// Radio de las esquinas del área de archivos.
     pub inner_radius: InnerRadius,
+    /// Dónde va la barra de ruta (`top`, `bottom` o `hidden`); sin valor, la de `layout.toml`.
+    pub pathbar: Option<PathbarPosition>,
 }
 
 /// Radio de las esquinas internas: `"auto"` (el de Hyprland si corre en él, si no 10) o un
@@ -318,6 +320,7 @@ impl Default for General {
             scroll_speed: 1.0,
             sidebar_opacity: 0.93,
             inner_radius: InnerRadius::default(),
+            pathbar: None,
         }
     }
 }
@@ -345,7 +348,7 @@ impl Default for Thumbnails {
 
 field_defaults!(dl, DEF_LAYOUT: Layout {
     sidebar: bool, sidebar_width: f32, info_panel: bool, preview_panel: bool, preview_width: f32,
-    pathbar: PathbarMode, pathbar_position: PathbarPosition, statusbar: bool, tabs: TabsMode, list_columns: Vec<ColumnSpec>, toolbar: Vec<ToolbarItem>,
+    pathbar: PathbarMode, pathbar_position: PathbarPosition, sidebar_style: SidebarStyle, statusbar: bool, tabs: TabsMode, list_columns: Vec<ColumnSpec>, toolbar: Vec<ToolbarItem>,
 });
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -366,6 +369,9 @@ pub struct Layout {
     /// Dónde va la barra de ruta: abajo junto al estado (como Finder) o arriba.
     #[serde(default = "dl::pathbar_position")]
     pub pathbar_position: PathbarPosition,
+    /// Cómo se dibuja la barra lateral: pegada al borde o como panel flotante.
+    #[serde(default = "dl::sidebar_style")]
+    pub sidebar_style: SidebarStyle,
     #[serde(default = "dl::statusbar")]
     pub statusbar: bool,
     #[serde(default = "dl::tabs")]
@@ -394,6 +400,22 @@ pub enum PathbarPosition {
     Top,
     /// Abajo, en la barra de estado; arriba queda el título de la carpeta.
     Bottom,
+    /// Sin barra de ruta (como Finder): arriba queda el título de la carpeta y `ctrl+l` sigue
+    /// sirviendo para escribir una ruta.
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarStyle {
+    /// Pegada al borde de la ventana, del alto entero; los archivos van en una tarjeta.
+    Inset,
+    /// Panel de vidrio separado del borde, con esquinas redondeadas y sombra (Finder de
+    /// macOS 26); el resto de la ventana lleva el fondo `bg`.
+    Floating,
+    /// De borde a borde y del alto entero, de vidrio, y el resto de la ventana con el fondo
+    /// `bg` sin tarjeta (Finder de macOS 27).
+    Unified,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -734,6 +756,23 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_style_se_lee_y_por_defecto_es_inset() {
+        assert_eq!(Layout::default().sidebar_style, SidebarStyle::Inset);
+        let l: Layout = parse_toml("sidebar_style = \"floating\"").expect("layout");
+        assert_eq!(l.sidebar_style, SidebarStyle::Floating);
+        assert!(parse_toml::<Layout>("sidebar_style = \"flotante\"").is_err());
+    }
+
+    #[test]
+    fn pathbar_de_config_toml_es_opcional_y_admite_hidden() {
+        assert_eq!(General::default().pathbar, None);
+        let c: Config = parse_toml("[general]\npathbar = \"hidden\"").expect("config");
+        assert_eq!(c.general.pathbar, Some(PathbarPosition::Hidden));
+        let l: Layout = parse_toml("pathbar_position = \"hidden\"").expect("layout");
+        assert_eq!(l.pathbar_position, PathbarPosition::Hidden);
+    }
+
+    #[test]
     fn defaults_validos() {
         let c = Config::default();
         assert!(!c.places.is_empty());
@@ -746,7 +785,7 @@ mod tests {
         for t in l
             .toolbar
             .iter()
-            .filter(|t| !matches!(t.action.as_str(), "ui.title" | "ui.spacer" | "ui.search" | "ui.view"))
+            .filter(|t| !matches!(t.action.as_str(), "ui.title" | "ui.spacer" | "ui.search" | "ui.view" | "ui.nav"))
         {
             assert!(known(&t.action), "layout.toml usa una acción que no existe: {}", t.action);
         }

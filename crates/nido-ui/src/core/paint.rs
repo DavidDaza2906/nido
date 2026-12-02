@@ -31,6 +31,7 @@ pub(crate) fn fill_color(f: Fill, t: &Theme) -> Color {
         Fill::SurfaceAlt => t.colors.surface_alt,
         Fill::Header => header_color(t),
         Fill::Sidebar => sidebar_color(t),
+        Fill::Toolbar | Fill::Seam => t.colors.toolbar.unwrap_or(t.colors.bg),
     }
 }
 
@@ -58,6 +59,25 @@ fn touches(clip: &Rect, damage: &[Rect]) -> bool {
     !clip.is_empty() && damage.iter().any(|d| d.intersects(clip))
 }
 
+/// El brillo del vidrio sobre la barra lateral translúcida: una luz que baja desde arriba,
+/// como el material de macOS.
+fn glass_sheen(canvas: &mut Canvas, b: Rect, base: Color) {
+    // Sobre vidrio oscuro la luz es mucho más tenue: si no, se ve un velo gris.
+    let max = if base.r as u32 + base.g as u32 + base.b as u32 > 3 * 128 { 46.0 } else { 12.0 };
+    // Filas enteras de 2 px, sin solaparse (si se pisan, el borde suavizado deja rayas).
+    let (x, y0) = (b.x.round(), b.y.round());
+    let h = (b.h * 0.45).min(360.0).round() as i32;
+    let mut y = 0;
+    while y < h {
+        let t = y as f32 / h as f32;
+        let a = (max * (1.0 - t) * (1.0 - t)).round() as u8;
+        if a > 0 {
+            canvas.fill_rect(Rect::new(x, y0 + y as f32, b.w.round(), 2.0), Color::rgba(255, 255, 255, a));
+        }
+        y += 2;
+    }
+}
+
 /// Pinta `id` y sus hijos. Devuelve cuántas hojas se pintaron (para medir y para tests).
 pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &mut Cx, damage: &[Rect]) -> usize {
     let Some(n) = tree.get(id) else { return 0 };
@@ -65,8 +85,30 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
         return 0;
     }
     let (bounds, clip) = (n.bounds, n.clip);
-    if let Some(f) = n.props.fill {
+    let (fill, panel) = (n.props.fill, n.props.panel);
+    // El radio del panel flotante (Finder de Tahoe usa ~16).
+    let panel_r = cx.theme.metrics.radius + 4.0;
+    if panel {
+        let k = &cx.theme.colors;
+        canvas.shadow(bounds, panel_r, 10.0, k.shadow.with_alpha(k.shadow.a / 6));
+        if let Some(f) = fill {
+            // Vidrio: el color de la barra lateral (translúcido con `sidebar_opacity`, así el
+            // compositor desenfoca lo de atrás), un velo blanco que lo separa del marco y un
+            // borde fino.
+            canvas.fill_rounded(bounds, panel_r, fill_color(f, cx.theme));
+            canvas.fill_rounded(bounds, panel_r, Color::rgba(255, 255, 255, 70));
+        }
+    } else if fill == Some(Fill::Seam) {
+        let h = crate::core::skeleton::HEADER_H;
+        canvas.fill_rect(clip, cx.theme.colors.bg);
+        canvas.clip_push(clip, 0.0);
+        canvas.fill_rect(Rect::new(bounds.x, bounds.y, bounds.w, h), fill_color(Fill::Seam, cx.theme));
+        canvas.clip_pop();
+    } else if let Some(f) = fill {
         canvas.fill_rect(clip, fill_color(f, cx.theme));
+        if f == Fill::Sidebar && cx.theme.sidebar_opacity < 1.0 && bounds.w > 40.0 {
+            glass_sheen(canvas, bounds, fill_color(f, cx.theme));
+        }
     }
     let kids = n.children.clone();
     let mut painted = 0;
@@ -83,8 +125,11 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
         Some(Kind::Splitter(sp))
             if sp.drag.is_none() && !sp.hover && !matches!(sp.mode, super::tree::SplitMode::Ratio { .. }) =>
         {
-            // Del color de la barra lateral: sin franja ni raya entre ella y lo demás.
-            canvas.fill_rect(bounds, sidebar_color(cx.theme));
+            // Del color de la barra lateral: sin franja ni raya entre ella y lo demás. Si el
+            // nodo tiene fondo propio (barra lateral flotante), ya quedó pintado.
+            if fill.is_none() {
+                canvas.fill_rect(bounds, sidebar_color(cx.theme));
+            }
         }
         Some(Kind::Splitter(sp)) => {
             let c = if sp.drag.is_some() || sp.hover { cx.theme.colors.accent } else { cx.theme.colors.border };
@@ -101,7 +146,7 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             }
         }
         Some(Kind::Scroll(_)) => {
-            canvas.clip_push(clip, 0.0);
+            canvas.clip_push(clip, if panel { panel_r } else { 0.0 });
             for k in &kids {
                 painted += paint_node(tree, *k, canvas, cx, damage);
             }
@@ -111,6 +156,10 @@ pub(crate) fn paint_node(tree: &mut Tree, id: NodeId, canvas: &mut Canvas, cx: &
             {
                 let c = cx.theme.colors.fg_dim.with_alpha(if s.drag.is_some() { 200 } else { 110 });
                 canvas.fill_rounded(thumb, thumb.w.min(thumb.h) / 2.0, c);
+            }
+            if panel {
+                let k = &cx.theme.colors;
+                canvas.stroke_rounded(bounds, panel_r, 1.0, k.border.with_alpha(k.border.a / 2));
             }
         }
         Some(_) => {

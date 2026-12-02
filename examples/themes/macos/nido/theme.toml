@@ -1,13 +1,13 @@
-# macOS Finder (macOS 26 Tahoe), claro. Parte del tema "macos": ver ../README.md.
-# La fuente del sistema de Apple (SF Pro) no es libre: Inter es la más parecida. Si tienes
-# SF Pro instalada, cambia family por "SF Pro Text".
+# macOS Finder (macOS 27), claro. Parte del tema "macos": ver ../README.md.
+# Fuente: SF Pro, la del sistema de Apple, si está instalada; si no, Inter (la más parecida y
+# libre). SF Pro no se puede redistribuir: se descarga de developer.apple.com/fonts.
 
 [colors]
 bg = "#ffffff"              # área de archivos: blanco puro, como Finder
-surface = "#f2f2f5"         # barra lateral y barras (translúcidas con sidebar_opacity)
+surface = "#ffffff"         # barra lateral: blanco al 80 % sobre el desenfoque (vidrio claro de macOS)
 surface_alt = "#e6e6eb"     # campo de búsqueda, selector de vista
 fg = "#1d1d1f"              # labelColor
-fg_dim = "#86868b"          # secondaryLabelColor
+fg_dim = "#6b6b70"          # texto secundario: más oscuro que en macOS para leerse sobre el vidrio
 accent = "#007aff"          # systemBlue
 accent_fg = "#ffffff"
 selection = "#0064e1"       # selección de Finder con la ventana activa
@@ -18,10 +18,11 @@ danger = "#d70015"
 warning = "#b25000"
 success = "#1e7f36"
 shadow = "#0000002e"
-folder = "#5aaef3"          # carpetas azul claro, pestaña más oscura
+folder = "#4fb2e8"          # azul cian de las carpetas de Finder
+sidebar_selection = "#00000012"  # gris del elegido en la barra lateral
 
 [metrics]
-radius = 12.0               # Tahoe redondea más que antes
+radius = 12.0               # esquinas de macOS 27
 radius_small = 6.0
 padding = 8.0
 gap = 6.0
@@ -32,7 +33,7 @@ list_icon = 16.0
 border_width = 1.0
 
 [font]
-family = "Inter"
+family = "SF Pro Text, Inter"
 size = 13.0
 size_small = 11.0
 monospace = "monospace"

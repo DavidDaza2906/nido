@@ -1,0 +1,22 @@
+# Parte del tema "macos-dark": barra de herramientas y paneles como Finder.
+sidebar = true
+sidebar_width = 200.0
+pathbar = "crumbs"
+pathbar_position = "bottom"  # la barra de ruta de Finder, abajo
+sidebar_style = "unified"     # Finder: barra lateral de vidrio pegada al borde, de arriba a abajo
+statusbar = false            # Finder no muestra barra de estado
+tabs = "auto"
+# Las columnas de Finder; la fecha la escribe el plugin finder ("Today at 10:18").
+list_columns = [
+  { id = "name", width = 0.0 },
+  { id = "plugin:finder.modified", width = 170.0 },
+  { id = "size", width = 80.0 },
+  { id = "kind", width = 130.0 },
+]
+toolbar = [
+  { action = "ui.nav" },          # atrás y adelante en una cápsula, como macOS 27
+  { action = "ui.title" },
+  { action = "ui.view" },
+  { action = "win.palette", icon = "view-more-horizontal", label = "⋯" },
+  { action = "ui.search" },
+]
