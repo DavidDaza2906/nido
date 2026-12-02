@@ -172,6 +172,14 @@ Windows 7 Explorer shortcuts and dates. [`grimorio`](examples/themes/grimorio/) 
 inventory: gilded frames with ruby corners over a Caspar David Friedrich painting, every file in
 an inventory slot, parchment and blood colors, rune and "moons past" columns.
 
+| | | |
+|---|---|---|
+| ![macos](docs/shots/temas/macos.png) `macos` | ![macos-dark](docs/shots/temas/macos-dark.png) `macos-dark` | ![catppuccin](docs/shots/temas/catppuccin.png) `catppuccin` |
+| ![gruvbox](docs/shots/temas/gruvbox.png) `gruvbox` | ![aero](docs/shots/temas/aero.png) `aero` | ![grimorio](docs/shots/temas/grimorio.png) `grimorio` |
+
+Try any of them without touching your setup:
+`XDG_CONFIG_HOME="$PWD/examples/themes/grimorio" nido`.
+
 [`macos`](examples/themes/macos/) goes further and shows how far nido can be modded without
 touching its code: a theme, a layout, a few config keys and a small Lua plugin with Finder
 shortcuts turn it into a macOS 27 Finder look-alike. Try it without touching your own config:
