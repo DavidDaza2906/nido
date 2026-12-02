@@ -34,3 +34,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 nido is built from many Rust crates (listed in [`Cargo.lock`](Cargo.lock)), all under permissive
 licenses (MIT, Apache-2.0, ISC, BSD, Zlib or similar). Their license texts are available in each
 crate's source, for example with `cargo license` or on [crates.io](https://crates.io).
+
+## Example themes
+
+The themes in [`examples/themes/`](examples/themes/) are not built into the binary. Some follow
+third-party color palettes or designs (Catppuccin, Gruvbox, macOS Finder, Windows Aero…); each
+theme's `README.md` credits its source and license.

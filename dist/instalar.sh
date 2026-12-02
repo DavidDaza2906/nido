@@ -39,7 +39,17 @@ desktop_destino="$datos/applications/nido.desktop"
 fm1_destino="$datos/dbus-1/services/org.freedesktop.FileManager1.service"
 portal_svc_destino="$datos/dbus-1/services/org.freedesktop.impl.portal.desktop.nido.service"
 portal_destino="$datos/xdg-desktop-portal/portals/nido.portal"
-portals_conf="$config/xdg-desktop-portal/portals.conf"
+# El portal de nido declara en qué escritorios sirve (UseIn= de nido.portal). Solo se elige
+# para el escritorio actual y solo si está en esa lista, en su archivo propio
+# (<escritorio>-portals.conf, que xdg-desktop-portal lee antes que portals.conf): así un
+# GNOME o KDE de la misma cuenta sigue con su selector.
+escritorio="$(printf '%s' "${XDG_CURRENT_DESKTOP:-}" | cut -d: -f1 | tr '[:upper:]' '[:lower:]')"
+usein="$(sed -n 's/^UseIn=//p' "$aqui/nido.portal" | tr '[:upper:]' '[:lower:]')"
+portals_conf=""
+if [[ -n "$escritorio" && "$escritorio" =~ ^[a-z0-9_-]+$ && ";$usein;" == *";$escritorio;"* ]]; then
+  portals_conf="$config/xdg-desktop-portal/${escritorio}-portals.conf"
+fi
+portals_dir="$config/xdg-desktop-portal"
 mimeapps="$config/mimeapps.list"
 
 respaldo="$estado/nido/instalacion"
@@ -103,7 +113,7 @@ poner_ini() { # poner_ini ARCHIVO SECCION CLAVE VALOR
   local f tmp
   # si es un enlace (stow), se edita el archivo real al que apunta: así la copia de seguridad
   # y la restauración trabajan sobre contenido y el enlace queda intacto
-  f="$(readlink -f -- "$1")"
+  f="$(readlink -m -- "$1")"   # -m: vale aunque falte la carpeta
   tmp="$(mktemp)"
   ini_poner "$f" "${@:2}" > "$tmp"
   if [[ "$modo" == simulacro ]]; then
@@ -167,7 +177,7 @@ if [[ "$modo" == deshacer ]]; then
   fi
   # quita carpetas vacías que creó la instalación (rmdir nunca borra carpetas con algo dentro);
   # sube por los padres vacíos, pero nunca llega a $HOME ni sale de él
-  for d in "$(dirname "$portal_destino")" "$(dirname "$portals_conf")" "$datos/dbus-1/services" "$datos/applications" "$HOME/.local/bin"; do
+  for d in "$(dirname "$portal_destino")" "$portals_dir" "$datos/dbus-1/services" "$datos/applications" "$HOME/.local/bin"; do
     while [ -n "$d" ] && [ "$d" != "$HOME" ] && [ "$d" != "/" ] && [ "${d#"$HOME"/}" != "$d" ]; do
       rmdir "$d" 2>/dev/null || break
       d=$(dirname "$d")
@@ -226,15 +236,18 @@ plantilla "$aqui/org.freedesktop.impl.portal.desktop.nido.service.in" > "$tmp_sv
 poner_archivo "$tmp_svc" "$portal_svc_destino" 644
 poner_archivo "$aqui/nido.portal" "$portal_destino" 644
 
-# portals.conf: si no existía se parte del de fábrica del escritorio actual
-# ($XDG_CURRENT_DESKTOP), para que los demás portales sigan igual; solo FileChooser pasa a
-# nido. Sin uno de fábrica, «gtk» por defecto.
+# <escritorio>-portals.conf: si no existía se parte del portals.conf del usuario o, sin él,
+# del de fábrica del escritorio, para que los demás portales sigan igual; solo FileChooser
+# pasa a nido. Sin ninguno, «gtk» por defecto.
 clave_fc=org.freedesktop.impl.portal.FileChooser
-if [[ ! -f "$portals_conf" ]]; then
+if [[ -z "$portals_conf" ]]; then
+  decir "  no se toca   la configuración de portales: el escritorio «${escritorio:-desconocido}» no está en UseIn=$usein de nido.portal"
+elif [[ ! -f "$portals_conf" ]]; then
   tmp_pc="$(mktemp)"
-  escritorio="$(printf '%s' "${XDG_CURRENT_DESKTOP:-}" | cut -d: -f1 | tr '[:upper:]' '[:lower:]')"
   fabrica="/usr/share/xdg-desktop-portal/${escritorio}-portals.conf"
-  if [[ -n "$escritorio" && -f "$fabrica" ]]; then
+  if [[ -f "$portals_dir/portals.conf" ]]; then
+    cat "$portals_dir/portals.conf" > "$tmp_pc"
+  elif [[ -f "$fabrica" ]]; then
     cat "$fabrica" > "$tmp_pc"
   else
     ini_poner /dev/null preferred default "gtk" > "$tmp_pc"

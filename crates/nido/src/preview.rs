@@ -433,31 +433,40 @@ pub fn read_preview(path: &Path, mime: Option<&str>) -> PreviewContent {
     let abierto = abierto.and_then(|f| {
         if f.metadata()?.is_file() { Ok(f) } else { Err(std::io::Error::other(tr("it is no longer a file"))) }
     });
-    match abierto.and_then(|f| f.take(TEXT_PREVIEW_BYTES).read_to_end(&mut buf)) {
+    // Un byte de más para saber si hay corte por lo que se leyó, no por `st_size`: los archivos
+    // virtuales (/sys, /proc, FUSE) dicen 4 KiB o 0 y tienen otra cosa.
+    match abierto.and_then(|f| f.take(TEXT_PREVIEW_BYTES + 1).read_to_end(&mut buf)) {
         Ok(_) => {}
         Err(e) => return PreviewContent::Error(e.to_string()),
     }
+    let cut = buf.len() as u64 > TEXT_PREVIEW_BYTES;
+    buf.truncate(TEXT_PREVIEW_BYTES as usize);
     // Sin tipo de texto conocido: es texto si no tiene NUL y es UTF-8 (salvo un corte al final).
     if !text_ok {
         let utf8 = match std::str::from_utf8(&buf) {
             Ok(_) => true,
-            Err(e) => e.error_len().is_none() && md.len() > TEXT_PREVIEW_BYTES,
+            Err(e) => e.error_len().is_none() && cut,
         };
         if buf.contains(&0) || !utf8 {
             return table_of(path, mime);
         }
     }
-    let cut = md.len() > buf.len() as u64;
     let mut text = String::from_utf8_lossy(&buf).into_owned();
     if cut {
         // No dejar una línea a medias.
         if let Some(i) = text.rfind('\n') {
             text.truncate(i + 1);
         }
-        text.push_str(&fill(
-            tr("… (showing the first {shown} of {total})\n"),
-            &[("shown", &nido_ui::list::human_size(buf.len() as u64)), ("total", &nido_ui::list::human_size(md.len()))],
-        ));
+        let shown = nido_ui::list::human_size(buf.len() as u64);
+        // El total solo si es creíble (mayor que lo leído); si no, no se inventa.
+        text.push_str(&if md.len() > TEXT_PREVIEW_BYTES {
+            fill(
+                tr("… (showing the first {shown} of {total})\n"),
+                &[("shown", &shown), ("total", &nido_ui::list::human_size(md.len()))],
+            )
+        } else {
+            fill(tr("… (showing the first {shown})\n"), &[("shown", &shown)])
+        });
     }
     PreviewContent::Text { text: Arc::from(text), language: language_of(&name, mime) }
 }
@@ -669,6 +678,20 @@ mod tests {
         assert!(text.contains("showing the first"), "falta el aviso de corte");
         assert!(ui_ms < 20.0, "la UI esperó {ui_ms} ms");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn archivo_virtual_no_anuncia_un_total_falso() {
+        // En /sys un archivo dice 4096 bytes y tiene unos pocos: se muestra entero, sin
+        // «showing the first 5 B of 4.1 kB».
+        let f = Path::new("/sys/class/net/lo/mtu");
+        if std::fs::metadata(f).map(|m| m.len()).unwrap_or(0) != 4096 {
+            eprintln!("sin /sys: se salta");
+            return;
+        }
+        let PreviewContent::Text { text, .. } = read_preview(f, Some("text/plain")) else { panic!("no es texto") };
+        assert!(!text.contains("showing"), "{text}");
+        assert_eq!(text.trim(), std::fs::read_to_string(f).unwrap().trim());
     }
 
     #[test]

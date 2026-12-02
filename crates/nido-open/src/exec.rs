@@ -82,22 +82,44 @@ fn codes(t: &str) -> Vec<u8> {
 /// Los shells que reciben un programa como texto con `-c`.
 const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "fish", "busybox"];
 
-/// Si el argumento `i` es el texto de programa de un shell: el que sigue a un `-c` (o `-ec`,
-/// `-lc`…) de un shell que aparece antes en la línea, aunque vaya detrás de un lanzador
-/// (`env FOO=1 sh -c %f`, `nice bash -c …`, `busybox sh -c …`). Ahí un nombre como
-/// `$(rm -rf ~).txt` se ejecutaría: se le ponen comillas de shell. A cualquier otro programa
-/// el archivo le llega crudo, tenga o no espacios el argumento.
+/// Programas que ejecutan como orden de shell lo que va tras el destino (`ssh host orden`).
+const REMOTOS: &[&str] = &["ssh", "mosh"];
+
+/// Si el argumento `i` es texto que alguien va a interpretar como código de shell:
+/// - el que sigue a un `-c` (o `-ec`, `-lc`…) de un shell que aparece antes en la línea, aunque
+///   vaya detrás de un lanzador (`env FOO=1 sh -c %f`, `nice bash -c …`, `busybox sh -c …`);
+/// - el que sigue a un `-c`/`--command` de cualquier programa (`su -c %f`, `runuser -c`,
+///   `sudo -u x sh -c`…), o un `--command=…` entero: esos programas lo pasan a un shell;
+/// - lo que va tras el destino de `ssh`/`mosh`, que el lado remoto corre con su shell.
+///
+/// Ahí un nombre como `$(rm -rf ~).txt` se ejecutaría: todos los códigos de campo (archivo,
+/// URL, `%c`, `%k`, `%i`) se ponen entre comillas de shell. A cualquier otro programa el valor
+/// le llega crudo como un argumento propio, tenga o no espacios.
 fn shell_text(tokens: &[String], i: usize) -> bool {
-    if i < 2 {
+    if i == 0 {
         return false;
     }
-    let es_shell = |t: &String| Path::new(t).file_name().and_then(OsStr::to_str).is_some_and(|n| SHELLS.contains(&n));
-    let es_c = |t: &String| t.strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains('c'));
+    let base = |t: &String| Path::new(t).file_name().and_then(OsStr::to_str).map(str::to_owned).unwrap_or_default();
+    let es_shell = |t: &String| SHELLS.contains(&base(t).as_str());
+    let es_c =
+        |t: &String| t == "--command" || t.strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains('c'));
+    if tokens[i].starts_with("--command=") || es_c(&tokens[i - 1]) && !tokens[i - 1].contains('=') {
+        // `prog -c TEXTO`: el texto de un `-c` siempre es código (su, runuser, shells).
+        // Salvo que el `-c` sea de un shell y ya hubo otro antes (entonces es `$0`, `$1`…).
+        if let Some(sh) = tokens[..i].iter().position(es_shell)
+            && let Some(k) = tokens[sh + 1..i].iter().position(es_c)
+        {
+            return sh + 1 + k + 1 == i;
+        }
+        return true;
+    }
+    if let Some(r) = tokens[..i].iter().position(|t| REMOTOS.contains(&base(t).as_str())) {
+        // El primer argumento que no es opción es el destino; todo lo de después es la orden.
+        return tokens[r + 1..i].iter().any(|t| !t.starts_with('-'));
+    }
     let Some(sh) = tokens[..i].iter().position(es_shell) else {
         return false;
     };
-    // El primer `-c` tras el shell marca el texto de programa; lo que viene después son `$0`,
-    // `$1`… (argumentos, que el shell no interpreta).
     tokens[sh + 1..i].iter().position(es_c).is_some_and(|k| sh + 1 + k + 1 == i)
 }
 
@@ -165,7 +187,7 @@ fn expand_one(tokens: &[String], app: &DesktopEntry, files: &[PathBuf]) -> Vec<O
             "%i" => {
                 if let Some(i) = app.icon.as_deref().filter(|i| !i.is_empty()) {
                     out.push("--icon".into());
-                    out.push(i.into());
+                    out.push(OsString::from_vec(val(i.as_bytes().to_vec())));
                 }
                 continue;
             }
@@ -188,9 +210,11 @@ fn expand_one(tokens: &[String], app: &DesktopEntry, files: &[PathBuf]) -> Vec<O
                 Some(b'u') | Some(b'U') => {
                     arg.extend(files.first().map(|f| val(file_url(f).into_bytes())).unwrap_or_default())
                 }
-                Some(b'c') => arg.extend(app.name.as_bytes()),
-                Some(b'k') => arg.extend(app.path.as_os_str().as_bytes()),
-                Some(b'i') => arg.extend(app.icon.as_deref().unwrap_or("").as_bytes()),
+                // `%c`, `%k` y `%i` también vienen de fuera (el nombre de la carpeta de la app,
+                // su `Name=`): en texto de shell van entre comillas como un archivo.
+                Some(b'c') => arg.extend(val(app.name.as_bytes().to_vec())),
+                Some(b'k') => arg.extend(val(app.path.as_os_str().as_bytes().to_vec())),
+                Some(b'i') => arg.extend(val(app.icon.as_deref().unwrap_or("").as_bytes().to_vec())),
                 // %d %D %n %N %v %m (obsoletos) y cualquier otro: se quitan.
                 _ => dropped = true,
             }
@@ -382,6 +406,35 @@ mod tests {
         // Fuera de un shell, no se toca: un `--file=%f` sin espacios va crudo.
         let r = s(expand(&app("ed --file=%f"), &[tmp.join("it's")]));
         assert_eq!(r[0][1], format!("--file={}", tmp.join("it's").display()));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn c_k_i_y_su_ssh_van_entre_comillas() {
+        // Una app instalada en una carpeta con `$(…)` en el nombre, o un `Name=` hostil: con
+        // `%k`/`%c`/`%i` dentro de `sh -c` antes se ejecutaba.
+        let tmp = std::env::temp_dir().join(format!("nido-open-ck-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let canario = tmp.join("pwned");
+        let mut a = app("");
+        a.path = tmp.join("$(touch pwned)/x.desktop");
+        a.name = "`touch pwned`".into();
+        a.icon = Some("$(touch pwned)".into());
+        for exec in [r#"sh -c "echo %k %c %i""#, r#"sh -c "echo %f""#] {
+            a.exec = exec.into();
+            let argv = &expand(&a, &[tmp.join("a;touch pwned")])[0];
+            let o = Command::new(&argv[0]).args(&argv[1..]).current_dir(&tmp).output().unwrap();
+            assert!(o.status.success(), "{argv:?}");
+            assert!(!canario.exists(), "{exec}: se ejecutó código: {argv:?}");
+        }
+        // `su -c %f`, `--command=%f` y `ssh host %f`: el nombre va entre comillas de shell.
+        let f = PathBuf::from("/t/$(id)");
+        for (exec, idx) in [("su -c %f", 2), ("su root -c %f", 3), ("x --command=%f", 1), ("ssh -p 2 h %f", 4)] {
+            let r = s(expand(&app(exec), std::slice::from_ref(&f)));
+            assert!(r[0][idx].ends_with("'/t/$(id)'"), "{exec}: {:?}", r[0]);
+        }
+        // Sin `-c` ni shell, nada cambia: `su usuario %f` no es código.
+        assert_eq!(s(expand(&app("ed %f"), std::slice::from_ref(&f)))[0][1], "/t/$(id)");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

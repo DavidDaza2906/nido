@@ -90,7 +90,8 @@ impl Default for DevicesConfig {
             system_bus: BusSpec::Default,
             session_bus: BusSpec::Default,
             gvfs_dirs: default_gvfs_dirs(),
-            gio: PathBuf::from("gio"),
+            gio: vault::herramienta("gio", &["/usr/bin", "/bin", "/usr/local/bin"])
+                .unwrap_or_else(|| PathBuf::from("/usr/bin/gio")),
             gio_timeout: Duration::from_secs(90),
             warn_missing_mtp: true,
         }
