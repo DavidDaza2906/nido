@@ -1,6 +1,6 @@
 # Maintainer: David Daza <daviddaza2906 at gmail dot com>
 pkgname=nido
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="File manager for Wayland that draws itself, with tabs, split view and Lua plugins"
 arch=('x86_64')
@@ -17,7 +17,7 @@ optdepends=(
   'xdg-desktop-portal: file chooser for other apps'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('34562f50b5bf9e727e2f8ab33fb3fb8360065526a771a949eb77e21cd53a197a')
+sha256sums=('SKIP')  # se pone al publicar v0.2.0
 
 prepare() {
   cd "$pkgname-$pkgver"

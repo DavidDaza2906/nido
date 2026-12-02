@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "nido"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "calloop",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "nido-actions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nido-core",
  "toml",
@@ -932,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "nido-check"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "toml",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "nido-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "inotify",
  "libc",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "nido-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "serde",
@@ -964,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "nido-devices"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "log",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "nido-fs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "inotify",
  "libc",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "nido-lua"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "log",
@@ -996,14 +996,14 @@ dependencies = [
 
 [[package]]
 name = "nido-open"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nido-core",
 ]
 
 [[package]]
 name = "nido-ops"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "log",
@@ -1012,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "nido-portal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "nido-core",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "nido-px"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fontique",
  "image",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "nido-theme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "nido-thumbs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "jpeg-decoder",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "nido-trash"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "inotify",
  "libc",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "nido-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "nido-core",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "nido-wl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "calloop",
  "calloop-wayland-source",
