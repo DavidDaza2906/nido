@@ -1,7 +1,6 @@
 # nido
 
-A file manager for Wayland, written in Rust with **no GUI toolkit**: it draws everything itself,
-in software, into shared memory. It is a single ~12 MB binary, uses no CPU while idle, works as
+A file manager for Wayland, written in Rust. It is a single ~12 MB binary, uses no CPU while idle, works as
 well from the keyboard as with the mouse, and is fully customizable through TOML files and Lua
 plugins.
 
@@ -11,20 +10,18 @@ plain `English<TAB>translation` catalog in `crates/nido-core/i18n/`.
 
 ![nido with a split view](docs/shots/readme/split.png)
 
-- **Tabs and split view** (two panes), with copy and move from one pane to the other.
-- **Icon grid with thumbnails or a list with columns**, with zoom, sorting and filtering.
-- **Sidebar** with places, drives, phones and network servers (udisks2 and gvfs).
-- **Preview panel**: images, syntax-highlighted text, Markdown, folders and tables.
-- **Clipboard, drag and drop and trash** following the freedesktop.org standards, shared with
-  other applications.
-- **Background operations** with a jobs panel, name-conflict handling, undo, bulk rename,
-  compress and extract.
-- **Hide files** without renaming them (the `.hidden` list used by Nautilus and Dolphin).
+- **Tabs and split view** 
+- **Icon grid with thumbnails or a list with columns**
+- **Sidebar** 
+- **Preview panel**
+- **Clipboard, drag and drop and trash**
+- **Background operations** 
+- **Hide files**
 - **Encrypted vaults**: password-protected folders backed by
   [gocryptfs](https://github.com/rfjakob/gocryptfs).
 - **Fully configurable menus and shortcuts**: everything nido does is an *action* that can be
   bound to a key, a menu entry, a toolbar button or a plugin.
-- **File chooser** for other apps (`xdg-desktop-portal`) and `nido --pick` for scripts.
+- **File chooser**
 - **Lua plugins**: actions, shortcuts, menu entries, list columns and previews.
 
 | List view | Context menu | Markdown preview |
