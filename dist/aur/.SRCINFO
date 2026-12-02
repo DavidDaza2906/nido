@@ -1,6 +1,6 @@
 pkgbase = nido
 	pkgdesc = File manager for Wayland that draws itself, with tabs, split view and Lua plugins
-	pkgver = 0.1.0
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/DavidDaza2906/nido
 	arch = x86_64
@@ -20,7 +20,7 @@ pkgbase = nido
 	optdepends = gocryptfs: encrypted vaults
 	optdepends = ffmpegthumbnailer: video thumbnails
 	optdepends = xdg-desktop-portal: file chooser for other apps
-	source = nido-0.1.0.tar.gz::https://github.com/DavidDaza2906/nido/archive/refs/tags/v0.1.0.tar.gz
-	sha256sums = 34562f50b5bf9e727e2f8ab33fb3fb8360065526a771a949eb77e21cd53a197a
+	source = nido-0.2.0.tar.gz::https://github.com/DavidDaza2906/nido/archive/refs/tags/v0.2.0.tar.gz
+	sha256sums = fbce351b85ffa57234e7fa675f4f4af4b457865da42c3ae059255e6da06b193d
 
 pkgname = nido
